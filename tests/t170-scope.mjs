@@ -43,17 +43,19 @@ await desktop(
     assert.equal(info.name, '')
     await assert.rejects(ipc(page, 'open_scope', { portable: false, name: '../escape' }), /profile/)
     await assert.rejects(ipc(page, 'open_scope', { portable: false, name: '' }), /same/)
+    const [major, minor, patch] = info.version.split('.').map(Number)
+    const nextVersion = `${major}.${minor}.${patch + 1}`
     writeFileSync(
       join(defaultFolder, 'release-fixture.json'),
-      JSON.stringify({ tag_name: 'v1.1.0' }),
+      JSON.stringify({ tag_name: `v${nextVersion}` }),
     )
     await page.getByRole('button', { name: '检查发布版本' }).click()
-    await page.getByText('可用新版本 1.1.0').waitFor()
+    await page.getByText(`可用新版本 ${nextVersion}`).waitFor()
     writeFileSync(
       join(defaultFolder, 'release-fixture.json'),
-      JSON.stringify({ tag_name: 'v1.0.0' }),
+      JSON.stringify({ tag_name: `v${info.version}` }),
     )
-    assert.deepEqual(await ipc(page, 'check_release'), { available: false, version: '1.0.0' })
+    assert.deepEqual(await ipc(page, 'check_release'), { available: false, version: info.version })
     const file = join(root, 'fixture-package.zip')
     const contents = 'synthetic release bytes'
     writeFileSync(file, contents)

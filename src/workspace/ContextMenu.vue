@@ -103,11 +103,11 @@ onBeforeUnmount(() => {
   max-height: calc(100vh - 10px);
   overflow: auto;
   padding: 5px;
-  border: 1px solid light-dark(#41536a, #c7d4e1);
+  border: 1px solid light-dark(#c7d4e1, #41536a);
   border-radius: 7px;
-  background: light-dark(#18222f, #e9f0f6);
+  background: light-dark(#e9f0f6, #18222f);
   box-shadow: 0 10px 30px #0009;
-  color: light-dark(#d4e2ef, #225b83);
+  color: light-dark(#225b83, #d4e2ef);
   font-size: 13px;
 }
 .workspace-menu button {
@@ -120,11 +120,11 @@ onBeforeUnmount(() => {
 }
 .workspace-menu button:hover,
 .workspace-menu button:focus-visible {
-  background: light-dark(#2a3e50, #dce7f1);
-  color: light-dark(#a7f1da, #14654d);
+  background: light-dark(#dce7f1, #2a3e50);
+  color: light-dark(#14654d, #a7f1da);
   outline: none;
 }
 .workspace-menu .danger {
-  color: light-dark(#ff9da4, #a9323c);
+  color: light-dark(#a9323c, #ff9da4);
 }
 </style>

@@ -244,6 +244,6 @@ onUnmounted(() => {
   padding: 9px;
 }
 .lock-card .lock-error {
-  color: light-dark(#f09d9d, #a9323c);
+  color: light-dark(#a9323c, #f09d9d);
 }
 </style>

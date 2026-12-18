@@ -5,10 +5,10 @@
   width: 520px;
   overflow: auto;
   background: var(--panel);
-  color: light-dark(#d9e8fa, #225b83);
+  color: light-dark(#225b83, #d9e8fa);
   border-radius: 12px;
   padding: 22px;
-  border: 1px solid light-dark(#36475a, #c7d4e1);
+  border: 1px solid light-dark(#c7d4e1, #36475a);
   box-shadow: 0 20px 70px #0008;
   font-size: 13px;
 }
@@ -16,7 +16,7 @@
   background: #040b14ab;
 }
 .file-modal h2 {
-  color: light-dark(#f1f7ff, #225b83);
+  color: light-dark(#225b83, #f1f7ff);
   font-weight: 600;
   margin-bottom: 8px;
 }
@@ -28,7 +28,7 @@
 .file-modal .path {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  background: light-dark(#101720, #f4f7fa);
+  background: light-dark(#f4f7fa, #101720);
   border-radius: 6px;
   padding: 10px;
   margin: 12px 0;
@@ -42,17 +42,17 @@
 }
 .file-modal nav button {
   padding: 6px 9px;
-  color: light-dark(#b3cada, #33485d);
+  color: light-dark(#33485d, #b3cada);
   border: 1px solid var(--line);
   border-radius: 6px;
 }
 .file-modal nav button.on {
   color: var(--mint);
-  background: light-dark(#1e3c3e, #e9f0f6);
+  background: light-dark(#e9f0f6, #1e3c3e);
 }
 .file-modal [role='alert'],
 .file-modal .warn {
-  color: light-dark(#ffb58e, #835915);
+  color: light-dark(#835915, #ffb58e);
   margin-top: 10px;
 }
 .file-modal .actions {
@@ -69,10 +69,10 @@
 .file-modal input:not([type='checkbox']) {
   display: block;
   width: 100%;
-  background: light-dark(#0e1620, #f4f7fa);
+  background: light-dark(#f4f7fa, #0e1620);
   padding: 8px;
   border: 1px solid var(--line);
-  color: light-dark(#dfebf9, #225b83);
+  color: light-dark(#225b83, #dfebf9);
   border-radius: 6px;
   margin: 7px 0;
 }

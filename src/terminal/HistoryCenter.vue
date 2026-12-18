@@ -427,8 +427,8 @@ function close() {
 <style scoped>
 .journal {
   background: var(--panel);
-  color: light-dark(#dae5f4, #225b83);
-  border: 1px solid light-dark(#354557, #c7d4e1);
+  color: light-dark(#225b83, #dae5f4);
+  border: 1px solid light-dark(#c7d4e1, #354557);
   border-radius: 14px;
   width: min(820px, 94vw);
   margin: auto;
@@ -510,9 +510,9 @@ header {
 select,
 input:not([type='checkbox']) {
   min-width: 0;
-  background: light-dark(#0c121b, #ffffff);
-  color: light-dark(#d3e1ef, #225b83);
-  border: 1px solid light-dark(#334255, #c7d4e1);
+  background: light-dark(#ffffff, #0c121b);
+  color: light-dark(#225b83, #d3e1ef);
+  border: 1px solid light-dark(#c7d4e1, #334255);
   padding: 7px;
   border-radius: 6px;
 }
@@ -526,7 +526,7 @@ input {
 }
 .results,
 pre {
-  background: light-dark(#0c121b, #ffffff);
+  background: light-dark(#ffffff, #0c121b);
   min-height: 195px;
   max-height: 39vh;
   overflow: auto;
@@ -541,7 +541,7 @@ pre {
 }
 .row {
   padding: 9px 12px;
-  border-bottom: 1px solid light-dark(#202b39, #c7d4e1);
+  border-bottom: 1px solid light-dark(#c7d4e1, #202b39);
 }
 small,
 p {
@@ -570,7 +570,7 @@ button:hover {
 }
 .star,
 [role='alert'] {
-  color: light-dark(#f2bc73, #835915);
+  color: light-dark(#835915, #f2bc73);
 }
 .filterbar button,
 .foot button {

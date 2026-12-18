@@ -69,9 +69,9 @@ onMounted(async () => {
   width: min(260px, 92vw);
   padding: 12px;
   pointer-events: none;
-  background: light-dark(#15202d, #f4f7fa);
-  color: light-dark(#dce9f5, #225b83);
-  border: 1px solid light-dark(#3b4d64, #c7d4e1);
+  background: light-dark(#f4f7fa, #15202d);
+  color: light-dark(#225b83, #dce9f5);
+  border: 1px solid light-dark(#c7d4e1, #3b4d64);
   border-radius: 8px;
   box-shadow: 0 10px 25px #03101b99;
   font-size: 12px;

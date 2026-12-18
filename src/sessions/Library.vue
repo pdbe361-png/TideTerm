@@ -353,9 +353,9 @@ onMounted(() => modal.value?.showModal())
   height: min(665px, 90vh);
   border-radius: 13px;
   box-shadow: 0 20px 70px #0008;
-  border: 1px solid light-dark(#36475a, #c7d4e1);
+  border: 1px solid light-dark(#c7d4e1, #36475a);
   background: var(--panel);
-  color: light-dark(#cbd9ec, #225b83);
+  color: light-dark(#225b83, #cbd9ec);
   font-size: 13px;
 }
 .library[open] {
@@ -385,7 +385,7 @@ header {
 h2 {
   font-weight: 600;
   font-size: 16px;
-  color: light-dark(#eef5ff, #225b83);
+  color: light-dark(#225b83, #eef5ff);
 }
 .count {
   color: var(--soft);
@@ -395,7 +395,7 @@ h2 {
 .records {
   overflow: auto;
   flex: 1;
-  background: light-dark(#101722, #f4f7fa);
+  background: light-dark(#f4f7fa, #101722);
 }
 .line {
   padding: 10px 20px;
@@ -403,7 +403,7 @@ h2 {
   min-height: 50px;
 }
 .line:hover {
-  background: light-dark(#182534, #e9f0f6);
+  background: light-dark(#e9f0f6, #182534);
 }
 .duplicate {
   display: flex;
@@ -439,9 +439,9 @@ input:not([type='checkbox']) {
   min-width: 0;
   padding: 7px 9px;
   border-radius: 6px;
-  background: light-dark(#0f151e, #f4f7fa);
-  border: 1px solid light-dark(#344457, #c7d4e1);
-  color: light-dark(#d6e6f5, #225b83);
+  background: light-dark(#f4f7fa, #0f151e);
+  border: 1px solid light-dark(#c7d4e1, #344457);
+  color: light-dark(#225b83, #d6e6f5);
 }
 select {
   max-width: 210px;
@@ -451,6 +451,6 @@ select {
 }
 p {
   padding: 10px 20px;
-  color: light-dark(#dfc08a, #835915);
+  color: light-dark(#835915, #dfc08a);
 }
 </style>

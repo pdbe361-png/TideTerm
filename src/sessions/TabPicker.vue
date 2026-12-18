@@ -129,9 +129,9 @@ function key(e: KeyboardEvent) {
   width: min(570px, 88vw);
   padding: 0;
   border-radius: 13px;
-  border: 1px solid light-dark(#364658, #c7d4e1);
-  color: light-dark(#dce7f3, #225b83);
-  background: light-dark(#141c27, #f4f7fa);
+  border: 1px solid light-dark(#c7d4e1, #364658);
+  color: light-dark(#225b83, #dce7f3);
+  background: light-dark(#f4f7fa, #141c27);
   box-shadow: 0 20px 80px #0009;
 }
 .tab-picker::backdrop {
@@ -158,7 +158,7 @@ function key(e: KeyboardEvent) {
   outline: 0;
   padding: 6px 0;
   font-size: 15px;
-  color: light-dark(#f1f6ff, #225b83);
+  color: light-dark(#225b83, #f1f6ff);
 }
 .caption,
 .hints {
@@ -185,14 +185,14 @@ function key(e: KeyboardEvent) {
   text-align: left;
   width: 100%;
   border-radius: 7px;
-  color: light-dark(#b1bfd0, #33485d);
+  color: light-dark(#33485d, #b1bfd0);
 }
 [role='option']:hover {
-  background: light-dark(#1b293b, #e9f0f6);
+  background: light-dark(#e9f0f6, #1b293b);
 }
 [role='option'][aria-selected='true'] {
-  background: light-dark(#203b3d, #e9f0f6);
-  color: light-dark(#91ebd6, #14654d);
+  background: light-dark(#e9f0f6, #203b3d);
+  color: light-dark(#14654d, #91ebd6);
   box-shadow: inset 2px 0 var(--mint);
 }
 .identity {
@@ -202,13 +202,13 @@ function key(e: KeyboardEvent) {
   gap: 2px;
 }
 .identity strong {
-  color: light-dark(#e5edf7, #225b83);
+  color: light-dark(#225b83, #e5edf7);
   font-size: 14px;
   font-weight: 550;
 }
 .identity small,
 .serial {
-  color: light-dark(#9caec2, #33485d);
+  color: light-dark(#33485d, #9caec2);
   font-size: 12px;
 }
 .serial {

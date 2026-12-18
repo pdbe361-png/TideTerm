@@ -74,7 +74,7 @@ onMounted(() => dialog.value?.showModal())
 .plan {
   margin: auto;
   width: min(620px, 89vw);
-  color: light-dark(#d3e0ee, #225b83);
+  color: light-dark(#225b83, #d3e0ee);
   max-height: 86vh;
 }
 .plan::backdrop {
@@ -108,6 +108,6 @@ small {
   font-size: 12px;
 }
 [role='alert'] {
-  color: light-dark(#ffc398, #835915);
+  color: light-dark(#835915, #ffc398);
 }
 </style>

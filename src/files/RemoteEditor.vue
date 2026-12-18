@@ -471,7 +471,7 @@ onMounted(async () => {
 <style scoped>
 .work-note {
   font-size: 12px;
-  color: light-dark(#edc686, #835915);
+  color: light-dark(#835915, #edc686);
   overflow-wrap: anywhere;
   margin: 5px 0;
 }
@@ -498,7 +498,7 @@ onMounted(async () => {
   align-items: center;
   gap: 14px;
   padding: 7px 0;
-  color: light-dark(#9ee6da, #14654d);
+  color: light-dark(#14654d, #9ee6da);
   font-size: 13px;
 }
 .edit-tools input:not([type='checkbox']) {
@@ -520,7 +520,7 @@ onMounted(async () => {
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: light-dark(#0b121c, #ffffff);
+  background: light-dark(#ffffff, #0b121c);
 }
 .difference,
 .folding {
@@ -548,8 +548,8 @@ onMounted(async () => {
   font:
     12px/22px Consolas,
     monospace;
-  color: light-dark(#8fb1c9, #33485d);
-  background: light-dark(#101b28, #f4f7fa);
+  color: light-dark(#33485d, #8fb1c9);
+  background: light-dark(#f4f7fa, #101b28);
   justify-content: end;
   padding-right: 8px;
   pointer-events: auto;
@@ -579,8 +579,8 @@ onMounted(async () => {
   background: transparent;
   resize: none;
   padding: 10px;
-  color: light-dark(#c9d9eb, #225b83);
-  caret-color: light-dark(#a0fff1, #225b83);
+  color: light-dark(#225b83, #c9d9eb);
+  caret-color: light-dark(#225b83, #a0fff1);
 }
 .codebox textarea.paint {
   color: transparent;
@@ -590,18 +590,18 @@ onMounted(async () => {
 }
 .code-row pre {
   padding-left: 10px;
-  color: light-dark(#c9d9eb, #225b83);
+  color: light-dark(#225b83, #c9d9eb);
 }
 .keyword {
-  color: light-dark(#c8a4ff, #225b83);
+  color: light-dark(#225b83, #c8a4ff);
 }
 .comment {
-  color: light-dark(#7895a3, #526579);
+  color: light-dark(#526579, #7895a3);
 }
 .string {
-  color: light-dark(#9bd3ac, #14654d);
+  color: light-dark(#14654d, #9bd3ac);
 }
 .numeric {
-  color: light-dark(#ffbc8a, #835915);
+  color: light-dark(#835915, #ffbc8a);
 }
 </style>

@@ -56,5 +56,5 @@ onMounted(refresh)
 .pin-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .pin-row > div { display: grid; gap: 5px; min-width: 0; }
 code { display: block; overflow-wrap: anywhere; color: var(--mint); font-size: 12px; }
-.pin-confirm { display: grid; gap: 10px; border: 1px solid light-dark(#9d5e50, #deb5b8); border-radius: 8px; padding: 14px; }
+.pin-confirm { display: grid; gap: 10px; border: 1px solid light-dark(#deb5b8, #9d5e50); border-radius: 8px; padding: 14px; }
 </style>

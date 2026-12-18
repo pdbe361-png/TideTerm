@@ -125,7 +125,7 @@ onMounted(() => {
 .close-guard {
   margin: auto;
   width: min(462px, 92vw);
-  color: light-dark(#dbe6f2, #225b83);
+  color: light-dark(#225b83, #dbe6f2);
 }
 .close-guard::backdrop {
   background: #040a14a8;
@@ -145,19 +145,19 @@ h2 {
 }
 h2 svg,
 .warning {
-  color: light-dark(#fac378, #835915);
+  color: light-dark(#835915, #fac378);
 }
 .guard-target {
   display: grid;
   gap: 5px;
-  background: light-dark(#0f151f, #f4f7fa);
+  background: light-dark(#f4f7fa, #0f151f);
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 7px;
   min-width: 0;
 }
 .guard-target small {
-  color: light-dark(#a8bbd1, #33485d);
+  color: light-dark(#33485d, #a8bbd1);
   flex: none;
   font-size: 12px;
 }

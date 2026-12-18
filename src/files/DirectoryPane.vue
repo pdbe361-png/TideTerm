@@ -407,7 +407,7 @@ function selectAction(id: string) {
   padding: 4px 6px;
   background: var(--panel);
   border-radius: 4px;
-  color: light-dark(#ccdeed, #225b83);
+  color: light-dark(#225b83, #ccdeed);
   border: 1px solid var(--line);
 }
 
@@ -426,13 +426,13 @@ function selectAction(id: string) {
   font-size: 12px;
 }
 .selection button {
-  background: light-dark(#1d383a, #e9f0f6);
-  color: light-dark(#91e6d0, #14654d);
+  background: light-dark(#e9f0f6, #1d383a);
+  color: light-dark(#14654d, #91e6d0);
   padding: 5px 9px;
   border-radius: 5px;
 }
 .row.chosen {
-  background: light-dark(#1d303b, #e9f0f6);
+  background: light-dark(#e9f0f6, #1d303b);
 }
 input[type='checkbox'] {
   width: 14px;
@@ -457,7 +457,7 @@ input[type='checkbox'] {
 .side-heading {
   height: 34px;
   flex: none;
-  color: light-dark(#cde0f2, #225b83);
+  color: light-dark(#225b83, #cde0f2);
 }
 .side-heading svg {
   color: var(--mint);
@@ -476,7 +476,7 @@ small {
   min-width: 0;
   scrollbar-width: thin;
   padding: 4px 2px 2px;
-  color: light-dark(#9ab4cd, #33485d);
+  color: light-dark(#33485d, #9ab4cd);
   font-size: 11px;
 }
 .breadcrumbs button {
@@ -493,12 +493,12 @@ small {
   background: var(--highlight);
 }
 .breadcrumbs button[aria-current] {
-  color: light-dark(#d2e6f9, #225b83);
+  color: light-dark(#225b83, #d2e6f9);
   opacity: 1;
   font-weight: 600;
 }
 .crumb-separator {
-  color: light-dark(#637991, #526579);
+  color: light-dark(#526579, #637991);
   flex: none;
 }
 .path-bar {
@@ -523,7 +523,7 @@ small {
   border-radius: 5px;
 }
 .row:hover {
-  background: light-dark(#223042, #e9f0f6);
+  background: light-dark(#e9f0f6, #223042);
 }
 .row > button:first-child {
   height: 100%;
@@ -540,7 +540,7 @@ small {
   text-align: center;
 }
 [role='alert'] {
-  color: light-dark(#ffae97, #a9323c);
+  color: light-dark(#a9323c, #ffae97);
   padding: 4px;
 }
 </style>

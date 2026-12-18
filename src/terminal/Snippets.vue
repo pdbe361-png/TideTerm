@@ -425,7 +425,7 @@ code {
   border-radius: 6px;
 }
 .star {
-  color: light-dark(#f2bc73, #835915);
+  color: light-dark(#835915, #f2bc73);
 }
 .star :deep(svg) {
   fill: currentColor;

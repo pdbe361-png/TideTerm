@@ -988,7 +988,7 @@ defineExpose({
   white-space: pre;
   pointer-events: none;
   overflow: hidden;
-  color: light-dark(#8591a3, #526579);
+  color: light-dark(#526579, #8591a3);
 }
 .ghost-hint.echo-preview {
   color: var(--mint);
@@ -1000,13 +1000,13 @@ defineExpose({
 .live-hints {
   box-sizing: border-box;
   overscroll-behavior: contain;
-  background: light-dark(#111b28, #f4f7fa);
-  border: 1px solid light-dark(#34455d, #c7d4e1);
+  background: light-dark(#f4f7fa, #111b28);
+  border: 1px solid light-dark(#c7d4e1, #34455d);
   padding: 4px;
   box-shadow: 0 12px 24px #0105096b;
   border-radius: 8px;
   font-size: 12px;
-  color: light-dark(#dbe4f2, #225b83);
+  color: light-dark(#225b83, #dbe4f2);
   overflow: auto;
 }
 .live-hints button {
@@ -1019,11 +1019,11 @@ defineExpose({
   text-align: left;
 }
 .live-hints button.selected {
-  background: light-dark(#23424e, #dce7f1);
+  background: light-dark(#dce7f1, #23424e);
   box-shadow: inset 3px 0 var(--mint);
 }
 .live-hints button:hover {
-  background: light-dark(#284651, #dce7f1);
+  background: light-dark(#dce7f1, #284651);
 }
 .live-hints.compact button {
   gap: 5px;
@@ -1043,7 +1043,7 @@ defineExpose({
   min-width: 0;
   flex: 1.4;
   font-size: 13px;
-  color: light-dark(#93f0d3, #14654d);
+  color: light-dark(#14654d, #93f0d3);
 }
 .live-hints code bdi {
   white-space: pre;
@@ -1057,10 +1057,10 @@ defineExpose({
 }
 .live-hints small,
 .live-hints div {
-  color: light-dark(#a2b3c9, #33485d);
+  color: light-dark(#33485d, #a2b3c9);
 }
 .live-hints div {
-  border-top: 1px solid light-dark(#26354a, #c7d4e1);
+  border-top: 1px solid light-dark(#c7d4e1, #26354a);
   padding: 6px 8px 2px;
 }
 .parameter-help {
@@ -1080,16 +1080,16 @@ defineExpose({
   box-sizing: border-box;
   overflow-y: auto;
   padding: 8px 10px;
-  border: 1px solid light-dark(#34455d, #c7d4e1);
+  border: 1px solid light-dark(#c7d4e1, #34455d);
   border-radius: 6px;
-  background: light-dark(#111b28, #f4f7fa);
-  color: light-dark(#b3c4d8, #33485d);
+  background: light-dark(#f4f7fa, #111b28);
+  color: light-dark(#33485d, #b3c4d8);
   pointer-events: none;
 }
 .integrate {
   width: min(650px, 92vw);
   margin: auto;
-  color: light-dark(#dbe4f2, #225b83);
+  color: light-dark(#225b83, #dbe4f2);
 }
 .integrate::backdrop {
   background: #050913bd;

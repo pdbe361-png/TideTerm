@@ -417,7 +417,7 @@ onMounted(focus)
   flex: none;
 }
 .cmd-tool:hover {
-  background: light-dark(#253344, #e9f0f6);
+  background: light-dark(#e9f0f6, #253344);
 }
 .cmd-targets {
   max-height: 20vh;

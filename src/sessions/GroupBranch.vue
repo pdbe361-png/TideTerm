@@ -42,7 +42,7 @@ function toggle() {
 details details {
   margin-left: 9px;
   padding-left: 4px;
-  border-left: 1px solid light-dark(#283646, #c7d4e1);
+  border-left: 1px solid light-dark(#c7d4e1, #283646);
 }
 summary:hover {
   background: var(--highlight);

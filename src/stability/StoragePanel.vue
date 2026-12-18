@@ -110,7 +110,7 @@ onMounted(() => void run('list'))
 .safety {
   margin: 12px 0;
   padding: 12px;
-  background: light-dark(#101925, #f4f7fa);
+  background: light-dark(#f4f7fa, #101925);
   border: 1px solid var(--line);
   border-radius: 8px;
 }
@@ -124,7 +124,7 @@ p {
   overflow-wrap: anywhere;
 }
 [role='alert'] {
-  color: light-dark(#ffc178, #835915);
+  color: light-dark(#835915, #ffc178);
 }
 .preview p {
   max-height: 85px;
@@ -134,8 +134,8 @@ select {
   width: auto;
   min-width: 220px;
   flex: 1;
-  color: light-dark(#cfe3ff, #225b83);
-  background: light-dark(#172637, #e9f0f6);
+  color: light-dark(#225b83, #cfe3ff);
+  background: light-dark(#e9f0f6, #172637);
   border-radius: 6px;
 }
 </style>

@@ -135,7 +135,7 @@ function closeOthers() {
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--panel);
-  color: light-dark(#e2edf6, #225b83);
+  color: light-dark(#225b83, #e2edf6);
   box-shadow: 0 18px 54px #0008;
 }
 dialog::backdrop {

@@ -4,7 +4,7 @@ TideTerm 是面向 Windows 的桌面 SSH 客户端。它提供多会话终端、
 
 TideTerm is a desktop SSH client for Windows with multi-session terminals, command suggestions, file transfers, and operations tooling.
 
-当前源码版本为 **1.0.0 发布候选版**。完整英文界面、托盘及全局唤起热键仍处于后续开发计划中。现有应用支持简体中文界面。
+当前源码版本为 **1.0.1 发布候选版**。本次修正 1.0.0 界面深浅色混用和终端外观滑块轨道显示问题，增加真实渲染颜色及滑块数值的原生回归测试。完整英文界面、托盘及全局唤起热键仍处于后续开发计划中。现有应用支持简体中文界面。
 
 ## 功能
 
@@ -30,7 +30,7 @@ npm run desktop
 ./run.ps1 package
 ```
 
-产物保存在 `artifacts/1.0.0/`，包括 NSIS 安装包、免安装程序、便携启动脚本和 SHA-256 校验清单。
+产物保存在 `artifacts/1.0.1/`，包括 NSIS 安装包、免安装程序、便携启动脚本和 SHA-256 校验清单。
 
 默认启动使用 Windows 用户应用数据目录。若需要将配置独立保存在程序旁，运行 `TideTerm.exe --portable` 或压缩包内的 `TideTerm-Portable.cmd`。也可以使用 `--profile example` 创建命名配置，或在运维中心的“配置与版本”中打开独立窗口。记住的 SSH 凭据由当前 Windows 用户的系统凭据库管理。
 

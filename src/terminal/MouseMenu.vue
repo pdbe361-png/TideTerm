@@ -48,10 +48,10 @@ dialog {
   margin: 0;
   padding: 5px;
   width: 170px;
-  background: light-dark(#18212e, #e9f0f6);
-  color: light-dark(#dce6f5, #225b83);
+  background: light-dark(#e9f0f6, #18212e);
+  color: light-dark(#225b83, #dce6f5);
   border-radius: 10px;
-  border: 1px solid light-dark(#3a495b, #c7d4e1);
+  border: 1px solid light-dark(#c7d4e1, #3a495b);
   box-shadow: 0 12px 34px #0007;
   font-size: 13px;
 }
@@ -66,7 +66,7 @@ button {
   gap: 11px;
 }
 button:not(:disabled):hover {
-  background: light-dark(#243844, #e9f0f6);
+  background: light-dark(#e9f0f6, #243844);
   color: var(--mint);
 }
 button :deep(svg) {
@@ -74,7 +74,7 @@ button :deep(svg) {
   height: 15px;
 }
 hr {
-  border-color: light-dark(#354256, #c7d4e1);
+  border-color: light-dark(#c7d4e1, #354256);
   margin: 4px;
 }
 </style>

@@ -196,7 +196,7 @@ function apply() {
   display: flex;
   align-items: center;
   gap: 14px;
-  color: light-dark(#acbfd0, #33485d);
+  color: light-dark(#33485d, #acbfd0);
   font-size: 12px;
   margin-top: 12px;
 }
@@ -253,7 +253,7 @@ section {
   border-radius: 8px;
 }
 section header {
-  background: light-dark(#1c2b39, #e9f0f6);
+  background: light-dark(#e9f0f6, #1c2b39);
   border-radius: 8px 8px 0 0;
 }
 section button {
@@ -270,10 +270,10 @@ article {
   overflow-wrap: anywhere;
 }
 small {
-  color: light-dark(#9cb3c9, #33485d);
+  color: light-dark(#33485d, #9cb3c9);
 }
 [data-state='failed'] small {
-  color: light-dark(#ffb59e, #a9323c);
+  color: light-dark(#a9323c, #ffb59e);
 }
 progress {
   display: block;
@@ -285,6 +285,6 @@ progress {
 .empty {
   padding: 50px 8px;
   text-align: center;
-  color: light-dark(#acc0d5, #33485d);
+  color: light-dark(#33485d, #acc0d5);
 }
 </style>

@@ -30,6 +30,6 @@ function change(event: Event) {
   padding: 4px 6px !important;
   background: var(--sub);
   border-color: var(--line);
-  color: light-dark(#bed3e6, #225b83);
+  color: light-dark(#225b83, #bed3e6);
 }
 </style>

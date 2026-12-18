@@ -82,7 +82,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 18px;
   padding: 3px 14px;
-  background: light-dark(#101f27, #f4f7fa);
+  background: light-dark(#f4f7fa, #101f27);
   border-bottom: 1px solid var(--line);
   overflow-x: auto;
   white-space: nowrap;
@@ -91,7 +91,7 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
 }
 small {
-  color: light-dark(#abc1d0, #33485d);
+  color: light-dark(#33485d, #abc1d0);
   font-size: 12px;
   margin-right: 4px;
 }

@@ -255,9 +255,9 @@ function submit(open = true) {
 </template>
 <style scoped>
 .extra-fields {
-  background: light-dark(#111a25, #f4f7fa);
+  background: light-dark(#f4f7fa, #111a25);
   padding: 10px 12px;
-  border: 1px solid light-dark(#2d3a4b, #c7d4e1);
+  border: 1px solid light-dark(#c7d4e1, #2d3a4b);
   border-radius: 7px;
 }
 .extra-fields summary {

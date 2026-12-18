@@ -10,7 +10,7 @@
   text-align: center;
 }
 .pane.dormant b {
-  color: light-dark(#e9f2ff, #225b83);
+  color: light-dark(#225b83, #e9f2ff);
 }
 .pane.dormant svg {
   color: var(--mint);
@@ -52,13 +52,13 @@
 }
 .shell-select select option {
   background: var(--panel);
-  color: light-dark(#e4edf4, #225b83);
+  color: light-dark(#225b83, #e4edf4);
 }
 .tools .icon.on,
 .tools .on,
 .on {
   color: var(--mint);
-  background: light-dark(#173533, #e9f0f6);
+  background: light-dark(#e9f0f6, #173533);
 }
 .tools {
   overflow-x: auto;
@@ -84,7 +84,7 @@
   border: 1px solid var(--line);
 }
 .divided .pane.selected {
-  border-color: light-dark(#3b8d80, #bdcedd);
+  border-color: light-dark(#bdcedd, #3b8d80);
 }
 .divided .terminal-host {
   inset: 38px 5px 5px 10px;
@@ -98,12 +98,12 @@
   align-items: center;
   justify-content: start;
   gap: 10px;
-  background: light-dark(#131d28, #f4f7fa);
+  background: light-dark(#f4f7fa, #131d28);
   color: var(--soft);
   font-size: 12px;
 }
 .selected .split-head {
-  background: light-dark(#19312f, #e9f0f6);
+  background: light-dark(#e9f0f6, #19312f);
   color: var(--mint);
 }
 .vertical .pane.first {
@@ -121,7 +121,7 @@
 .divider {
   position: absolute;
   touch-action: none;
-  background: light-dark(#26313c, #e9f0f6);
+  background: light-dark(#e9f0f6, #26313c);
 }
 .divider:hover,
 .divider:active {
@@ -160,7 +160,7 @@
   padding: 4px 9px;
   border-radius: 5px;
   font-size: 11px;
-  background: light-dark(#1d2c38, #e9f0f6);
+  background: light-dark(#e9f0f6, #1d2c38);
   color: var(--mint);
   opacity: 0.48;
 }
@@ -181,11 +181,11 @@
   right: 0;
   top: calc(100% + 6px);
   width: min(380px, 100%);
-  background: light-dark(#131d29, #f4f7fa);
+  background: light-dark(#f4f7fa, #131d29);
   padding: 10px;
   max-height: 37vh;
   overflow: auto;
-  border: 1px solid light-dark(#354559, #c7d4e1);
+  border: 1px solid light-dark(#c7d4e1, #354559);
   border-radius: 7px;
   box-shadow: 0 10px 20px #030a1355;
 }
@@ -204,12 +204,12 @@
 }
 .found-tabs button:hover {
   color: var(--mint);
-  background: light-dark(#203541, #e9f0f6);
+  background: light-dark(#e9f0f6, #203541);
 }
 .cross-divider {
   position: absolute;
   touch-action: none;
-  background: light-dark(#26313c, #e9f0f6);
+  background: light-dark(#e9f0f6, #26313c);
 }
 .cross-divider:hover,
 .cross-divider:active {

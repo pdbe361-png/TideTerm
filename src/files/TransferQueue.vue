@@ -115,7 +115,7 @@ watch(
   border-top: 1px solid var(--line);
   padding-top: 6px;
   font-size: 12px;
-  color: light-dark(#bbcbdf, #33485d);
+  color: light-dark(#33485d, #bbcbdf);
   flex: none;
 }
 .queue-head,
@@ -126,7 +126,7 @@ watch(
 }
 .queue-head {
   height: 26px;
-  color: light-dark(#c1dced, #225b83);
+  color: light-dark(#225b83, #c1dced);
 }
 button {
   color: var(--mint);
@@ -152,7 +152,7 @@ button:hover {
   flex-basis: 0;
 }
 .task.now {
-  background: light-dark(#203337, #e9f0f6);
+  background: light-dark(#e9f0f6, #203337);
   border-radius: 5px;
 }
 .task small {
@@ -164,7 +164,7 @@ button:hover {
 }
 .task[data-status='failed'] small,
 .detail-msg {
-  color: light-dark(#f1b385, #835915);
+  color: light-dark(#835915, #f1b385);
 }
 .detail-msg {
   font-size: 11px;

@@ -169,10 +169,10 @@ header h2 {
 }
 header span {
   flex: 1;
-  color: light-dark(#9db3cb, #33485d);
+  color: light-dark(#33485d, #9db3cb);
 }
 .scroll-history p {
-  color: light-dark(#a7b9cc, #33485d);
+  color: light-dark(#33485d, #a7b9cc);
   margin: 14px 0;
   line-height: 1.65;
 }
@@ -197,13 +197,13 @@ pre {
   overflow-wrap: anywhere;
   overflow: auto;
   height: 36vh;
-  background: light-dark(#0c121a, #ffffff);
-  color: light-dark(#dceaff, #225b83);
+  background: light-dark(#ffffff, #0c121a);
+  color: light-dark(#225b83, #dceaff);
   padding: 12px;
   border-radius: 6px;
   user-select: text;
 }
 [role='alert'] {
-  color: light-dark(#ffb489, #835915);
+  color: light-dark(#835915, #ffb489);
 }
 </style>

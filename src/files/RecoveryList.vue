@@ -136,8 +136,8 @@ function open() {
 <style scoped>
 .restore {
   font-size: 12px;
-  background: light-dark(#1c2b39, #e9f0f6);
-  color: light-dark(#bfd3e2, #33485d);
+  background: light-dark(#e9f0f6, #1c2b39);
+  color: light-dark(#33485d, #bfd3e2);
   padding: 4px 7px;
   border-radius: 5px;
 }

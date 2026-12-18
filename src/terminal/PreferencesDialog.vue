@@ -48,6 +48,9 @@ const draft = ref<Preferences>({
 })
 const size = ref(props.size)
 const theme = computed(() => terminalColors(draft.value))
+function rangeFill(value: number, min: number, max: number) {
+  return `${((value - min) / (max - min)) * 100}%`
+}
 const generalColors: ColorField[] = ['background', 'foreground', 'cursor', 'selectionBackground']
 const ansiColors = (Object.keys(colorFields) as ColorField[]).filter(
   (key) => !generalColors.includes(key),
@@ -227,6 +230,7 @@ onMounted(() => box.value?.showModal())
                 min="30"
                 max="100"
                 step="5"
+                :style="{ '--range-fill': rangeFill(draft.opacity, 30, 100) }"
                 v-model.number="draft.opacity"
               />
             </label>
@@ -238,6 +242,7 @@ onMounted(() => box.value?.showModal())
                 min="0"
                 max="4"
                 step="1"
+                :style="{ '--range-fill': rangeFill(draft.letterSpacing, 0, 4) }"
                 v-model.number="draft.letterSpacing"
               />
             </label>
@@ -261,6 +266,7 @@ onMounted(() => box.value?.showModal())
                 min="100"
                 max="180"
                 step="2"
+                :style="{ '--range-fill': rangeFill(draft.height, 100, 180) }"
                 v-model.number="draft.height"
               />
             </label>
@@ -592,9 +598,9 @@ onMounted(() => box.value?.showModal())
 .preferences {
   width: min(754px, 94vw);
   margin: auto;
-  color: light-dark(#d8e5f5, #225b83);
+  color: light-dark(#225b83, #d8e5f5);
   background: var(--panel);
-  border: 1px solid light-dark(#344457, #c7d4e1);
+  border: 1px solid light-dark(#c7d4e1, #344457);
   border-radius: 14px;
   box-shadow: 0 24px 90px #0009;
   font-size: 13px;
@@ -620,7 +626,7 @@ header {
 h2 {
   font-size: 16px;
   font-weight: 600;
-  color: light-dark(#ecf4ff, #225b83);
+  color: light-dark(#225b83, #ecf4ff);
 }
 .bottom {
   border-top: 1px solid var(--line);
@@ -637,7 +643,7 @@ h2 {
 }
 .mouse label {
   font-size: 14px;
-  color: light-dark(#e0e9f4, #225b83);
+  color: light-dark(#225b83, #e0e9f4);
 }
 .mouse p {
   margin: 6px 0;
@@ -655,21 +661,21 @@ h2 {
 }
 nav {
   overflow-y: auto;
-  background: light-dark(#101722, #f4f7fa);
+  background: light-dark(#f4f7fa, #101722);
   border-right: 1px solid var(--line);
   padding: 16px 10px;
 }
 nav button {
   width: 100%;
   justify-content: flex-start;
-  color: light-dark(#b1c4d9, #33485d);
+  color: light-dark(#33485d, #b1c4d9);
   padding: 11px;
   border-radius: 7px;
   margin-bottom: 5px;
 }
 nav button.selected {
   color: var(--mint);
-  background: light-dark(#183330, #e9f0f6);
+  background: light-dark(#e9f0f6, #183330);
 }
 nav button:hover:not(.selected) {
   background: var(--highlight);
@@ -726,7 +732,7 @@ nav button:hover:not(.selected) {
 }
 .preview {
   padding: 14px 18px;
-  border: 1px solid light-dark(#344457, #c7d4e1);
+  border: 1px solid light-dark(#c7d4e1, #344457);
   border-radius: 9px;
   overflow: auto;
   white-space: nowrap;
@@ -759,14 +765,14 @@ nav button:hover:not(.selected) {
   border-radius: 7px;
   padding: 6px;
   flex: 1;
-  border: 1px solid light-dark(#334252, #c7d4e1);
+  border: 1px solid light-dark(#c7d4e1, #334252);
   gap: 5px;
-  color: light-dark(#bfcddf, #33485d);
+  color: light-dark(#33485d, #bfcddf);
 }
 .themes button[aria-pressed='true'] {
   border-color: var(--mint);
   color: var(--mint);
-  background: light-dark(#16312e, #e9f0f6);
+  background: light-dark(#e9f0f6, #16312e);
 }
 .themes i {
   font: 600 13px Consolas;
@@ -783,7 +789,7 @@ label {
   flex-direction: column;
   align-items: stretch;
   gap: 5px;
-  color: light-dark(#c1cedd, #33485d);
+  color: light-dark(#33485d, #c1cedd);
   font-size: 12px;
 }
 .completion .lead {
@@ -818,19 +824,47 @@ label.switch {
   gap: 9px;
 }
 select {
-  background: light-dark(#0f151e, #f4f7fa);
-  border: 1px solid light-dark(#334252, #c7d4e1);
+  background: light-dark(#f4f7fa, #0f151e);
+  border: 1px solid light-dark(#c7d4e1, #334252);
   border-radius: 6px;
   padding: 7px 10px;
-  color: light-dark(#e5ecf4, #225b83);
+  color: light-dark(#225b83, #e5ecf4);
   font-size: 13px;
 }
 input {
   accent-color: var(--mint);
 }
 input[type='range'] {
+  appearance: none;
   height: 33px;
   width: 100%;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  --range-track: light-dark(#d8e1e9, #364455);
+}
+input[type='range']::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--mint) 0 var(--range-fill),
+    var(--range-track) var(--range-fill) 100%
+  );
+}
+input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -4px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--mint);
+}
+input[type='range']:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+  border-radius: 6px;
 }
 input[type='checkbox'] {
   width: 15px;
@@ -843,6 +877,6 @@ p {
   margin-top: 14px;
 }
 [role='alert'] {
-  color: light-dark(#ffb691, #835915);
+  color: light-dark(#835915, #ffb691);
 }
 </style>

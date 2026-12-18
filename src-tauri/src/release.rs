@@ -77,7 +77,7 @@ pub async fn check_release() -> Result<Update> {
                     "--header",
                     "Accept: application/vnd.github+json",
                     "--user-agent",
-                    "TideTerm/1.0.0",
+                    concat!("TideTerm/", env!("CARGO_PKG_VERSION")),
                     "--write-out",
                     "\n%{http_code}",
                     RELEASES_API,

@@ -120,9 +120,9 @@ function cancel() {
   margin-top: 10px;
 }
 .key-preset select {
-  background: light-dark(#0d141d, #f4f7fa);
-  color: light-dark(#bfd4f5, #225b83);
-  border: 1px solid light-dark(#344255, #c7d4e1);
+  background: light-dark(#f4f7fa, #0d141d);
+  color: light-dark(#225b83, #bfd4f5);
+  border: 1px solid light-dark(#c7d4e1, #344255);
   border-radius: 6px;
   padding: 5px 9px;
 }
@@ -142,7 +142,7 @@ p,
   line-height: 1.6;
 }
 [role='alert'] {
-  color: light-dark(#ffbf88, #835915);
+  color: light-dark(#835915, #ffbf88);
 }
 .binding {
   height: 42px;
@@ -156,12 +156,12 @@ p,
     13px Consolas,
     'Microsoft Yahei UI',
     monospace;
-  color: light-dark(#bfd4f5, #225b83);
+  color: light-dark(#225b83, #bfd4f5);
   min-width: 142px;
   padding: 5px;
-  background: light-dark(#0d141d, #f4f7fa);
+  background: light-dark(#f4f7fa, #0d141d);
   border-radius: 6px;
-  border: 1px solid light-dark(#344255, #c7d4e1);
+  border: 1px solid light-dark(#c7d4e1, #344255);
 }
 .key:hover,
 .key.listening {

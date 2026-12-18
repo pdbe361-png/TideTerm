@@ -118,14 +118,14 @@ watch(
   font-size: 16px;
 }
 .log-lines {
-  background: light-dark(#0c131d, #f4f7fa);
+  background: light-dark(#f4f7fa, #0c131d);
   user-select: text;
 }
 .log-row {
   display: grid;
   grid-template-columns: 38px 33px minmax(0, 1fr) 40px;
   padding: 8px 12px;
-  border-bottom: 1px solid light-dark(#233043, #c7d4e1);
+  border-bottom: 1px solid light-dark(#c7d4e1, #233043);
   gap: 6px;
 }
 .log-row code {
@@ -137,12 +137,12 @@ watch(
   white-space: pre-wrap;
 }
 [data-severity='错误'] {
-  color: light-dark(#ff9393, #a9323c);
+  color: light-dark(#a9323c, #ff9393);
 }
 [data-severity='警告'] {
-  color: light-dark(#ffcb6b, #835915);
+  color: light-dark(#835915, #ffcb6b);
 }
 [data-severity='成功'] {
-  color: light-dark(#7ae6c4, #14654d);
+  color: light-dark(#14654d, #7ae6c4);
 }
 </style>

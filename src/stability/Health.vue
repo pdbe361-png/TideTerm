@@ -366,12 +366,12 @@ header {
 header h2,
 h3 {
   flex: 1;
-  color: light-dark(#f1f7ff, #225b83);
+  color: light-dark(#225b83, #f1f7ff);
   font-weight: 600;
 }
 span,
 small {
-  color: light-dark(#93a9c1, #33485d);
+  color: light-dark(#33485d, #93a9c1);
 }
 .stats {
   display: grid;
@@ -379,11 +379,11 @@ small {
   gap: 8px;
 }
 .stats div {
-  background: light-dark(#101925, #f4f7fa);
+  background: light-dark(#f4f7fa, #101925);
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 10px 12px;
-  color: light-dark(#acc3d8, #33485d);
+  color: light-dark(#33485d, #acc3d8);
   font-size: 12px;
 }
 b {
@@ -393,7 +393,7 @@ b {
   margin-top: 4px;
 }
 .timing-trend {
-  background: light-dark(#101925, #f4f7fa);
+  background: light-dark(#f4f7fa, #101925);
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 10px;
@@ -406,7 +406,7 @@ b {
   flex-wrap: wrap;
   gap: 10px 18px;
   font-size: 12px;
-  color: light-dark(#b5c9dc, #33485d);
+  color: light-dark(#33485d, #b5c9dc);
 }
 .trend-heading > span:first-child {
   flex: 1;
@@ -432,7 +432,7 @@ b {
   display: grid;
   gap: 2px;
   flex: 1;
-  border-block: 1px solid light-dark(#2b3a4b, #c7d4e1);
+  border-block: 1px solid light-dark(#c7d4e1, #2b3a4b);
   background: linear-gradient(
     transparent calc(50% - 1px),
     #2b3a4b 50%,
@@ -470,7 +470,7 @@ label.prediction {
   align-items: flex-start;
   gap: 8px;
   padding: 9px 11px;
-  background: light-dark(#101925, #f4f7fa);
+  background: light-dark(#f4f7fa, #101925);
   border: 1px solid var(--line);
   border-radius: 8px;
   cursor: pointer;
@@ -483,7 +483,7 @@ label.prediction {
 .prediction small:last-child {
   display: block;
   margin-top: 3px;
-  color: light-dark(#b6c9db, #33485d);
+  color: light-dark(#33485d, #b6c9db);
 }
 .response header {
   margin-bottom: 8px;
@@ -523,8 +523,8 @@ td:first-child {
   text-overflow: ellipsis;
 }
 th {
-  background: light-dark(#1c2a3b, #e9f0f6);
-  color: light-dark(#becfe4, #225b83);
+  background: light-dark(#e9f0f6, #1c2a3b);
+  color: light-dark(#225b83, #becfe4);
   position: sticky;
   top: 0;
 }

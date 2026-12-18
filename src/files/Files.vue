@@ -641,14 +641,14 @@ onBeforeUnmount(() => {
 .file-bar button {
   max-width: 132px;
   font-size: 12px;
-  background: light-dark(#1c2b39, #e9f0f6);
-  color: light-dark(#bfd3e2, #33485d);
+  background: light-dark(#e9f0f6, #1c2b39);
+  color: light-dark(#33485d, #bfd3e2);
   padding: 4px 7px;
   border-radius: 5px;
 }
 .file-bar button:hover,
 .file-bar button[aria-pressed='true'] {
-  background: light-dark(#164339, #e1f1ec);
+  background: light-dark(#e1f1ec, #164339);
   color: var(--mint);
 }
 
@@ -656,14 +656,14 @@ onBeforeUnmount(() => {
   margin: auto;
   padding: 0;
   border: 0;
-  color: light-dark(#d3e0ee, #225b83);
+  color: light-dark(#225b83, #d3e0ee);
   border-radius: 12px;
   background: transparent;
 }
 .file-dialog.panel {
-  background: light-dark(#161e29, #f4f7fa);
+  background: light-dark(#f4f7fa, #161e29);
   padding: 22px 24px;
-  border: 1px solid light-dark(#374355, #c7d4e1);
+  border: 1px solid light-dark(#c7d4e1, #374355);
 }
 .file-dialog::backdrop {
   background: #030913bb;
@@ -685,7 +685,7 @@ onBeforeUnmount(() => {
   font-size: 12px;
 }
 .files header {
-  color: light-dark(#d7e3f2, #225b83);
+  color: light-dark(#225b83, #d7e3f2);
   font-size: 13px;
 }
 .files p {

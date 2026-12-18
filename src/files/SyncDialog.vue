@@ -219,7 +219,7 @@ section span {
   overflow-wrap: anywhere;
 }
 section b {
-  color: light-dark(#a8c5df, #225b83);
+  color: light-dark(#225b83, #a8c5df);
   font-weight: 400;
 }
 [data-kind='add'] b {
@@ -227,6 +227,6 @@ section b {
 }
 [data-kind='update'] b,
 section button {
-  color: light-dark(#ffc794, #835915);
+  color: light-dark(#835915, #ffc794);
 }
 </style>

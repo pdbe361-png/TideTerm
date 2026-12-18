@@ -91,7 +91,7 @@ p,
 small,
 header span {
   font-size: 12px;
-  color: light-dark(#a8bbcc, #33485d);
+  color: light-dark(#33485d, #a8bbcc);
   line-height: 1.65;
 }
 .remote-hints label {
@@ -99,7 +99,7 @@ header span {
   flex-direction: row;
   align-items: flex-start;
   gap: 10px;
-  background: light-dark(#101925, #f4f7fa);
+  background: light-dark(#f4f7fa, #101925);
   border: 1px solid var(--line);
   padding: 10px 12px;
   margin: 8px 0;

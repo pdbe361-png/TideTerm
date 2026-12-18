@@ -82,7 +82,7 @@ const axis = () => (props.zone === 'bottom' ? 'height' : 'width')
   gap: 4px;
   min-height: 33px;
   flex: none;
-  background: light-dark(#131d29, #f4f7fa);
+  background: light-dark(#f4f7fa, #131d29);
   border-bottom: 1px solid var(--line);
   padding: 3px 8px;
 }
@@ -103,7 +103,7 @@ const axis = () => (props.zone === 'bottom' ? 'height' : 'width')
 }
 .dock-tabs button.selected {
   color: var(--mint);
-  background: light-dark(#233740, #e9f0f6);
+  background: light-dark(#e9f0f6, #233740);
 }
 .dock-bar small {
   color: var(--soft);

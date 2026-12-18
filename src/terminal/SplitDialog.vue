@@ -47,7 +47,7 @@ dialog {
   border-radius: 12px;
   padding: 20px;
   background: var(--panel);
-  color: light-dark(#e6efff, #225b83);
+  color: light-dark(#225b83, #e6efff);
   border: 1px solid var(--line);
 }
 dialog::backdrop {
@@ -70,7 +70,7 @@ footer {
   padding: 9px 4px;
 }
 label:hover {
-  background: light-dark(#1b2b38, #e9f0f6);
+  background: light-dark(#e9f0f6, #1b2b38);
 }
 b {
   color: var(--mint);

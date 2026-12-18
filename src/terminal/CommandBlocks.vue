@@ -84,14 +84,14 @@ function close() {
   max-height: 85vh;
   margin: auto;
   font-size: 13px;
-  color: light-dark(#dbe4f3, #225b83);
+  color: light-dark(#225b83, #dbe4f3);
 }
 .command-blocks::backdrop {
   background: #050913bb;
 }
 details,
 .confirm {
-  background: light-dark(#0b121b, #ffffff);
+  background: light-dark(#ffffff, #0b121b);
   margin: 10px 0;
   padding: 10px 14px;
   border-radius: 7px;
@@ -102,7 +102,7 @@ summary {
 }
 small,
 summary span {
-  color: light-dark(#efbc7d, #835915);
+  color: light-dark(#835915, #efbc7d);
 }
 summary span {
   float: right;
@@ -122,6 +122,6 @@ pre {
 .confirm {
   position: sticky;
   bottom: 0;
-  border: 1px solid light-dark(#566879, #c7d4e1);
+  border: 1px solid light-dark(#c7d4e1, #566879);
 }
 </style>
