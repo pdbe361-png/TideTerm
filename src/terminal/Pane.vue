@@ -60,6 +60,7 @@ const emit = defineEmits<{
   locate: [link: TargetLink]
   fill: [text: string]
   connectionState: [generation: string, phase: string, retry: boolean, reason: string]
+  reconnect: []
   fallback: []
 }>()
 const host = ref<HTMLDivElement>()
@@ -929,6 +930,8 @@ defineExpose({
     <div class="empty" v-else-if="tab.phase === 'offline' && !expected">
       <b>连接已结束</b>
       <span>{{ tab.reason }}</span>
+      <button class="primary" @click="emit('reconnect')">重试连接</button>
+      <small>也可按 Enter 重连</small>
     </div>
     <dialog
       v-if="riskLine"

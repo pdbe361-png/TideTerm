@@ -60,7 +60,7 @@ await fixture(async (env) => {
   await env.cmd('fastFiles')
   await desktop(
     async function restoreTransfer(p) {
-      await p.locator('.profile').filter({ hasText: 'recovery' }).locator('button').first().click()
+      await p.locator('.profile').filter({ hasText: 'recovery' }).locator('button').first().dblclick()
       await p.locator('form input[type=password]').fill(env.password)
       await click(p, '登录')
       await output(p, 'TEST password READY')

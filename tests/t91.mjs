@@ -18,7 +18,7 @@ await fixture((env) =>
     await p
       .locator('#profile-' + first.id + ' button')
       .first()
-      .click()
+      .dblclick()
     await p.getByText('信任并保存', { exact: true }).click()
     await p.locator('form input[type=password]').fill(env.password)
     await click(p, '登录')

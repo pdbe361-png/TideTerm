@@ -26,7 +26,7 @@ await fixture((env) =>
       for (let wave = 0; wave < 6; wave++) {
         await simulateNetwork(p, true)
         for (let i = 0; i < 10; i++) {
-          await p.locator('.profile button').first().click()
+          await p.locator('.profile button').first().dblclick()
           await p.locator('form:visible input[type=password]').fill(env.password)
           await click(p, '登录')
           await output(p, 'TEST password READY')

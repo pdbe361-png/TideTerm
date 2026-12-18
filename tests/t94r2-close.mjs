@@ -13,6 +13,10 @@ const settings = async (p) => {
 }
 const pin = async (p, value) => {
   await p.locator('.tab.active .tab-label').click({ button: 'right' })
+  await p
+    .getByRole('menu', { name: '标签右键菜单' })
+    .getByRole('menuitem', { name: '标签管理', exact: true })
+    .click()
   await p.getByLabel('固定到左侧').setChecked(value)
   await click(p, '应用更改')
 }

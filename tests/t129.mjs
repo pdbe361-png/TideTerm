@@ -63,7 +63,7 @@ await fixture((a) =>
       async function batch92(p) {
         const press = (n) => click(p, n)
         async function connect(name, env) {
-          await p.locator('.profile').filter({ hasText: name }).locator('button').first().click()
+          await p.locator('.profile').filter({ hasText: name }).locator('button').first().dblclick()
           await p.locator('form input[type=password]').fill(env.password)
           await press('登录')
           await output(p, 'TEST password READY')

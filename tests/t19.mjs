@@ -42,7 +42,7 @@ await fixture((gateway) =>
       assert.equal((await dest.cmd('stats')).active, 0)
       await gateway.cmd('allow 0')
       const saved = page.locator('.profile').getByText('target-via-jump')
-      await saved.click()
+      await saved.dblclick()
       await auth(gateway, '跳板机')
       await page
         .locator('.tools')
@@ -50,7 +50,7 @@ await fixture((gateway) =>
         .waitFor()
       await close()
       await gateway.cmd('rotate')
-      await saved.click()
+      await saved.dblclick()
       await page
         .locator('.tools')
         .getByText(/主机指纹已变化/)

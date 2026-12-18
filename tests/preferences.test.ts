@@ -7,6 +7,28 @@ describe('terminal preferences', () => {
     expect(parsePreferences(null)).toEqual(defaults())
     expect(terminalOptions(defaults()).scrollback).toBe(5000)
   })
+  it('validates persisted desktop integration options and defaults old records to opt-in', () => {
+    const enabled = parsePreferences(
+      JSON.stringify({
+        trayEnabled: true,
+        wakeShortcut: 'Ctrl+Alt+F9',
+        checkUpdatesOnStart: true,
+      }),
+    )
+    expect(enabled.trayEnabled).toBe(true)
+    expect(enabled.wakeShortcut).toBe('Ctrl+Alt+F9')
+    expect(enabled.checkUpdatesOnStart).toBe(true)
+    const invalid = parsePreferences(
+      JSON.stringify({
+        trayEnabled: 'true',
+        wakeShortcut: 'Ctrl+D',
+        checkUpdatesOnStart: 1,
+      }),
+    )
+    expect(invalid.trayEnabled).toBe(false)
+    expect(invalid.wakeShortcut).toBe('')
+    expect(invalid.checkUpdatesOnStart).toBe(false)
+  })
   it('does not pass arbitrary strings or unsupported limits to the terminal', () => {
     const config = parsePreferences(
       JSON.stringify({

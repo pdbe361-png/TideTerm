@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onBeforeUnmount, ref } from 'vue'
 export type MenuEntry = { id: string; label: string; disabled?: boolean; danger?: boolean }
-const props = defineProps<{ x: number; y: number; label: string; items: MenuEntry[] }>()
+const props = defineProps<{
+  x: number
+  y: number
+  label: string
+  items: MenuEntry[]
+  target?: string
+}>()
 const emit = defineEmits<{ select: [id: string]; close: [] }>()
 const root = ref<HTMLElement>()
 const left = ref(0),
@@ -15,7 +21,8 @@ function dismiss(restore = false) {
   emit('close')
   if (restore)
     void nextTick(() => {
-      if (previous?.isConnected && !document.querySelector('dialog[open]')) previous.focus()
+      const modal = document.querySelector('dialog[open]')
+      if (previous?.isConnected && (!modal || modal.contains(previous))) previous.focus()
     })
 }
 function outside(e: PointerEvent) {
@@ -52,9 +59,18 @@ onMounted(async () => {
   previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
   await nextTick()
   if (!root.value) return
-  const { width, height } = root.value.getBoundingClientRect()
-  left.value = Math.max(5, Math.min(props.x, window.innerWidth - width - 5))
-  top.value = Math.max(5, Math.min(props.y, window.innerHeight - height - 5))
+  const menu = root.value
+  const scale = menu.getBoundingClientRect().width / menu.offsetWidth || 1
+  const modal = menu.closest('dialog')?.getBoundingClientRect()
+  const minX = Math.max(5, (modal?.left ?? 0) + 5)
+  const minY = Math.max(5, (modal?.top ?? 0) + 5)
+  const maxX = Math.min(window.innerWidth, modal?.right ?? window.innerWidth) - 5
+  const maxY = Math.min(window.innerHeight, modal?.bottom ?? window.innerHeight) - 5
+  menu.style.maxHeight = (maxY - minY) / scale + 'px'
+  menu.style.maxWidth = Math.min(270, (maxX - minX) / scale) + 'px'
+  const bounds = menu.getBoundingClientRect()
+  left.value = (Math.max(minX, Math.min(props.x, maxX - bounds.width)) - bounds.left) / scale
+  top.value = (Math.max(minY, Math.min(props.y, maxY - bounds.height)) - bounds.top) / scale
   placed.value = true
   await nextTick()
   if (!root.value) return
@@ -70,7 +86,7 @@ onBeforeUnmount(() => {
 })
 </script>
 <template>
-  <Teleport to="#workspace-overlays">
+  <Teleport :to="target || '#workspace-overlays'">
     <div
       ref="root"
       class="workspace-menu"

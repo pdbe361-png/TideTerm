@@ -16,7 +16,7 @@ await fixture((env) =>
       if (row === rows[3]) await apply('disable')
     }
     await p.reload()
-    await p.locator('.profile').getByText('节点 1').click()
+    await p.locator('.profile').getByText('节点 1').dblclick()
     await p.getByText('信任并保存', { exact: true }).click()
     await p.locator('form input[type=password]').fill(env.password)
     await click(p, '登录')

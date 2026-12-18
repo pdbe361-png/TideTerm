@@ -49,6 +49,15 @@ it('T159 one host observer and document listener serve visible terminals and rel
   vi.stubGlobal('ResizeObserver', Observer)
   const doc = new EventTarget()
   vi.stubGlobal('document', doc)
+  const queries: EventTarget[] = []
+  vi.stubGlobal('window', {
+    devicePixelRatio: 1,
+    matchMedia: () => {
+      const query = new EventTarget()
+      queries.push(query)
+      return query
+    },
+  })
   const first = {} as HTMLElement,
     second = {} as HTMLElement
   const a = vi.fn(),
@@ -64,16 +73,23 @@ it('T159 one host observer and document listener serve visible terminals and rel
   deliver([{ target: second }, { target: first }])
   expect(a).toHaveBeenCalledTimes(2)
   expect(b).toHaveBeenCalledTimes(1)
+  expect(queries).toHaveLength(1)
+  queries[0].dispatchEvent(new Event('change'))
+  expect(queries).toHaveLength(2)
+  expect(a).toHaveBeenCalledTimes(3)
+  expect(b).toHaveBeenCalledTimes(1)
   doc.dispatchEvent(new Event('visibilitychange'))
   expect(b).toHaveBeenCalledTimes(2)
   unobserveA()
   unwatchA()
   unwatchB()
+  queries[1].dispatchEvent(new Event('change'))
+  expect(queries).toHaveLength(2)
   doc.dispatchEvent(new Event('visibilitychange'))
   expect(disconnected).toBe(1)
   expect(seen.size).toBe(0)
   expect(terminalViewportStats()).toEqual({ mounted: 0, observed: 0 })
-  expect(a).toHaveBeenCalledTimes(3)
+  expect(a).toHaveBeenCalledTimes(4)
 })
 
 it('T159 closing a connection awaits the same cleanup and drops its queued input on disconnect', async () => {

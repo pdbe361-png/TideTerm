@@ -137,10 +137,35 @@ export const statusItems = {
 } as const
 export type ToolbarItem = keyof typeof toolbarItems
 export type StatusItem = keyof typeof statusItems
+export const wakeModifiers = ['Ctrl+Alt', 'Ctrl+Shift', 'Alt+Shift'] as const
+export const wakeKeys = [
+  'Space',
+  ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+  ...Array.from({ length: 11 }, (_, i) => 'F' + (i + 1)),
+]
+export type DesktopStatus = {
+  trayEnabled: boolean
+  wakeShortcut: string
+  trayFailed: boolean
+  shortcutFailed: boolean
+}
+export function validWakeShortcut(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    (value === '' ||
+      wakeModifiers.some(
+        (prefix) =>
+          value.startsWith(prefix + '+') && wakeKeys.includes(value.slice(prefix.length + 1)),
+      ))
+  )
+}
 export type Preferences = {
   theme: keyof typeof palettes
   uiTheme: 'dark' | 'light' | 'system'
   clipboardExpiry: number
+  trayEnabled: boolean
+  wakeShortcut: string
+  checkUpdatesOnStart: boolean
   customTheme: boolean
   customColors: Partial<Record<ColorField, string>>
   opacity: number
@@ -190,6 +215,9 @@ export function defaults(): Preferences {
     theme: 'tide',
     uiTheme: 'dark',
     clipboardExpiry: 0,
+    trayEnabled: false,
+    wakeShortcut: '',
+    checkUpdatesOnStart: false,
     customTheme: false,
     customColors: {},
     opacity: 100,
@@ -243,6 +271,9 @@ export function parsePreferences(raw: string | null): Preferences {
   if (typeof v.theme === 'string' && Object.hasOwn(palettes, v.theme)) next.theme = v.theme
   if (['dark', 'light', 'system'].includes(v.uiTheme)) next.uiTheme = v.uiTheme
   if ([0, 30, 60, 120, 300].includes(v.clipboardExpiry)) next.clipboardExpiry = v.clipboardExpiry
+  if (typeof v.trayEnabled === 'boolean') next.trayEnabled = v.trayEnabled
+  if (validWakeShortcut(v.wakeShortcut)) next.wakeShortcut = v.wakeShortcut
+  if (typeof v.checkUpdatesOnStart === 'boolean') next.checkUpdatesOnStart = v.checkUpdatesOnStart
   if (fonts.includes(v.font)) next.font = v.font
   if (typeof v.customTheme === 'boolean') next.customTheme = v.customTheme
   if (v.customColors && typeof v.customColors === 'object' && !Array.isArray(v.customColors)) {

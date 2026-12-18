@@ -4,12 +4,13 @@ TideTerm 是面向 Windows 的桌面 SSH 客户端。它提供多会话终端、
 
 TideTerm is a desktop SSH client for Windows with multi-session terminals, command suggestions, file transfers, and operations tooling.
 
-当前源码版本为 **1.0.1 发布候选版**。本次修正 1.0.0 界面深浅色混用和终端外观滑块轨道显示问题，增加真实渲染颜色及滑块数值的原生回归测试。完整英文界面、托盘及全局唤起热键仍处于后续开发计划中。现有应用支持简体中文界面。
+当前源码版本为 **1.0.2 桌面交互与收尾候选版**。会话树及会话管理窗口采用单击选择、双击连接、Ctrl/Shift 多选和右键批量操作；标签提供批量关闭和离线 Enter 重连。增加 Windows 系统托盘、可配置的全局唤起快捷键、可选启动版本检查与高 DPI 布局处理。现有应用支持简体中文，完整英文界面仍在开发计划中。
 
 ## 功能
 
 - SSH 密码、私钥、键盘交互及 Windows OpenSSH Agent 认证，主机指纹管理、跳板连接和本机端口转发。
-- 标签管理、拖动排序、分屏、独立窗口、工作区恢复、快捷命令和历史提示。
+- 会话多选、批量普通或只读连接、分组与收藏、标签右键批量关闭、离线 Enter 重连、拖动排序、分屏、独立窗口和工作区恢复。
+- Windows 托盘、可配置全局唤起热键、界面主题与缩放、可选启动版本提醒、快捷命令和历史提示。
 - SFTP 文件浏览、上传下载、双栏管理、远程文本编辑、文件搜索、目录同步与断点续传。
 - 自动重连、输入及网络延迟诊断、可选预测回显和分批输出渲染。
 - 主密码和离机锁定、生产命令确认、只读连接、脱敏操作审计、加密配置备份和自动快照。
@@ -30,7 +31,7 @@ npm run desktop
 ./run.ps1 package
 ```
 
-产物保存在 `artifacts/1.0.1/`，包括 NSIS 安装包、免安装程序、便携启动脚本和 SHA-256 校验清单。
+产物保存在 `artifacts/1.0.2/`，包括 NSIS 安装包、免安装程序、便携启动脚本和 SHA-256 校验清单。
 
 默认启动使用 Windows 用户应用数据目录。若需要将配置独立保存在程序旁，运行 `TideTerm.exe --portable` 或压缩包内的 `TideTerm-Portable.cmd`。也可以使用 `--profile example` 创建命名配置，或在运维中心的“配置与版本”中打开独立窗口。记住的 SSH 凭据由当前 Windows 用户的系统凭据库管理。
 
@@ -42,6 +43,7 @@ npm run build
 python -m pip install -r tests/requirements.txt
 ./run.ps1 test
 ./run.ps1 phase100-test
+./run.ps1 phase102-test
 ```
 
 原生集成测试需要 Microsoft Edge 和 Python，使用临时数据目录、合成会话及本机回环 SSH 服务。测试不会连接实际业务服务器。`tests/verify-package.ps1` 可核对安装包、ZIP、版本及校验清单。

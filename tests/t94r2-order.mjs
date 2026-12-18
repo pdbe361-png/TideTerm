@@ -69,6 +69,10 @@ await fixture((env) =>
       assert.equal(await active(p), first)
 
       await label(p, echo).click({ button: 'right' })
+      await p
+        .getByRole('menu', { name: '标签右键菜单' })
+        .getByRole('menuitem', { name: '标签管理', exact: true })
+        .click()
       await p.getByLabel('固定到左侧').check()
       await click(p, '应用更改')
       await beginDrag(p, second, echo)
@@ -77,6 +81,10 @@ await fixture((env) =>
       assert.deepEqual(await ids(p), [echo, second, first])
 
       await label(p, second).click({ button: 'right' })
+      await p
+        .getByRole('menu', { name: '标签右键菜单' })
+        .getByRole('menuitem', { name: '标签管理', exact: true })
+        .click()
       assert.equal(await p.getByRole('button', { name: '左移一位' }).isDisabled(), true)
       await click(p, '右移一位')
       await waitOrder(p, [echo, first, second])

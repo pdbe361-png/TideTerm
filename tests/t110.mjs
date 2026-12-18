@@ -41,7 +41,7 @@ await fixture(async (env) => {
       await p.getByText(/当前会话没有待恢复/).waitFor()
       await click(p, '关闭')
       await click(p, '关闭文件面板')
-      await p.locator('.profile').filter({ hasText: 'saved' }).locator('button').first().click()
+      await p.locator('.profile').filter({ hasText: 'saved' }).locator('button').first().dblclick()
       await p.locator('form input[type=password]').fill(env.password)
       await click(p, '登录')
       await output(p, 'TEST password READY')

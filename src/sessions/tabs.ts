@@ -13,10 +13,38 @@ export function hasCloseRisk(t: Tab) {
 export function retained(t: Tab) {
   return hasCloseRisk(t) || !!t.fileManager || !['online', 'offline'].includes(t.phase)
 }
-export const candidates = (tabs: Tab[], keep: string) =>
-  tabs.filter((t) => t.tabId !== keep && !retained(t))
-export function closePlan(tabs: Tab[], keep: string) {
-  return candidates(tabs, keep).map((t) => ({
+export type CloseScope = 'other' | 'left' | 'right' | 'all' | 'offline'
+export const bulkCloseLabels: Record<CloseScope, string> = {
+  other: '关闭其他标签',
+  left: '关闭左侧标签',
+  right: '关闭右侧标签',
+  all: '关闭全部标签',
+  offline: '关闭离线标签',
+}
+export function candidates(
+  tabs: Tab[],
+  keep: string,
+  scope: CloseScope = 'other',
+  editorConnection?: string,
+) {
+  const anchor = tabs.findIndex((t) => t.tabId === keep)
+  if (anchor < 0) return []
+  return tabs.filter((t, index) => {
+    if (retained(t) || (editorConnection && t.connectionId === editorConnection)) return false
+    if (scope === 'all') return true
+    if (scope === 'offline') return t.phase === 'offline'
+    if (scope === 'left') return index < anchor
+    if (scope === 'right') return index > anchor
+    return index !== anchor
+  })
+}
+export function closePlan(
+  tabs: Tab[],
+  keep: string,
+  scope: CloseScope = 'other',
+  editorConnection?: string,
+) {
+  return candidates(tabs, keep, scope, editorConnection).map((t) => ({
     tabId: t.tabId,
     connectionId: t.connectionId,
     name: t.name,

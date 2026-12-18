@@ -31,6 +31,7 @@ import KnownHosts from './KnownHosts.vue'
 import Audit from './Audit.vue'
 import SecuritySettings from './SecuritySettings.vue'
 import Configuration from './Configuration.vue'
+import type { ProfileBatchStart } from './profileBatch'
 import { useOps, message } from './store'
 import './center.css'
 const pages = [
@@ -50,8 +51,16 @@ const pages = [
   { title: 'AI 辅助', icon: Sparkles, component: Assistant },
 ]
 const ops = useOps()
+const props = defineProps<{ batchStart?: ProfileBatchStart; releaseVersion?: string }>()
 const emit = defineEmits<{ close: [] }>()
-const active = ref(0),
+const start = ref(props.batchStart)
+const active = ref(
+    props.batchStart
+      ? pages.findIndex((page) => page.component === Batch)
+      : props.releaseVersion
+        ? pages.findIndex((page) => page.component === Configuration)
+        : 0,
+  ),
   view = computed(() => pages[active.value]),
   err = ref(''),
   locked = ref(false)
@@ -62,6 +71,10 @@ onMounted(() => {
 })
 function close() {
   if (!locked.value) emit('close')
+}
+function choose(index: number) {
+  if (index !== active.value) start.value = undefined
+  active.value = index
 }
 </script>
 <template>
@@ -76,7 +89,7 @@ function close() {
         :key="v.title"
         :disabled="locked"
         :class="{ selected: i === active }"
-        @click="active = i"
+        @click="choose(i)"
       >
         <component :is="v.icon" :size="16" />
         {{ v.title }}
@@ -94,6 +107,13 @@ function close() {
         v-else
         :is="view.component"
         :key="view.title"
+        v-bind="
+          view.component === Batch
+            ? { start }
+            : view.component === Configuration
+              ? { releaseVersion }
+              : {}
+        "
         @close="close"
         @lock="locked = $event"
       />

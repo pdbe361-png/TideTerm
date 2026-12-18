@@ -73,7 +73,7 @@ await fixture(async (env) => {
       assert.ok(!Buffer.from(blob.body).includes(Buffer.from('private draft131')))
       db.close()
       const press = (n) => click(p, n)
-      await p.locator('.profile').filter({ hasText: 'editor131' }).locator('button').first().click()
+      await p.locator('.profile').filter({ hasText: 'editor131' }).locator('button').first().dblclick()
       await p.locator('form input[type=password]').fill(env.password)
       await press('登录')
       await output(p, 'TEST password READY')

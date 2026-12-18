@@ -12,8 +12,10 @@ import {
   Check,
   PanelsTopLeft,
   FolderOpen,
+  Monitor,
 } from 'lucide-vue-next'
 import ShortcutEditor from './ShortcutEditor.vue'
+import { actionFor, actions } from './shortcuts'
 import {
   defaults,
   terminalColors,
@@ -30,11 +32,15 @@ import {
   palettes,
   scrollLimits,
   shapes,
+  wakeKeys,
+  wakeModifiers,
+  type DesktopStatus,
   type Preferences,
 } from './preferences'
 const props = defineProps<{
   model: Preferences
   size: number
+  desktop: DesktopStatus
   save: (model: Preferences, size: number) => Promise<void>
 }>()
 const emit = defineEmits<{ close: []; restoreDock: [] }>()
@@ -83,7 +89,13 @@ const sections = [
   { name: '标签与工具栏', icon: PanelsTopLeft },
   { name: '文件管理', icon: FolderOpen },
   { name: '工作区布局', icon: PanelsTopLeft },
+  { name: '桌面功能', icon: Monitor },
 ]
+const wakeGroup = computed(() => draft.value.wakeShortcut.split('+').slice(0, -1).join('+'))
+const wakeKey = computed(() => draft.value.wakeShortcut.split('+').at(-1) || 'T')
+function setWakeShortcut(modifiers: string, key: string) {
+  draft.value.wakeShortcut = modifiers + '+' + key
+}
 const section = ref(0)
 const busy = ref(false),
   error = ref('')
@@ -94,6 +106,21 @@ function reset() {
 }
 async function commit() {
   if (busy.value) return
+  const shortcut = draft.value.wakeShortcut
+  if (shortcut.startsWith('Ctrl+Shift+') && /^[A-Z]$/.test(wakeKey.value)) {
+    const action = actionFor(
+      {
+        code: 'Key' + wakeKey.value,
+        ctrlKey: true,
+        shiftKey: true,
+      } as KeyboardEvent,
+      draft.value.keys,
+    )
+    if (action) {
+      error.value = '唤起快捷键与「' + actions[action] + '」冲突，请调整组合。'
+      return
+    }
+  }
   busy.value = true
   try {
     await props.save(draft.value, size.value)
@@ -580,6 +607,62 @@ onMounted(() => box.value?.showModal())
           <p>窄窗口会自动将部分面板移至底部，窗口加宽后恢复所选位置和尺寸。</p>
           <button type="button" class="ghost" @click="emit('restoreDock')">立即恢复默认布局</button>
         </section>
+        <section v-else-if="section === 8" class="mouse">
+          <h3>Windows 托盘</h3>
+          <label class="switch">
+            启用系统托盘
+            <input type="checkbox" v-model="draft.trayEnabled" />
+          </label>
+          <p>
+            保存后，点击窗口工具栏的收起按钮即可隐藏到系统托盘，SSH
+            连接和后台任务继续运行。托盘图标可恢复窗口，也可通过右键退出。
+          </p>
+          <p v-if="desktop.trayFailed" role="alert">托盘图标创建失败，请检查系统通知区域。</p>
+          <h3>全局唤起快捷键</h3>
+          <label class="switch">
+            启用全局唤起快捷键
+            <input
+              type="checkbox"
+              :checked="!!draft.wakeShortcut"
+              @change="
+                draft.wakeShortcut = ($event.target as HTMLInputElement).checked ? 'Ctrl+Alt+T' : ''
+              "
+            />
+          </label>
+          <template v-if="draft.wakeShortcut">
+            <div class="wake-keys">
+              <select
+                aria-label="唤起修饰键"
+                :value="wakeGroup"
+                @change="setWakeShortcut(($event.target as HTMLSelectElement).value, wakeKey)"
+              >
+                <option v-for="group in wakeModifiers" :key="group" :value="group">
+                  {{ group }}
+                </option>
+              </select>
+              <select
+                aria-label="唤起键"
+                :value="wakeKey"
+                @change="setWakeShortcut(wakeGroup, ($event.target as HTMLSelectElement).value)"
+              >
+                <option v-for="key in wakeKeys" :key="key" :value="key">{{ key }}</option>
+              </select>
+            </div>
+          </template>
+          <p v-if="desktop.shortcutFailed" role="alert">
+            上次快捷键注册失败，可能已被其他应用占用，请另选组合后保存。
+          </p>
+          <p v-else-if="desktop.wakeShortcut" role="status">已注册 {{ desktop.wakeShortcut }}</p>
+          <p>从其他应用、最小化或托盘状态快速打开当前窗口。应用锁启用时仍需正常解锁。</p>
+          <h3>版本检查</h3>
+          <label class="switch">
+            启动时检查发布版本
+            <input type="checkbox" v-model="draft.checkUpdatesOnStart" />
+          </label>
+          <p>
+            开启后查询 TideTerm 的公开发布版本。有新版本时在工具栏提示，可进入版本说明和文件校验。
+          </p>
+        </section>
       </div>
     </div>
     <div class="bottom">
@@ -595,8 +678,17 @@ onMounted(() => box.value?.showModal())
   </dialog>
 </template>
 <style scoped>
+.wake-keys {
+  display: flex;
+  gap: 8px;
+  margin: 10px 0;
+}
+.wake-keys select {
+  flex: 1;
+}
 .preferences {
-  width: min(754px, 94vw);
+  width: min(754px, calc(94vw / var(--ui-zoom, 1)));
+  max-height: calc(94vh / var(--ui-zoom, 1));
   margin: auto;
   color: light-dark(#225b83, #d8e5f5);
   background: var(--panel);
@@ -604,6 +696,11 @@ onMounted(() => box.value?.showModal())
   border-radius: 14px;
   box-shadow: 0 24px 90px #0009;
   font-size: 13px;
+  overflow: hidden;
+}
+.preferences[open] {
+  display: flex;
+  flex-direction: column;
 }
 .preferences::backdrop {
   background: #030a14aa;
@@ -618,6 +715,7 @@ header,
 header,
 .bottom {
   padding: 13px 20px;
+  flex: none;
 }
 header {
   border-bottom: 1px solid var(--line);
@@ -630,6 +728,7 @@ h2 {
 }
 .bottom {
   border-top: 1px solid var(--line);
+  flex-wrap: wrap;
 }
 .mouse h3 {
   font-size: 15px;
@@ -657,10 +756,13 @@ h2 {
 .body {
   display: grid;
   grid-template-columns: 150px minmax(0, 1fr);
-  height: min(465px, calc(90vh - 125px));
+  height: min(465px, calc(94vh / var(--ui-zoom, 1) - 125px));
+  min-height: 0;
+  flex: 1 1 auto;
 }
 nav {
   overflow-y: auto;
+  min-height: 0;
   background: light-dark(#f4f7fa, #101722);
   border-right: 1px solid var(--line);
   padding: 16px 10px;
@@ -682,6 +784,7 @@ nav button:hover:not(.selected) {
 }
 .sheet {
   overflow: auto;
+  min-height: 0;
   padding: 20px 24px;
 }
 .preview-frame {

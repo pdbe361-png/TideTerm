@@ -10,10 +10,13 @@ type Info = {
 }
 type Update = { available: boolean; version?: string }
 type Verified = { name: string; sha256: string; matched: boolean }
+const props = defineProps<{ releaseVersion?: string }>()
 const info = ref<Info>(),
   portable = ref(false),
   name = ref(''),
-  update = ref<Update>(),
+  update = ref<Update | undefined>(
+    props.releaseVersion ? { available: true, version: props.releaseVersion } : undefined,
+  ),
   verified = ref<Verified>(),
   expected = ref('')
 const error = ref(''),

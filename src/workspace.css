@@ -72,6 +72,10 @@
 .tools > span {
   white-space: nowrap;
 }
+.retry-hint {
+  white-space: nowrap;
+  flex: none;
+}
 .terminal-host .xterm-viewport {
   background-color: var(--viewport-bg, var(--terminal-bg, var(--bg)));
 }

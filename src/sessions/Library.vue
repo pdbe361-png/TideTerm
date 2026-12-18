@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { invoke } from '@tauri-apps/api/core'
-import { computed, ref, onMounted } from 'vue'
+import { computed, ref, onMounted, watch } from 'vue'
 import { X, Search, FolderTree } from 'lucide-vue-next'
 import { useSessions, uid } from './store'
+import { useProfileSelection } from './selection'
 import Templates from './Templates.vue'
 import {
   presetPatch,
@@ -18,7 +19,13 @@ import Environment from './Environment.vue'
 import { explain } from '../ipc'
 import type { Profile, Metadata } from '../ipc'
 const s = useSessions()
-const emit = defineEmits<{ close: []; edit: [p: Profile] }>()
+const emit = defineEmits<{
+  close: []
+  edit: [p: Profile]
+  connect: [p: Profile]
+  batch: [profiles: Profile[]]
+  context: [p: Profile, selected: Profile[], x: number, y: number]
+}>()
 const templates = ref(false),
   override = ref(false)
 const modal = ref<HTMLDialogElement>()
@@ -46,9 +53,10 @@ async function recover(id: string, erase = false) {
     busy.value = false
   }
 }
+const selection = useProfileSelection(),
+  chosen = selection.ids
 const q = ref(''),
   group = ref('*'),
-  chosen = ref<string[]>([]),
   error = ref(''),
   msg = ref(''),
   busy = ref(false)
@@ -102,6 +110,62 @@ const rows = computed(() => {
     : list
 })
 const selected = computed(() => rows.value.filter((p) => chosen.value.includes(p.id)))
+const order = computed(() => rows.value.map((p) => p.id))
+watch(order, (ids) => selection.prune(new Set(ids)))
+function isRowControl(target: EventTarget | null) {
+  return target instanceof HTMLElement && !!target.closest('button,input,select,textarea')
+}
+function rowClick(p: Profile, e: MouseEvent) {
+  if (!isRowControl(e.target)) selection.select(p.id, order.value, e)
+}
+function rowDouble(p: Profile, e: MouseEvent) {
+  if (isRowControl(e.target) || e.ctrlKey || e.shiftKey || e.metaKey || e.altKey) return
+  selection.set([p.id])
+  emit('connect', p)
+}
+function rowContext(p: Profile, x: number, y: number) {
+  selection.context(p.id)
+  emit('context', p, selected.value, x, y)
+}
+function rowKey(e: KeyboardEvent, p: Profile) {
+  if (e.target !== e.currentTarget || e.isComposing || e.altKey) return
+  const handled =
+    ['Enter', ' ', 'Escape', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'ContextMenu'].includes(
+      e.key,
+    ) ||
+    (e.shiftKey && e.key === 'F10') ||
+    ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a')
+  if (!handled) return
+  e.preventDefault()
+  e.stopPropagation()
+  if (e.key === 'ContextMenu' || e.key === 'F10') {
+    const box = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    rowContext(p, box.left, box.bottom)
+  } else if (e.key === 'Enter') {
+    if (e.repeat || e.ctrlKey || e.shiftKey || e.metaKey) return
+    selection.context(p.id)
+    if (selected.value.length > 1) emit('batch', selected.value)
+    else emit('connect', p)
+  } else if (e.key === ' ') selection.select(p.id, order.value, { ctrlKey: true })
+  else if (e.key === 'Escape') selection.set([])
+  else if (e.key.toLowerCase() === 'a') selection.set(order.value)
+  else {
+    const ids = order.value
+    const index = ids.indexOf(p.id)
+    const next =
+      e.key === 'Home'
+        ? 0
+        : e.key === 'End'
+          ? ids.length - 1
+          : Math.max(0, Math.min(ids.length - 1, index + (e.key === 'ArrowUp' ? -1 : 1)))
+    const id = ids[next]
+    if (!id) return
+    if (e.shiftKey || !(e.ctrlKey || e.metaKey)) selection.select(id, ids, e)
+    Array.from(modal.value?.querySelectorAll<HTMLElement>('[data-library-profile]') ?? [])
+      .find((el) => el.dataset.libraryProfile === id)
+      ?.focus()
+  }
+}
 const actions: Record<string, string> = {
   preset: '应用模板',
   group: '移动分组',
@@ -147,7 +211,7 @@ async function apply() {
     await s.arrange(preview.value)
     msg.value = '已更新 ' + preview.value.length + ' 条会话'
     group.value = '*'
-    chosen.value = []
+    selection.set([])
     value.value = ''
   } catch {
     error.value = '配置有变化或内容无效，本批未保存。请刷新后重新核对。'
@@ -164,6 +228,7 @@ onMounted(() => modal.value?.showModal())
 </script>
 <template>
   <dialog class="library" ref="modal" aria-label="会话管理" @cancel.prevent="close">
+    <div id="library-menu-host" />
     <header>
       <FolderTree :size="19" />
       <h2>会话管理</h2>
@@ -253,7 +318,7 @@ onMounted(() => modal.value?.showModal())
             type="checkbox"
             aria-label="选择所列会话"
             :checked="rows.length > 0 && selected.length === rows.length"
-            @change="chosen = selected.length === rows.length ? [] : rows.map((p) => p.id)"
+            @change="selection.set(selected.length === rows.length ? [] : order)"
           />
           已选 {{ selected.length }} / {{ rows.length }}
         </label>
@@ -265,12 +330,25 @@ onMounted(() => modal.value?.showModal())
         仅处理当前筛选内的选中项
       </div>
       <div class="records">
-        <div v-for="p in rows" :key="p.id" class="line">
-          <label class="main-cell">
+        <div
+          v-for="p in rows"
+          :key="p.id"
+          class="line selectable"
+          :class="{ selected: chosen.includes(p.id) }"
+          :data-library-profile="p.id"
+          tabindex="0"
+          :aria-label="p.name + ' · 单击选择，双击连接'"
+          @click="rowClick(p, $event)"
+          @dblclick="rowDouble(p, $event)"
+          @contextmenu.prevent.stop="rowContext(p, $event.clientX, $event.clientY)"
+          @keydown="rowKey($event, p)"
+        >
+          <div class="main-cell">
             <input
               type="checkbox"
-              v-model="chosen"
-              :value="p.id"
+              :checked="chosen.includes(p.id)"
+              @click.stop
+              @change="selection.select(p.id, order, { ctrlKey: true })"
               :aria-label="'选择 ' + p.name + ' ' + p.user + '@' + p.host"
             />
             <span class="truncate">
@@ -288,7 +366,7 @@ onMounted(() => modal.value?.showModal())
               <small v-if="s.stats[p.id]?.failure">{{ explain(s.stats[p.id].failure) }}</small>
               <small class="reach">{{ checkResults[p.id] }}</small>
             </span>
-          </label>
+          </div>
           <div class="aux">
             <div class="truncate">{{ p.group || '未分组' }}</div>
             <small class="truncate">
@@ -349,14 +427,15 @@ onMounted(() => modal.value?.showModal())
 <style scoped>
 .library {
   margin: auto;
-  width: min(860px, 94vw);
-  height: min(665px, 90vh);
+  width: min(860px, calc(94vw / var(--ui-zoom, 1)));
+  height: min(665px, calc(90vh / var(--ui-zoom, 1)));
   border-radius: 13px;
   box-shadow: 0 20px 70px #0008;
   border: 1px solid light-dark(#c7d4e1, #36475a);
   background: var(--panel);
   color: light-dark(#225b83, #cbd9ec);
   font-size: 13px;
+  overflow: hidden;
 }
 .library[open] {
   display: flex;
@@ -377,6 +456,8 @@ header,
 header,
 .bar {
   padding: 12px 20px;
+  flex: none;
+  flex-wrap: wrap;
 }
 header {
   color: var(--mint);
@@ -394,7 +475,8 @@ h2 {
 }
 .records {
   overflow: auto;
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
   background: light-dark(#f4f7fa, #101722);
 }
 .line {
@@ -405,6 +487,17 @@ h2 {
 .line:hover {
   background: light-dark(#e9f0f6, #182534);
 }
+.line.selectable {
+  cursor: pointer;
+}
+.line.selectable.selected {
+  background: light-dark(#dce8f5, #263e55);
+  box-shadow: inset 2px 0 #80aef5;
+}
+.line.selectable:focus-visible {
+  outline: 2px solid #77bafe;
+  outline-offset: -2px;
+}
 .duplicate {
   display: flex;
   gap: 6px;
@@ -414,6 +507,7 @@ h2 {
 .line button {
   font-size: 12px;
   color: var(--mint);
+  flex: none;
 }
 .main-cell {
   flex: 1;

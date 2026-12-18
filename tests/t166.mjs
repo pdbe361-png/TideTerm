@@ -117,7 +117,7 @@ await fixture(async (env) => {
         await click(p, '确认关闭标签')
         await tasks(p, 1)
         await env.cmd('rotate')
-        await p.locator('.profile button').first().click()
+        await p.locator('.profile button').first().dblclick()
         await p
           .locator('.tools')
           .getByText(/主机指纹已变化/)

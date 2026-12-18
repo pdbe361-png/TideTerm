@@ -9,6 +9,7 @@ mod clipboard;
 mod commands;
 mod completion;
 mod crash;
+mod desktop;
 mod diagnostics;
 mod drafts;
 mod file_state;
@@ -124,6 +125,15 @@ fn main() {
             let security = tauri::async_runtime::block_on(lock::Security::load(&store))
                 .map_err(std::io::Error::other)?;
             app.manage(security);
+            let desktop_preferences = tauri::async_runtime::block_on(
+                sqlx::query_scalar::<_, String>("SELECT body FROM terminal_preferences WHERE id=1")
+                    .fetch_optional(&store.db),
+            )
+            .unwrap_or_default();
+            app.manage(desktop::DesktopIntegration::initialize(
+                app.handle(),
+                desktop_preferences,
+            ));
             app.manage(clipboard::Clipboard::default());
             tauri::async_runtime::spawn(lock::observe(app.handle().clone()));
             app.manage(session::Sessions::new(store));
@@ -141,6 +151,9 @@ fn main() {
         .on_window_event(|window, event| {
             // A native close request can still be cancelled in the WebView.
             if matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(integration) = window.try_state::<desktop::DesktopIntegration>() {
+                    integration.stop(window.app_handle());
+                }
                 if let Some(clipboard) = window.try_state::<clipboard::Clipboard>() {
                     clipboard.cleanup();
                 }
@@ -171,6 +184,10 @@ fn main() {
                 scope::open_scope,
                 release::check_release,
                 release::verify_release,
+                desktop::desktop_configure,
+                desktop::desktop_hide,
+                #[cfg(all(windows, debug_assertions))]
+                desktop::desktop_fixture,
                 window::open_window,
                 notice::command_notice,
                 journal::journal,

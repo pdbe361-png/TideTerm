@@ -2,8 +2,8 @@
   position: fixed;
   inset: 0;
   margin: auto;
-  width: min(980px, 96vw);
-  height: min(650px, 92vh);
+  width: min(980px, calc(96vw / var(--ui-zoom, 1)));
+  height: min(650px, calc(92vh / var(--ui-zoom, 1)));
   border: 1px solid light-dark(#c7d4e1, #354558);
   display: grid;
   grid-template-columns: 164px minmax(0, 1fr);

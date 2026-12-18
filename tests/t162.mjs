@@ -169,7 +169,7 @@ await fixture((a) =>
             .filter({ hasText: p2.name })
             .locator('button')
             .first()
-          await saved.click()
+          await saved.dblclick()
           await child.locator('form input[type=password]').fill(a.password)
           await click(child, '登录')
           await output(child, 'TEST password READY')

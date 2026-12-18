@@ -10,6 +10,10 @@ await fixture(async (env) => {
     const names = p.locator('.tab-label .truncate')
     await add()
     await p.locator('.tab-label').nth(1).click({ button: 'right' })
+    await p
+      .getByRole('menu', { name: '标签右键菜单' })
+      .getByRole('menuitem', { name: '标签管理', exact: true })
+      .click()
     await p.getByLabel('临时名称').fill('构建日志')
     await click(p, '蓝色')
     await p.getByLabel('固定到左侧').check()

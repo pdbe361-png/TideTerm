@@ -275,6 +275,10 @@ pub async fn security_configure(
 }
 
 pub fn allowed_while_locked(command: &str) -> bool {
+    #[cfg(all(windows, debug_assertions))]
+    if command == "desktop_fixture" && std::env::var_os("TIDETERM_TEST_DIR").is_some() {
+        return true;
+    }
     matches!(
         command,
         "security_status"

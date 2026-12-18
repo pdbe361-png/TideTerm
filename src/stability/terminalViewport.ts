@@ -2,13 +2,30 @@
 // and connection remain live while a tab is in the background.
 const observed = new Map<HTMLElement, () => void>()
 let observer: ResizeObserver | undefined
+let resolution: MediaQueryList | undefined
 const visibility = new Set<() => void>()
+
+export function refreshTerminalViewport() {
+  for (const measure of observed.values()) measure()
+}
+
+function observeResolution() {
+  resolution?.removeEventListener('change', onResolution)
+  resolution = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)
+  resolution.addEventListener('change', onResolution)
+}
+
+function onResolution() {
+  observeResolution()
+  refreshTerminalViewport()
+}
 
 export function observeTerminalHost(host: HTMLElement, measure: () => void) {
   if (!observer) {
     observer = new ResizeObserver((entries) => {
       for (const entry of entries) observed.get(entry.target as HTMLElement)?.()
     })
+    observeResolution()
   }
   observed.set(host, measure)
   observer.observe(host)
@@ -19,6 +36,8 @@ export function observeTerminalHost(host: HTMLElement, measure: () => void) {
     if (!observed.size) {
       observer?.disconnect()
       observer = undefined
+      resolution?.removeEventListener('change', onResolution)
+      resolution = undefined
     }
   }
 }

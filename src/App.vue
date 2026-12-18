@@ -43,6 +43,8 @@ import {
   PanelsLeftBottom,
   Rows2,
   Maximize2,
+  Minimize2,
+  ArrowUpCircle,
   Fullscreen,
   Shrink,
   Expand,
@@ -70,6 +72,7 @@ import { riskyCommand } from './terminal/risk'
 import { isLocked, securityStatus, lockApplication } from './stability/security'
 import { copyText, setClipboardExpiry } from './stability/clipboard'
 import { useUiTheme } from './stability/theme'
+import { refreshTerminalViewport } from './stability/terminalViewport'
 const RemoteEditor = defineAsyncComponent(() => import('./files/RemoteEditor.vue'))
 import type { Id, LocalShell } from './ipc'
 import Files from './files/Files.vue'
@@ -78,6 +81,7 @@ import { layouts } from './ops/layout'
 import { captureKey } from './ops/analysis'
 import { useOps } from './ops/store'
 import Center from './ops/Center.vue'
+import type { ProfileBatchKind, ProfileBatchStart } from './ops/profileBatch'
 import Library from './sessions/Library.vue'
 import {
   accounts,
@@ -89,7 +93,9 @@ import {
   changed,
   copyProfile,
   identity,
+  visibleTreeOrder,
 } from './sessions/catalog'
+import { useProfileSelection } from './sessions/selection'
 import ContextMenu, { type MenuEntry } from './workspace/ContextMenu.vue'
 import { useWorkspace } from './workspace/useWorkspace'
 import DockFrame from './workspace/DockFrame.vue'
@@ -117,6 +123,7 @@ import PreferencesDialog from './terminal/PreferencesDialog.vue'
 import {
   defaults,
   parsePreferences,
+  type DesktopStatus,
   type Preferences,
   type ToolbarItem,
   type StatusItem,
@@ -131,6 +138,10 @@ import {
   tabLatency,
   requiresCloseGuard,
   hasCloseRisk,
+  retained,
+  candidates,
+  bulkCloseLabels,
+  type CloseScope,
   adjacentTab,
   orderTab,
 } from './sessions/tabs'
@@ -247,6 +258,20 @@ function loadMetrics(id: string) {
 }
 const center = ref(false),
   ops = useOps()
+const centerBatch = ref<ProfileBatchStart>()
+const centerReleaseVersion = ref<string>()
+function closeCenter() {
+  center.value = false
+  centerBatch.value = undefined
+  centerReleaseVersion.value = undefined
+}
+function startBatch(profiles: readonly Profile[], kind: ProfileBatchKind) {
+  if (!profiles.length || isLocked.value) return
+  library.value = false
+  centerReleaseVersion.value = undefined
+  centerBatch.value = { ids: profiles.map((p) => p.id), kind }
+  center.value = true
+}
 
 const shells: Record<LocalShell, string> = { powershell: 'PowerShell', cmd: 'CMD', wsl: 'WSL' }
 function openLocal(event: Event) {
@@ -347,6 +372,7 @@ function endMove() {
   clearDrop()
 }
 function dragProfile(e: DragEvent, p: Profile) {
+  profileSelection.set([p.id])
   moving.value = p.id
   e.dataTransfer?.setData('application/x-tideterm-session', p.id)
 }
@@ -382,6 +408,10 @@ async function dropProfile(e: DragEvent) {
 function editFromManager(p: Profile) {
   library.value = false
   edit(p)
+}
+function connectFromManager(p: Profile) {
+  library.value = false
+  void connect(p)
 }
 const removing = ref<Profile>()
 const paste = ref<{ text: string; name: string; id: string }>()
@@ -433,6 +463,7 @@ async function locateProfile(profile: Profile, focusTerminal = false) {
       workspace.change({ op: 'group', path: folder.dataset.group ?? '', collapsed: false })
   await nextTick()
   row?.scrollIntoView({ block: 'center', inline: 'nearest' })
+  profileSelection.set([profile.id])
   if (cleared.length) toast('已定位会话，已清除' + cleared.join('和') + '筛选')
   if (focusTerminal) current()?.focus()
   else row?.querySelector<HTMLButtonElement>('button')?.focus()
@@ -448,10 +479,70 @@ const quickSections = [
   { key: 'pinned', label: '置顶会话', icon: Pin },
   { key: 'recent', label: '最近使用', icon: Clock3 },
 ] as const
-const sessionMenu = ref<{ profile: Profile; x: number; y: number }>()
+type QuickSection = (typeof quickSections)[number]['key']
+const profileSelection = useProfileSelection()
+const selectedProfileIds = computed(() => new Set(profileSelection.ids.value))
+const selectedProfiles = computed(() => {
+  const byId = new Map(filteredProfiles.value.map((p) => [p.id, p]))
+  return profileSelection.ids.value.flatMap((id) => byId.get(id) ?? [])
+})
+const savedOrder = computed(() =>
+  visibleTreeOrder(
+    groups.value,
+    workspaceState.value.closedGroups,
+    !!(filter.value.trim() || ops.project),
+  ),
+)
+function profileOrder(section?: QuickSection) {
+  return section ? quick.value[section].map((p) => p.id) : savedOrder.value
+}
+watch(
+  () =>
+    new Set([
+      ...savedOrder.value,
+      ...quickSections.flatMap(({ key }) =>
+        workspaceState.value.closedQuick.includes(key) ? [] : profileOrder(key),
+      ),
+    ]),
+  (visible) => profileSelection.prune(visible),
+)
+function selectProfile(p: Profile, e: MouseEvent, section?: QuickSection) {
+  profileSelection.select(p.id, profileOrder(section), e)
+}
+function openProfile(p: Profile, e?: MouseEvent) {
+  if (e && (e.ctrlKey || e.shiftKey || e.metaKey || e.altKey)) return
+  profileSelection.set([p.id])
+  void connect(p)
+}
+function openProfileSelection(p: Profile) {
+  profileSelection.context(p.id)
+  const selected = selectedProfiles.value
+  if (selected.length > 1) startBatch(selected, 'connect')
+  else void connect(selected[0] ?? p)
+}
+const sessionMenu = ref<{
+  profile: Profile
+  selection: Profile[]
+  x: number
+  y: number
+  library?: boolean
+}>()
 const menuEntries = computed<MenuEntry[]>(() => {
-  const p = sessionMenu.value?.profile
-  if (!p) return []
+  const menu = sessionMenu.value
+  if (!menu) return []
+  if (menu.selection.length > 1)
+    return [
+      { id: 'connect', label: '批量打开连接' },
+      { id: 'readOnly', label: '批量打开只读连接' },
+      { id: 'group', label: '批量移动分组' },
+      { id: 'star', label: '批量收藏' },
+      { id: 'unstar', label: '批量取消收藏' },
+      { id: 'pin', label: '批量置顶' },
+      { id: 'unpin', label: '批量取消置顶' },
+      { id: 'address', label: '批量复制主机地址' },
+      { id: 'remove', label: '批量删除会话', danger: true },
+    ]
+  const p = menu.profile
   return [
     { id: 'connect', label: '新建连接' },
     { id: 'readOnly', label: '打开只读连接' },
@@ -466,26 +557,112 @@ const menuEntries = computed<MenuEntry[]>(() => {
     { id: 'remove', label: '删除会话', danger: true },
   ]
 })
-function openProfileMenu(p: Profile, x: number, y: number) {
-  sessionMenu.value = { profile: p, x, y }
+function openProfileMenu(p: Profile, x: number, y: number, fromLibrary?: Profile[]) {
+  if (!fromLibrary) profileSelection.context(p.id)
+  const selection = fromLibrary ?? selectedProfiles.value
+  sessionMenu.value = {
+    profile: JSON.parse(JSON.stringify(p)) as Profile,
+    selection: JSON.parse(JSON.stringify(selection.length ? selection : [p])) as Profile[],
+    x,
+    y,
+    library: !!fromLibrary,
+  }
 }
-function profileKey(e: KeyboardEvent, p: Profile) {
-  if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return
+function profileKey(e: KeyboardEvent, p: Profile, section?: QuickSection) {
+  if (e.isComposing || e.altKey) return
+  if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+    e.preventDefault()
+    e.stopPropagation()
+    const bounds = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    openProfileMenu(p, bounds.left, bounds.bottom)
+    return
+  }
+  const order = profileOrder(section)
+  if (e.key === 'Enter' && !e.ctrlKey && !e.shiftKey && !e.metaKey) {
+    e.preventDefault()
+    e.stopPropagation()
+    if (!e.repeat) openProfileSelection(p)
+    return
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+    e.preventDefault()
+    e.stopPropagation()
+    profileSelection.set(order)
+    return
+  }
+  if (e.key === ' ' || e.key === 'Escape') {
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.key === 'Escape') profileSelection.set([])
+    else profileSelection.select(p.id, order, { ctrlKey: true })
+    return
+  }
+  if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return
   e.preventDefault()
   e.stopPropagation()
-  const bounds = (e.currentTarget as HTMLElement).getBoundingClientRect()
-  openProfileMenu(p, bounds.left, bounds.bottom)
+  const index = order.indexOf(p.id)
+  const next =
+    e.key === 'Home'
+      ? 0
+      : e.key === 'End'
+        ? order.length - 1
+        : Math.max(0, Math.min(order.length - 1, index + (e.key === 'ArrowUp' ? -1 : 1)))
+  const id = order[next]
+  if (!id) return
+  if (e.shiftKey || !(e.ctrlKey || e.metaKey)) profileSelection.select(id, order, e)
+  const target = section
+    ? Array.from(
+        (e.currentTarget as HTMLElement)
+          .closest('.quick-list')
+          ?.querySelectorAll<HTMLButtonElement>('[data-quick-profile]') ?? [],
+      ).find((el) => el.dataset.quickProfile === id)
+    : document.getElementById('profile-' + id)?.querySelector<HTMLButtonElement>('button')
+  target?.focus()
 }
+const profileAddress = (p: Profile) =>
+  (p.host.includes(':') ? '[' + p.host + ']' : p.host) + ':' + p.port
 async function profileAction(id: string) {
   const requested = sessionMenu.value
   sessionMenu.value = undefined
   if (!requested) return
   const p = sessions.profiles.find((row) => row.id === requested.profile.id)
-  if (!p || JSON.stringify(p) !== JSON.stringify(requested.profile)) {
+  const selected = requested.selection.flatMap((spec) => {
+    const match = sessions.profiles.find((row) => row.id === spec.id)
+    return match && JSON.stringify(match) === JSON.stringify(spec) ? [match] : []
+  })
+  if (
+    !p ||
+    selected.length !== requested.selection.length ||
+    JSON.stringify(p) !== JSON.stringify(requested.profile)
+  ) {
     toast('会话已变化，请重新打开菜单')
     return
   }
   try {
+    if (selected.length > 1) {
+      const batchActions: ProfileBatchKind[] = [
+        'connect',
+        'readOnly',
+        'group',
+        'star',
+        'unstar',
+        'pin',
+        'unpin',
+        'remove',
+      ]
+      if (batchActions.includes(id as ProfileBatchKind))
+        startBatch(selected, id as ProfileBatchKind)
+      else if (id === 'address') {
+        await copyText(selected.map(profileAddress).join('\n'))
+        toast('已复制 ' + selected.length + ' 个主机地址')
+      }
+      return
+    }
+    if (
+      requested.library &&
+      ['connect', 'readOnly', 'switch', 'locate', 'edit', 'duplicate', 'remove'].includes(id)
+    )
+      library.value = false
     if (id === 'connect') await connect(p)
     else if (id === 'readOnly') await connect(p, false, true, true)
     else if (id === 'switch') nav.cycle(openTabs.value.get(p.id) ?? [], 1)
@@ -497,8 +674,7 @@ async function profileAction(id: string) {
     else if (id === 'duplicate') edit(copyProfile(p, uid()))
     else if (id === 'remove') removing.value = p
     else if (id === 'address') {
-      const host = p.host.includes(':') ? '[' + p.host + ']' : p.host
-      await copyText(host + ':' + p.port)
+      await copyText(profileAddress(p))
       toast('已复制主机地址')
     }
   } catch {
@@ -508,6 +684,9 @@ async function profileAction(id: string) {
 }
 watch([filter, () => ops.projectId], () => {
   sessionMenu.value = undefined
+})
+watch(library, (open) => {
+  if (!open && sessionMenu.value?.library) sessionMenu.value = undefined
 })
 async function connect(p: Profile, save = false, open = true, readOnly = false) {
   try {
@@ -759,6 +938,8 @@ const workArea = ref<HTMLElement>()
 const workExtent = ref({ width: 950, height: 600 })
 const viewportWidth = ref(window.innerWidth)
 let workObserver: ResizeObserver | undefined
+let scaleFrame = 0
+let scaleListener: Promise<(() => void) | undefined> | undefined
 function measureWorkspace() {
   const area = workArea.value
   if (area?.clientWidth && area.clientHeight) {
@@ -778,10 +959,24 @@ onMounted(() => {
     workObserver.observe(workArea.value)
   }
   window.addEventListener('resize', measureViewport)
+  if (isTauri()) {
+    scaleListener = getCurrentWindow()
+      .onScaleChanged(() => {
+        cancelAnimationFrame(scaleFrame)
+        scaleFrame = requestAnimationFrame(() => {
+          scaleFrame = 0
+          measureViewport()
+          refreshTerminalViewport()
+        })
+      })
+      .catch(() => undefined)
+  }
 })
 onUnmounted(() => {
   workObserver?.disconnect()
   window.removeEventListener('resize', measureViewport)
+  cancelAnimationFrame(scaleFrame)
+  void scaleListener?.then((unlisten) => unlisten?.())
 })
 const historyDocked = computed(
   () => workspaceState.value.history.side !== 'dialog' && workspaceState.value.history.open,
@@ -1038,6 +1233,78 @@ const accelerated = ref(false)
 const preferences = ref(defaults()),
   showPreferences = ref(false),
   settingsReady = ref(false)
+const desktopStatus = ref<DesktopStatus>({
+  trayEnabled: false,
+  wakeShortcut: '',
+  trayFailed: false,
+  shortcutFailed: false,
+})
+const releaseAvailable = ref('')
+let checkedRelease = false
+let releaseRequest = 0
+watch(
+  [settingsReady, isLocked, () => preferences.value.checkUpdatesOnStart],
+  ([ready, locked, enabled]) => {
+    if (!enabled) {
+      checkedRelease = false
+      releaseAvailable.value = ''
+      releaseRequest++
+      return
+    }
+    if (!ready || locked || checkedRelease || !isTauri()) return
+    checkedRelease = true
+    const request = ++releaseRequest
+    void invoke<{ available: boolean; version?: string }>('check_release')
+      .then((update) => {
+        if (request === releaseRequest && update.available && update.version)
+          releaseAvailable.value = update.version
+      })
+      .catch(() => {})
+  },
+)
+function openReleaseCenter() {
+  if (!releaseAvailable.value) return
+  centerBatch.value = undefined
+  centerReleaseVersion.value = releaseAvailable.value
+  center.value = true
+}
+let desktopConfig = Promise.resolve()
+let desktopGeneration = 0
+watch(
+  [
+    settingsReady,
+    isLocked,
+    () => preferences.value.trayEnabled,
+    () => preferences.value.wakeShortcut,
+  ],
+  ([ready, locked, tray, shortcut]) => {
+    const generation = ++desktopGeneration
+    if (!ready || locked || !isTauri()) return
+    desktopConfig = desktopConfig
+      .then(async () => {
+        if (generation !== desktopGeneration || isLocked.value) return
+        const status = await invoke<DesktopStatus>('desktop_configure', { tray, shortcut })
+        if (generation !== desktopGeneration) return
+        desktopStatus.value = status
+        if (status.trayFailed || status.shortcutFailed)
+          toast(
+            status.trayFailed
+              ? '系统托盘暂不可用，请检查桌面设置'
+              : '全局唤起快捷键注册失败，请更换组合',
+          )
+      })
+      .catch(() => {
+        if (generation === desktopGeneration) toast('无法应用桌面设置')
+      })
+  },
+)
+async function hideToTray() {
+  try {
+    await invoke('desktop_hide')
+  } catch {
+    toast('收起到托盘失败，请检查桌面设置')
+  }
+}
 useUiTheme(() => preferences.value.uiTheme)
 watch(() => preferences.value.clipboardExpiry, setClipboardExpiry, { immediate: true })
 watch(
@@ -1199,10 +1466,37 @@ function bindGeneration<T>(map: Map<string, T>, generation: string) {
   }
 }
 const current = () => sessions.active && panes.get(sessions.active.connectionId)
-const nav = useTabNavigation(() => current()?.focus())
+function focusActivePane() {
+  const pane = current()
+  if (pane) pane.focus()
+  else if (sessions.active?.dormant) document.getElementById('pane-' + sessions.activeId)?.focus()
+}
+const nav = useTabNavigation(focusActivePane)
 const { picking, strip, openTabs } = nav
 const tabMenu = ref<Tab>(),
+  tabMenuScope = ref<CloseScope>(),
   previous = ref<string>()
+const tabContext = ref<{ id: Id; x: number; y: number }>()
+const tabContextTarget = computed(() => tabContext.value && tabForGeneration(tabContext.value.id))
+const tabContextEntries = computed<MenuEntry[]>(() => {
+  const t = tabContextTarget.value
+  if (!t) return []
+  const bulk = (Object.keys(bulkCloseLabels) as CloseScope[]).map((scope) => ({
+    id: scope,
+    label: bulkCloseLabels[scope],
+    disabled: !candidates(sessions.tabs, t.tabId, scope, documentOpen.value?.connectionId).length,
+  }))
+  return [
+    { id: 'reconnect', label: '重新连接', disabled: t.phase !== 'offline' },
+    { id: 'manage', label: '标签管理' },
+    { id: 'window', label: '在独立窗口打开' },
+    { id: 'close', label: '关闭当前标签', disabled: !!t.protected },
+    ...bulk,
+  ]
+})
+watch(tabContextTarget, (t) => {
+  if (!t) tabContext.value = undefined
+})
 const tabDrag = useTabDrag(strip, hideTabPreview, () => void nextTick(() => current()?.focus()))
 const { dragged, dropTarget: tabDropTarget } = tabDrag
 const hoveredTab = shallowRef<{ id: string; anchor: HTMLElement }>()
@@ -1230,8 +1524,33 @@ function cancelTabInteraction() {
   tabDrag.cancel()
   hideTabPreview()
 }
-function tabOrderKey(t: Tab, e: KeyboardEvent) {
+function tabOrderKey(t: Tab, e: KeyboardEvent, canOrder = true) {
+  if (e.isComposing || e.defaultPrevented) return
+  if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+    e.preventDefault()
+    e.stopPropagation()
+    const bounds = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    showTabContext(t, bounds.left, bounds.bottom)
+    return
+  }
   if (
+    e.key === 'Enter' &&
+    t.phase === 'offline' &&
+    !e.altKey &&
+    !e.ctrlKey &&
+    !e.shiftKey &&
+    !e.metaKey
+  ) {
+    e.preventDefault()
+    e.stopPropagation()
+    if (!e.repeat) {
+      nav.select(t.tabId)
+      void reconnect(t)
+    }
+    return
+  }
+  if (
+    !canOrder ||
     !e.altKey ||
     !e.shiftKey ||
     e.ctrlKey ||
@@ -1254,9 +1573,26 @@ function tabOrderKey(t: Tab, e: KeyboardEvent) {
     })
   }
 }
-function openTabMenu(t: Tab) {
+function openTabMenu(t: Tab, scope?: CloseScope) {
   hideTabPreview()
+  tabMenuScope.value = scope
   tabMenu.value = t
+}
+function showTabContext(t: Tab, x: number, y: number) {
+  hideTabPreview()
+  tabContext.value = { id: { tabId: t.tabId, connectionId: t.connectionId }, x, y }
+}
+function tabContextAction(id: string) {
+  const t = tabContextTarget.value
+  tabContext.value = undefined
+  if (!t) return
+  if (id === 'close') requestClose(t)
+  else if (id === 'reconnect' && t.phase === 'offline') {
+    nav.select(t.tabId)
+    void reconnect(t)
+  } else if (id === 'manage') openTabMenu(t)
+  else if (id === 'window') void detach(t)
+  else if (Object.hasOwn(bulkCloseLabels, id)) openTabMenu(t, id as CloseScope)
 }
 window.addEventListener('resize', hideTabPreview)
 window.addEventListener('blur', hideTabPreview)
@@ -1282,7 +1618,8 @@ watch(
 )
 function dismissMenu() {
   tabMenu.value = undefined
-  void nextTick(() => current()?.focus())
+  tabMenuScope.value = undefined
+  void nextTick(focusActivePane)
 }
 async function detach(t: Tab) {
   const target = t.target
@@ -1299,9 +1636,18 @@ async function detach(t: Tab) {
   }
 }
 function closeMany(tabs: Tab[]) {
-  if (!tabMenu.value) return
-  nav.select(tabMenu.value.tabId)
-  for (const t of tabs) closeTab(t)
+  const anchor = tabMenu.value
+  if (!anchor || !tabs.length) return
+  const targets = tabs.flatMap((t) => {
+    const current = tabForGeneration(t)
+    return current && !retained(current) && !hasEditor(current) ? [current] : []
+  })
+  if (targets.length !== tabs.length) {
+    toast('标签或活动任务已变化，请重新核对')
+    return
+  }
+  if (!targets.some((t) => t.tabId === anchor.tabId)) nav.select(anchor.tabId)
+  for (const t of targets) closeTab(t)
 }
 provide(captureKey, () => current()?.snapshot())
 let timer: ReturnType<typeof setTimeout>
@@ -1333,6 +1679,38 @@ function shortcut(e: KeyboardEvent) {
     document.querySelector('dialog[open]')
   )
     return
+  const target = e.target as HTMLElement | null
+  if (
+    (e.ctrlKey || e.metaKey) &&
+    e.key.toLowerCase() === 'a' &&
+    target?.closest?.('.profile, .quick-profile')
+  )
+    return
+  const offlineTab = sessions.active
+  if (
+    offlineTab &&
+    offlineTab.phase === 'offline' &&
+    !offlineTab.masked &&
+    e.key === 'Enter' &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    !e.shiftKey &&
+    !visibleOverlay(true)
+  ) {
+    const pane = target?.closest?.('.pane')
+    if (
+      target === document.body ||
+      (pane?.id === 'pane-' + offlineTab.tabId &&
+        (target?.closest('.terminal-host') ||
+          !target?.closest('button,input,textarea,select,.veil')))
+    ) {
+      e.preventDefault()
+      e.stopPropagation()
+      if (!e.repeat) void reconnect(offlineTab)
+      return
+    }
+  }
   if (
     e.code === 'F11' &&
     !e.ctrlKey &&
@@ -1420,6 +1798,10 @@ watch(isLocked, (locked) => {
   if (locked) {
     paste.value = undefined
     closeRequest.value = undefined
+    sessionMenu.value = undefined
+    tabContext.value = undefined
+    tabMenu.value = undefined
+    tabMenuScope.value = undefined
     hideTabPreview()
     composing.value = false
   }
@@ -1465,6 +1847,7 @@ void Promise.all([
     :class="{ compact: !side || fullscreen, fullscreen, translucent: preferences.opacity < 100 }"
     :style="{
       zoom: preferences.zoom / 100,
+      '--ui-zoom': preferences.zoom / 100,
       '--sidebar-width': sidebarWidth + 'px',
       width: 10000 / preferences.zoom + 'vw',
       height: 10000 / preferences.zoom + 'vh',
@@ -1478,7 +1861,7 @@ void Promise.all([
       <div class="brand flex items-center gap-2.5">
         <img src="../src-tauri/icons/mark.svg" width="30" height="30" alt="" />
         TideTerm
-        <small class="text-xs font-normal text-slate-400">1.0.1</small>
+        <small class="text-xs font-normal text-slate-400">1.0.2</small>
         <button
           v-if="securityStatus?.enabled"
           class="icon ml-auto"
@@ -1540,10 +1923,13 @@ void Promise.all([
                 :key="p.id"
                 :data-quick-profile="p.id"
                 class="quick-profile"
-                :title="p.name + ' · ' + (p.group || '未分组')"
-                @click="connect(p)"
+                :class="{ selected: selectedProfileIds.has(p.id) }"
+                :aria-pressed="selectedProfileIds.has(p.id)"
+                :title="p.name + ' · ' + (p.group || '未分组') + ' · 双击连接'"
+                @click="selectProfile(p, $event, section.key)"
+                @dblclick="openProfile(p, $event)"
                 @contextmenu.prevent.stop="openProfileMenu(p, $event.clientX, $event.clientY)"
-                @keydown="profileKey($event, p)"
+                @keydown="profileKey($event, p, section.key)"
               >
                 <Server :size="12" />
                 <span class="truncate">{{ p.name }}</span>
@@ -1563,8 +1949,18 @@ void Promise.all([
         >
           会话管理
         </button>
-        <span>
-          {{ ops.project || filter ? filteredProfiles.length + ' / ' : ''
+        <span
+          :class="{ 'selection-count': selectedProfileIds.size }"
+          :aria-label="
+            selectedProfileIds.size ? '已选 ' + selectedProfileIds.size + ' 个会话' : undefined
+          "
+        >
+          {{
+            selectedProfileIds.size
+              ? '已选 ' + selectedProfileIds.size + ' / '
+              : ops.project || filter
+                ? filteredProfiles.length + ' / '
+                : ''
           }}{{ sessions.profiles.length }}
         </span>
       </div>
@@ -1589,7 +1985,7 @@ void Promise.all([
             @dragstart="dragProfile($event, p)"
             @contextmenu.prevent.stop="openProfileMenu(p, $event.clientX, $event.clientY)"
             :id="'profile-' + p.id"
-            :class="{ located: p.id === sourceId }"
+            :class="{ located: p.id === sourceId, selected: selectedProfileIds.has(p.id) }"
           >
             <button
               class="flex-1 min-w-0 justify-start!"
@@ -1599,10 +1995,12 @@ void Promise.all([
                 p.host +
                 ':' +
                 p.port +
-                ' · 新建连接' +
+                ' · 双击连接，Ctrl/Shift 多选' +
                 (p.meta?.note ? ' · ' + p.meta.note : '')
               "
-              @click="connect(p)"
+              :aria-pressed="selectedProfileIds.has(p.id)"
+              @click="selectProfile(p, $event)"
+              @dblclick="openProfile(p, $event)"
               @keydown="profileKey($event, p)"
             >
               <Pin v-if="p.meta?.pin" :size="13" color="var(--mint)" />
@@ -1662,6 +2060,8 @@ void Promise.all([
           :class="{ chosen: t.tabId === sessions.activeId }"
           :title="tabAddress(t) + ' · ' + tabStatus(t) + (tabTitle(t) ? ' · ' + tabTitle(t) : '')"
           @click="nav.select(t.tabId)"
+          @contextmenu.prevent="showTabContext(t, $event.clientX, $event.clientY)"
+          @keydown="tabOrderKey(t, $event, false)"
         >
           <small class="tab-number" aria-hidden="true">{{ i + 1 }}</small>
           <span class="truncate">{{ t.name }}</span>
@@ -1692,7 +2092,8 @@ void Promise.all([
             class="tab"
             :data-tab-id="t.tabId"
             :style="t.color ? { boxShadow: 'inset 0 3px ' + t.color } : undefined"
-            @contextmenu.prevent="openTabMenu(t)"
+            @contextmenu.prevent="showTabContext(t, $event.clientX, $event.clientY)"
+            @auxclick.middle.prevent="requestClose(t)"
             :class="{
               active: t.tabId === sessions.activeId,
               'always-close': preferences.closeButton === 'always',
@@ -1709,7 +2110,7 @@ void Promise.all([
               :aria-describedby="
                 previewTab?.tabId === t.tabId ? 'tab-preview-' + t.tabId : undefined
               "
-              aria-keyshortcuts="Alt+Shift+ArrowLeft Alt+Shift+ArrowRight"
+              aria-keyshortcuts="Alt+Shift+ArrowLeft Alt+Shift+ArrowRight Shift+F10 Enter"
               @pointerdown="tabDrag.down(t, $event)"
               @pointermove="tabDrag.move"
               @pointerup="tabDrag.up"
@@ -1851,6 +2252,24 @@ void Promise.all([
         <button class="icon" title="稳定性诊断" aria-label="稳定性诊断" @click="healthOpen = true">
           <Gauge />
         </button>
+        <button
+          v-if="desktopStatus.trayEnabled"
+          class="icon"
+          aria-label="收起到托盘"
+          title="收起到系统托盘，保持会话"
+          @click="hideToTray"
+        >
+          <Minimize2 />
+        </button>
+        <button
+          v-if="releaseAvailable"
+          class="icon on"
+          :title="'可用新版本 ' + releaseAvailable"
+          :aria-label="'可用新版本 ' + releaseAvailable"
+          @click="openReleaseCenter"
+        >
+          <ArrowUpCircle />
+        </button>
         <label class="shell-select">
           <SquareTerminal :size="16" />
           <select aria-label="本地终端" title="启动本地终端" @change="openLocal">
@@ -1877,6 +2296,13 @@ void Promise.all([
               : tabStatus(sessions.active)
           }}
         </span>
+        <small
+          v-if="sessions.active.phase === 'offline'"
+          class="muted retry-hint"
+          title="在终端中按 Enter 尝试连接"
+        >
+          Enter 重连
+        </small>
         <span v-if="sessions.active.target.type === 'local'" class="muted">
           本机 · {{ sessions.active.name }}
         </span>
@@ -2180,6 +2606,8 @@ void Promise.all([
           <div
             v-for="tab in sessions.tabs.filter((t) => t.dormant)"
             :key="tab.tabId"
+            :id="'pane-' + tab.tabId"
+            tabindex="-1"
             v-show="displayed(tab)"
             :style="divided ? view.cell(tab.tabId) : undefined"
             class="pane dormant"
@@ -2199,6 +2627,7 @@ void Promise.all([
               }}
             </span>
             <small>已恢复布局 · 尚未连接</small>
+            <small>按 Enter 尝试连接</small>
             <button class="primary" @click="reconnect(tab)">
               {{ tab.target.type === 'ssh' ? '连接会话' : '启动终端' }}
             </button>
@@ -2206,6 +2635,7 @@ void Promise.all([
           <Pane
             v-for="tab in sessions.tabs.filter((t) => !t.dormant)"
             :key="tab.connectionId"
+            :id="'pane-' + tab.tabId"
             v-show="displayed(tab)"
             :style="divided ? view.cell(tab.tabId) : undefined"
             :visible="displayed(tab)"
@@ -2235,6 +2665,7 @@ void Promise.all([
               )
             "
             @notify="toast"
+            @reconnect="reconnect(tab)"
             @connection-state="
               (generation, phase, retry) => connectionState(tab, generation, phase, retry)
             "
@@ -2601,11 +3032,22 @@ void Promise.all([
       v-if="sessionMenu"
       :key="sessionMenu.profile.id"
       label="会话右键菜单"
+      :target="sessionMenu.library ? '#library-menu-host' : undefined"
       :items="menuEntries"
       :x="sessionMenu.x"
       :y="sessionMenu.y"
       @select="profileAction"
       @close="sessionMenu = undefined"
+    />
+    <ContextMenu
+      v-if="tabContext && tabContextTarget"
+      :key="tabContext.id.tabId"
+      label="标签右键菜单"
+      :items="tabContextEntries"
+      :x="tabContext.x"
+      :y="tabContext.y"
+      @select="tabContextAction"
+      @close="tabContext = undefined"
     />
     <div class="veil" v-if="removing">
       <div class="panel">
@@ -2640,6 +3082,8 @@ void Promise.all([
     <TabActions
       v-if="tabMenu"
       :tab="tabMenu"
+      :scope="tabMenuScope"
+      :editor-connection="documentOpen?.connectionId"
       @dismiss="dismissMenu"
       @close-many="closeMany"
       @detach="detach"
@@ -2668,11 +3112,17 @@ void Promise.all([
       v-if="showPreferences"
       :model="preferences"
       :size="fontSize"
+      :desktop="desktopStatus"
       :save="savePreferences"
       @close="closePreferences"
       @restore-dock="restoreDockLayout"
     />
-    <Center v-if="center" @close="center = false" />
+    <Center
+      v-if="center"
+      :batch-start="centerBatch"
+      :release-version="centerReleaseVersion"
+      @close="closeCenter"
+    />
     <RemoteEditor
       v-if="documentOpen"
       :doc="documentOpen"
@@ -2685,7 +3135,14 @@ void Promise.all([
       :tab="sessions.active"
       @close="tunnelId = ''"
     />
-    <Library v-if="library" @close="library = false" @edit="editFromManager" />
+    <Library
+      v-if="library"
+      @close="library = false"
+      @edit="editFromManager"
+      @connect="connectFromManager"
+      @batch="(profiles) => startBatch(profiles, 'connect')"
+      @context="(p, selected, x, y) => openProfileMenu(p, x, y, selected)"
+    />
     <Editor v-if="editing" :initial="initial" @cancel="editing = false" @connect="connect" />
     <aside v-if="interrupted.length" class="transfer-alert" role="status">
       <div class="flex items-center justify-between">

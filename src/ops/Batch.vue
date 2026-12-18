@@ -1,26 +1,34 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { useSessions } from '../sessions/store'
 import type { Profile } from '../ipc'
 import { useOps, endpoint, message } from './store'
+import { changed } from '../sessions/catalog'
+import { isLocked } from '../stability/security'
+import type { ProfileBatchKind, ProfileBatchStart } from './profileBatch'
 import Servers from './Servers.vue'
 const s = useSessions(),
   ops = useOps()
 const emit = defineEmits<{ close: []; lock: [value: boolean] }>()
-const project = ref(ops.projectId),
+const props = defineProps<{ start?: ProfileBatchStart }>()
+const project = ref(props.start ? '' : ops.projectId),
   scope = computed(() => ops.projects.find((p) => p.id === project.value)?.detail.members)
-const selected = ref<string[]>([]),
+const selected = ref<string[]>([...(props.start?.ids ?? [])]),
   group = ref(''),
-  kind = ref('group'),
+  kind = ref<ProfileBatchKind>(props.start?.kind ?? 'group'),
   busy = ref(false),
   err = ref(''),
   notice = ref('')
-const labels: Record<string, string> = {
+const labels: Record<ProfileBatchKind, string> = {
   group: '移动分组',
   star: '加入收藏',
   unstar: '取消收藏',
+  pin: '批量置顶',
+  unpin: '批量取消置顶',
   connect: '批量连接',
+  readOnly: '批量只读连接',
+  remove: '批量删除',
 }
 const preview = ref<Profile[]>()
 watch(project, () => {
@@ -29,38 +37,63 @@ watch(project, () => {
 function review() {
   notice.value = ''
   err.value = ''
-  const entries = s.profiles.filter((p) => selected.value.includes(p.id))
-  if (entries.length !== selected.value.length) {
+  const lookup = new Map(s.profiles.map((p) => [p.id, p]))
+  const entries = selected.value.flatMap((id) => lookup.get(id) ?? [])
+  if (!entries.length || entries.length !== selected.value.length) {
     err.value = message('stale')
     return
   }
   if (
-    kind.value === 'connect' &&
+    (kind.value === 'connect' || kind.value === 'readOnly') &&
     entries.some((p) => p.blocked || !p.user || (p.auth === 'key' && !p.keyPath))
   ) {
     err.value = '选中项包含待核实的代理或不完整登录配置，请先编辑相应会话。'
     return
   }
-  preview.value = entries.map((p) => ({ ...p }))
+  preview.value = JSON.parse(JSON.stringify(entries)) as Profile[]
 }
+onMounted(() => {
+  if (props.start && props.start.kind !== 'group') review()
+})
 async function apply() {
-  if (busy.value || !preview.value) return
+  if (busy.value || !preview.value || isLocked.value) return
   busy.value = true
   emit('lock', true)
   const expected = preview.value
-  const action =
-    kind.value === 'connect'
-      ? { kind: 'connect' }
-      : kind.value === 'group'
-        ? { kind: 'group', group: group.value }
-        : { kind: 'favorite', value: kind.value === 'star' }
   try {
-    await invoke('batch_profiles', { expected, action })
-    if (kind.value === 'connect') {
-      for (const profile of expected) s.open({ type: 'ssh', profile }, profile.name)
+    if (kind.value === 'connect' || kind.value === 'readOnly') {
+      const readOnly = kind.value === 'readOnly'
+      await invoke('batch_profiles', { expected, action: { kind: 'connect' } })
+      if (isLocked.value) return
+      for (const profile of expected)
+        s.open({ type: 'ssh', profile, readOnly }, profile.name + (readOnly ? ' · 只读' : ''))
       emit('lock', false)
       emit('close')
+    } else if (kind.value === 'remove') {
+      const latest = new Map((await invoke<Profile[]>('profiles')).map((p) => [p.id, p]))
+      if (expected.some((p) => JSON.stringify(latest.get(p.id)) !== JSON.stringify(p)))
+        throw 'stale'
+      const failed: string[] = []
+      for (const p of expected) {
+        try {
+          await invoke('remove_profile', { id: p.id, expected: p })
+        } catch {
+          failed.push(p.id)
+        }
+      }
+      selected.value = failed
+      notice.value = '已移入回收站 ' + (expected.length - failed.length) + ' 条会话'
+      if (failed.length) err.value = failed.length + ' 条删除失败，已保留选中状态，请重新核对。'
+    } else if (kind.value === 'pin' || kind.value === 'unpin') {
+      await s.arrange(expected.map((p) => changed(p, p.group, { pin: kind.value === 'pin' })))
+      notice.value = '已更新 ' + expected.length + ' 个会话'
+      selected.value = []
     } else {
+      const action =
+        kind.value === 'group'
+          ? { kind: 'group', group: group.value }
+          : { kind: 'favorite', value: kind.value === 'star' }
+      await invoke('batch_profiles', { expected, action })
       notice.value = '已更新 ' + expected.length + ' 个会话'
       selected.value = []
     }
@@ -118,9 +151,11 @@ async function apply() {
     <div class="op-actions">
       <p class="grow">
         {{
-          kind === 'connect'
+          kind === 'connect' || kind === 'readOnly'
             ? '每个目标新开一个标签，最多同时建立 5 条连接。'
-            : '仅修改所列会话，登录设置不变。'
+            : kind === 'remove'
+              ? '所列会话移入回收站，已保存的凭据会删除。恢复后需要重新登录。'
+              : '仅修改所列会话的分组或标记。'
         }}
       </p>
       <button class="ghost" @click="preview = undefined" :disabled="busy">取消</button>

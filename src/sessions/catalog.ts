@@ -80,6 +80,20 @@ export function tree(profiles: Profile[]) {
   for (const g of index.values()) g.items.sort(compare)
   return roots
 }
+export function visibleTreeOrder(
+  nodes: Branch[],
+  collapsed: readonly string[],
+  forceOpen: boolean,
+) {
+  const order: string[] = []
+  function visit(branch: Branch) {
+    if (!forceOpen && collapsed.includes(branch.path)) return
+    for (const child of branch.children) visit(child)
+    for (const profile of branch.items) order.push(profile.id)
+  }
+  for (const node of nodes) visit(node)
+  return order
+}
 export const expired = (p: Profile) =>
   !!p.meta?.expires && new Date(p.meta.expires + 'T23:59:59').getTime() < Date.now()
 export type Change = { before: Profile; group: string; meta: Metadata }

@@ -14,7 +14,7 @@ await fixture(async (env) =>
       await output(page, 'TEST password READY')
     }
     const select = (n) => page.locator('.tab-label').nth(n).click()
-    for (let i = 1; i < 20; i++) await page.locator('.profile button').first().click()
+    for (let i = 1; i < 20; i++) await page.locator('.profile button').first().dblclick()
     await tasks(page, 20)
     await page.waitForFunction(
       () => document.querySelectorAll('.pane form input[type=password]').length === 5,

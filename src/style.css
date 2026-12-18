@@ -176,6 +176,10 @@ svg {
   align-items: center;
   justify-content: space-between;
 }
+.selection-count {
+  color: var(--mint);
+  white-space: nowrap;
+}
 .saved {
   overflow: auto;
   min-height: 80px;
@@ -269,6 +273,14 @@ svg {
 .profile:hover,
 .profile:focus-within {
   background: light-dark(#15263a0a, #ffffff0a);
+}
+.quick-profile.selected,
+.profile.selected {
+  background: light-dark(#dce8f5, #263e55);
+  color: light-dark(#163f65, #e5f0ff);
+}
+.profile.selected:not(.located) {
+  box-shadow: inset 2px 0 #80aef5;
 }
 .profile-actions {
   display: none;
@@ -370,7 +382,8 @@ kbd {
 .strip {
   display: flex;
   height: 100%;
-  min-width: 0;
+  min-width: min(144px, 45%);
+  flex: 1 1 auto;
   overflow: auto;
   scrollbar-width: none;
 }

@@ -2,13 +2,20 @@
 import { ref, computed, onMounted } from 'vue'
 import { useSessions, type Tab } from './store'
 import { tabAddress, tabStatus } from './navigation'
-import { adjacentTab, candidates, closePlan, orderTab } from './tabs'
+import {
+  adjacentTab,
+  bulkCloseLabels,
+  candidates,
+  closePlan,
+  orderTab,
+  type CloseScope,
+} from './tabs'
 import Environment from './Environment.vue'
 function saved(t: Tab) {
   const target = t.target
   return target.type === 'ssh' && s.profiles.some((p) => p.id === target.profile.id)
 }
-const props = defineProps<{ tab: Tab }>()
+const props = defineProps<{ tab: Tab; scope?: CloseScope; editorConnection?: string }>()
 const emit = defineEmits<{ dismiss: []; detach: [tab: Tab]; closeMany: [tabs: Tab[]] }>()
 const s = useSessions(),
   dialog = ref<HTMLDialogElement>()
@@ -17,16 +24,24 @@ const name = ref(props.tab.name),
   pinned = ref(!!props.tab.pinned)
 const colors = ['', '#66dfbc', '#7cb5ff', '#caa2ff', '#f5bf64', '#ff8995']
 const labels = ['默认', '薄荷', '蓝色', '紫色', '橙色', '红色']
-const others = computed(() => candidates(s.tabs, props.tab.tabId))
+const scope = ref<CloseScope>(props.scope ?? 'other')
+const targets = computed(() =>
+  candidates(s.tabs, props.tab.tabId, scope.value, props.editorConnection),
+)
+const others = computed(() => candidates(s.tabs, props.tab.tabId, 'other', props.editorConnection))
 const leftTab = computed(() => adjacentTab(s.tabs, props.tab.tabId, -1))
 const rightTab = computed(() => adjacentTab(s.tabs, props.tab.tabId, 1))
 function moveTab(step: -1 | 1) {
   const neighbor = adjacentTab(s.tabs, props.tab.tabId, step)
   if (neighbor) orderTab(s.tabs, props.tab.tabId, neighbor.tabId)
 }
-const plan = ref<ReturnType<typeof closePlan>>()
+const plan = ref<ReturnType<typeof closePlan> | undefined>(
+  props.scope ? closePlan(s.tabs, props.tab.tabId, props.scope, props.editorConnection) : undefined,
+)
 const changed = computed(
-  () => JSON.stringify(plan.value) !== JSON.stringify(closePlan(s.tabs, props.tab.tabId)),
+  () =>
+    JSON.stringify(plan.value) !==
+    JSON.stringify(closePlan(s.tabs, props.tab.tabId, scope.value, props.editorConnection)),
 )
 onMounted(() => dialog.value?.showModal())
 function save() {
@@ -35,21 +50,29 @@ function save() {
   s.tabs.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned))
   emit('dismiss')
 }
-function closeOthers() {
-  if (!plan.value || changed.value) return
-  const list = others.value.slice()
+function reviewOthers() {
+  scope.value = 'other'
+  plan.value = closePlan(s.tabs, props.tab.tabId, scope.value, props.editorConnection)
+}
+function confirmClose() {
+  if (!plan.value?.length || changed.value) return
+  const list = targets.value.slice()
   emit('closeMany', list)
   emit('dismiss')
+}
+function cancelPlan() {
+  if (props.scope) emit('dismiss')
+  else plan.value = undefined
 }
 </script>
 <template>
   <dialog ref="dialog" class="tab-actions" aria-label="标签管理" @cancel.prevent="emit('dismiss')">
     <header>
-      <h2>{{ plan ? '确认关闭其他标签' : '标签管理' }}</h2>
+      <h2>{{ plan ? '确认' + bulkCloseLabels[scope] : '标签管理' }}</h2>
       <button @click="emit('dismiss')" aria-label="关闭标签管理">✕</button>
     </header>
-    <p>
-      {{ plan ? '保留 · ' : '' }}{{ tab.name }}
+    <p v-if="!plan || ['other', 'left', 'right'].includes(scope)">
+      {{ plan && ['other', 'left', 'right'].includes(scope) ? '保留 · ' : '' }}{{ tab.name }}
       <Environment v-if="tab.target.type === 'ssh'" :profile="tab.target.profile" />
       · {{ tabAddress(tab) }}
     </p>
@@ -89,24 +112,24 @@ function closeOthers() {
         {{ saved(tab) ? '在独立窗口打开离线副本' : '新建独立窗口' }} ↗
       </button>
       <footer>
-        <button :disabled="!others.length" @click="plan = closePlan(s.tabs, tab.tabId)">
-          关闭其他标签
-        </button>
+        <button :disabled="!others.length" @click="reviewOthers">关闭其他标签</button>
         <button class="primary" :disabled="!name.trim()" @click="save">应用更改</button>
       </footer>
     </template>
     <template v-else>
-      <p>固定、受保护及有已知任务的标签会保留。请核对是否有未保存的工作，关闭会断开下列连接。</p>
+      <p>
+        固定、受保护、正在连接或有文件编辑、传输等活动任务的标签会保留。请核对是否有未保存的工作，关闭会断开下列连接。
+      </p>
       <ul>
-        <li v-for="t in others" :key="t.tabId">
+        <li v-for="t in targets" :key="t.tabId">
           <Environment v-if="t.target.type === 'ssh'" :profile="t.target.profile" />
           {{ t.name }} · {{ tabAddress(t) }} · {{ tabStatus(t) }}
         </li>
       </ul>
-      <p v-if="changed" role="alert">标签或连接已变化，请返回重新核对。</p>
+      <p v-if="changed || !plan.length" role="alert">可关闭的标签已变化，请重新核对。</p>
       <footer>
-        <button @click="plan = undefined">返回</button>
-        <button class="primary" :disabled="changed" @click="closeOthers">
+        <button @click="cancelPlan">{{ props.scope ? '取消' : '返回' }}</button>
+        <button class="primary" :disabled="changed || !plan.length" @click="confirmClose">
           确认关闭 {{ plan.length }} 项
         </button>
       </footer>
@@ -130,7 +153,9 @@ function closeOthers() {
 }
 .tab-actions {
   margin: auto;
-  width: min(460px, 94vw);
+  width: min(460px, calc(94vw / var(--ui-zoom, 1)));
+  max-height: calc(94vh / var(--ui-zoom, 1));
+  overflow: auto;
   padding: 21px;
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -167,7 +192,7 @@ li {
   overflow-wrap: anywhere;
 }
 ul {
-  max-height: 34vh;
+  max-height: calc(34vh / var(--ui-zoom, 1));
   overflow: auto;
   margin: 12px 0;
 }

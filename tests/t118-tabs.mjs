@@ -22,7 +22,7 @@ await fixture((env) =>
     await click(p, '关闭 本地回显')
     await login(p, env, 'password', true, false, true)
     for (let i = 1; i < 50; i++) {
-      await p.locator('.profile button').first().click()
+      await p.locator('.profile button').first().dblclick()
       await p.locator('form:visible input[type=password]').fill(env.password)
       await click(p, '登录')
       await output(p, 'TEST password READY')

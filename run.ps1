@@ -1,4 +1,4 @@
-param([ValidateSet('dev','test','build','run','package','desktop-test','phase2-test','phase3-test','phase4-test','phase5-test','phase6-test','phase6-extra-test','phase61-test','phase7-test','phase8-test','phase9-test','phase91-test','phase91r2-test','phase92-test','phase93-test','phase94-test','phase94r2-test','phase95-test','phase100-test','soak95-smoke','soak95-short','soak95-24','soak95-72','soak24','soak72','stress9','stress')][string]$Action='run')
+param([ValidateSet('dev','test','build','run','package','desktop-test','phase2-test','phase3-test','phase4-test','phase5-test','phase6-test','phase6-extra-test','phase61-test','phase7-test','phase8-test','phase9-test','phase91-test','phase91r2-test','phase92-test','phase93-test','phase94-test','phase94r2-test','phase95-test','phase100-test','phase102-test','soak95-smoke','soak95-short','soak95-24','soak95-72','soak24','soak72','stress9','stress')][string]$Action='run')
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 function Invoke-ToolStep {
@@ -45,6 +45,7 @@ if ($Action -eq 'test') {
 }
 Invoke-ToolStep cargo @('build','--locked','--manifest-path','src-tauri/Cargo.toml','--features','custom-protocol')
 if ($Action -eq 'desktop-test') { Invoke-ToolStep npm.cmd @('run','test:desktop'); return }
+if ($Action -eq 'phase102-test') { Invoke-ToolStep npm.cmd @('run','test:phase102'); return }
 if ($Action -eq 'phase100-test') { Invoke-ToolStep npm.cmd @('run','test:phase100'); return }
 if ($Action -eq 'phase95-test') { Invoke-ToolStep npm.cmd @('run','test:phase95'); return }
 if ($Action -in @('soak95-smoke','soak95-short','soak95-24','soak95-72')) {
