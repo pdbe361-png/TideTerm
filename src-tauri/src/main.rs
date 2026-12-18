@@ -23,6 +23,7 @@ mod local;
 mod locale;
 mod lock;
 mod maintenance;
+mod online;
 mod metrics;
 mod notice;
 mod organizer;
@@ -57,6 +58,7 @@ fn main() {
         std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", path);
     }
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             let dir = app.path().app_local_data_dir()?;
             #[cfg(debug_assertions)]
@@ -151,6 +153,7 @@ fn main() {
             ));
             app.manage(clipboard::Clipboard::default());
             app.manage(maintenance::Maintenance::default());
+            app.manage(online::OnlineState::default());
             tauri::async_runtime::spawn(lock::observe(app.handle().clone()));
             app.manage(session::Sessions::new(store));
             Ok(())
@@ -228,6 +231,10 @@ fn main() {
                 maintenance::maintenance_prepare_uninstall,
                 maintenance::maintenance_run,
                 maintenance::maintenance_open_directory,
+                online::online_check,
+                online::online_history,
+                online::online_download,
+                online::online_cancel,
                 desktop::desktop_configure,
                 desktop::desktop_hide,
                 #[cfg(all(windows, debug_assertions))]

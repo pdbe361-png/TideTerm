@@ -1,6 +1,6 @@
 [package]
 name = "tideterm"
-version = "1.0.4"
+version = "1.0.5"
 edition = "2021"
 description = "TideTerm desktop SSH client"
 
@@ -12,6 +12,9 @@ custom-protocol = ["tauri/custom-protocol"]
 
 [dependencies]
 tempfile = "3"
+tauri-plugin-updater = "=2.14.1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "system-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 flate2="1"
 tauri = { version = "2", features = ["tray-icon"] }
 serde = { version = "1", features = ["derive"] }
@@ -44,3 +47,6 @@ debug = 0
 
 [profile.release]
 strip = true
+
+[dev-dependencies]
+minisign-verify = "0.3"

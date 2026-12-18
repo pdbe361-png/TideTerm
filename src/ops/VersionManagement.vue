@@ -31,6 +31,7 @@ type Preview = MaintenanceRequest & {
   canLaunch: boolean
 }
 const emit = defineEmits<{ execute: [plan: MaintenanceRequest]; lock: [busy: boolean] }>()
+const props = defineProps<{ disabled?: boolean }>()
 const status = ref<Installation>(),
   preview = ref<Preview>(),
   archive = ref(''),
@@ -44,12 +45,23 @@ const ready = computed(
     !!preview.value.expectedHash &&
     expected.value.trim().toLowerCase() === preview.value.expectedHash.toLowerCase() &&
     confirmed.value &&
-    !busy.value,
+    !busy.value &&
+    !props.disabled,
 )
+const unavailable = computed(() => busy.value || props.disabled)
 watch(expected, () => (confirmed.value = false))
+watch(
+  () => props.disabled,
+  (disabled) => {
+    if (disabled) {
+      preview.value = undefined
+      confirmed.value = false
+    }
+  },
+)
 
 async function perform(task: () => Promise<void>) {
-  if (busy.value) return
+  if (unavailable.value) return
   busy.value = true
   emit('lock', true)
   error.value = ''
@@ -108,7 +120,7 @@ function execute() {
   <section class="version-management" aria-labelledby="version-management-title">
     <div class="op-row">
       <h3 id="version-management-title" class="grow">{{ uiText('安装与版本管理') }}</h3>
-      <button class="ghost" :disabled="busy" @click="refresh">
+      <button class="ghost" :disabled="unavailable" @click="refresh">
         <RotateCcw :size="14" />
         {{ uiText('刷新安装状态') }}
       </button>
@@ -136,11 +148,11 @@ function execute() {
         }}
       </p>
       <div class="op-actions">
-        <button class="ghost" :disabled="busy" @click="openDirectory">
+        <button class="ghost" :disabled="unavailable" @click="openDirectory">
           <FolderOpen :size="15" />
           {{ uiText('打开程序目录') }}
         </button>
-        <button class="ghost" :disabled="busy || !status.canUninstall" @click="uninstall">
+        <button class="ghost" :disabled="unavailable || !status.canUninstall" @click="uninstall">
           {{ uiText('卸载已安装版本') }}
         </button>
       </div>
@@ -165,17 +177,17 @@ function execute() {
       <div v-if="status?.archives.length" class="archive-picker">
         <label class="field">
           {{ uiText('本地已归档版本') }}
-          <select v-model="archive" :aria-label="uiText('本地已归档版本')" :disabled="busy">
+          <select v-model="archive" :aria-label="uiText('本地已归档版本')" :disabled="unavailable">
             <option v-for="item in status.archives" :key="item.directory" :value="item.directory">
               {{ item.edition }}
             </option>
           </select>
         </label>
-        <button class="ghost" :disabled="busy || !archive" @click="select({ archive })">
+        <button class="ghost" :disabled="unavailable || !archive" @click="select({ archive })">
           {{ uiText('选择归档版本') }}
         </button>
       </div>
-      <button class="ghost" :disabled="busy" @click="select()">
+      <button class="ghost" :disabled="unavailable" @click="select()">
         <Package :size="16" />
         {{ uiText('选择本地安装包') }}
       </button>
@@ -194,7 +206,7 @@ function execute() {
         <input
           v-model.trim="expected"
           :placeholder="uiText('64 个十六进制字符')"
-          :disabled="busy"
+          :disabled="unavailable"
           maxlength="64"
           spellcheck="false"
         />
@@ -210,7 +222,11 @@ function execute() {
           )
         }}
       </small>
-      <button class="ghost" :disabled="busy || !/^[0-9a-f]{64}$/i.test(expected)" @click="recheck">
+      <button
+        class="ghost"
+        :disabled="unavailable || !/^[0-9a-f]{64}$/i.test(expected)"
+        @click="recheck"
+      >
         {{ uiText('重新校验安装包') }}
       </button>
       <div role="status" class="verification-result">
@@ -233,7 +249,7 @@ function execute() {
         </span>
       </div>
       <label v-if="preview.canLaunch" class="check trust-check">
-        <input v-model="confirmed" type="checkbox" :disabled="busy" />
+        <input v-model="confirmed" type="checkbox" :disabled="unavailable" />
         {{ uiText('我已核对安装包及 SHA-256 来自可信的发布渠道。') }}
       </label>
       <button class="primary" :disabled="!ready" @click="execute">

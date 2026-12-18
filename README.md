@@ -4,7 +4,7 @@ TideTerm 是面向 Windows 的桌面 SSH 客户端。它提供多会话终端、
 
 TideTerm is a desktop SSH client for Windows with multi-session terminals, command suggestions, file transfers, and operations tooling.
 
-当前源码版本为 **1.0.4 安装与版本管理候选版**。运维中心的「配置与版本」增加 Windows 安装状态识别、本地归档选择、安装、升级、重装、回退和卸载操作，执行前校验安装包、创建受保护的配置快照并确认退出会话。
+当前源码版本为 **1.0.5**。运维中心的「配置与版本」提供在线更新、已签名历史版本回退和本地安装管理，安装前校验安装包、创建受保护的配置快照并确认退出会话。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
 
 ## 功能
 
@@ -15,7 +15,7 @@ TideTerm is a desktop SSH client for Windows with multi-session terminals, comma
 - 自动重连、输入及网络延迟诊断、可选预测回显和分批输出渲染。
 - 主密码、Windows Hello 与离机锁定、生产命令确认、只读连接、脱敏操作审计、加密配置备份和自动快照。
 - 敏感终端内容遮罩、可选剪贴板过期清理、浅色/深色/系统主题、独立配置和便携数据目录。
-- 本地安装程序与历史版本管理、Authenticode 发布文件验证、安装维护前配置快照和安全退出交接。
+- GitHub 在线检查与下载、绑定版本的 Tauri 更新签名及历史回退、本地安装管理、Authenticode 发布文件验证和配置快照。
 
 ## 构建
 
@@ -26,13 +26,13 @@ npm ci
 npm run desktop
 ```
 
-创建安装包和便携 ZIP：
+创建正式签名安装包和便携 ZIP。发布环境需要项目更新密钥，使用 `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 注入；开发运行与常规前端、Rust 测试可直接执行。
 
 ```powershell
 ./run.ps1 package
 ```
 
-产物保存在 `artifacts/1.0.4/`，包括 NSIS 安装包、免安装程序、便携启动脚本和 SHA-256 校验清单。
+产物保存在 `artifacts/1.0.5/`，包括 NSIS 安装包、便携 ZIP、SHA-256 校验清单、版本绑定的签名与 `latest.json`。GitHub Actions 在推送对应版本标签后构建、测试和验证 Release 草稿，并发布验证通过的五项资产。
 
 如当前 Windows 用户具有受信任的代码签名证书及私钥，可设置环境变量 `TIDETERM_SIGN_THUMBPRINT` 和 `TIDETERM_SIGN_TIMESTAMP`，分别提供证书指纹及 RFC 3161 时间戳服务，再构建签名包。
 
@@ -40,11 +40,13 @@ npm run desktop
 ./run.ps1 package-signed
 ```
 
-签名打包会核验主程序及安装包的签名证书和时间戳。普通候选包提供 SHA-256 校验。
+该命令同时核验主程序和安装包的 Windows 发布者签名证书及时间戳。在线安装包始终使用项目更新签名认证。
 
 默认启动使用 Windows 用户应用数据目录。若需要将配置独立保存在程序旁，运行 `TideTerm.exe --portable` 或压缩包内的 `TideTerm-Portable.cmd`。也可以使用 `--profile example` 创建命名配置，或在运维中心的“配置与版本”中打开独立窗口。记住的 SSH 凭据由当前 Windows 用户的系统凭据库管理。
 
 在运维中心 → 配置与版本 → 安装与版本管理中选择本地安装包或历史归档。校验可信发布渠道的 SHA-256 后，可确认安装、升级、重装或回退；已安装程序可进入 Windows 卸载流程。
+
+在运维中心 → 配置与版本 → 在线更新与回退中检查新版、查询历史 Release、下载安装包或取消下载。验证签名和目标版本通过后，确认安装及关闭会话。1.0.4 是可选的历史回退版本，回退到它后可手动安装 1.0.5 或后续版本。
 
 ## 测试
 
@@ -57,9 +59,10 @@ python -m pip install -r tests/requirements.txt
 ./run.ps1 phase102-test
 ./run.ps1 phase103-test
 ./run.ps1 phase104-test
+./run.ps1 phase105-test
 ```
 
-原生集成测试需要 Microsoft Edge WebView2 和 Python，使用临时数据目录、合成会话及本机回环 SSH 服务。`tests/verify-package.ps1` 可核对安装包、ZIP、版本及校验清单。版本管理专项测试需要 1.0.2、1.0.3 和 1.0.4 本地归档。执行 `./tests/verify-install.ps1 -PreviousVersion 1.0.3` 可进行独立 QA 安装、升级、回退和卸载测试，`./tests/verify-maintenance-launch.ps1` 使用 Release 应用及隔离 NSIS 测试程序核验真实的退出交接。Windows Hello 真机验收和混合缩放物理显示器验收取决于本机硬件及系统设置。
+原生集成测试需要 Microsoft Edge WebView2 和 Python，使用临时数据目录、合成会话及本机回环 SSH 服务。`tests/verify-package.ps1` 可核对安装包、ZIP、版本、更新清单及校验值。在线更新专项需要上一版归档及 Tauri NSIS 编译工具，测试使用临时签名密钥和本机发布服务。执行 `./tests/verify-install.ps1 -PreviousVersion 1.0.4` 可进行独立 QA 安装、升级、回退和卸载测试，`./tests/verify-maintenance-launch.ps1` 使用 Release 应用及隔离 NSIS 测试程序核验真实的退出交接。Windows Hello 真机验收和混合缩放物理显示器验收取决于本机硬件及系统设置。
 
 进一步了解 [技术架构与发布状态](docs/architecture.md) 和 [发布与在线更新方案](docs/release-process.md)。
 

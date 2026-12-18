@@ -7,6 +7,7 @@ use crate::{
     storage::Storage,
 };
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
     io::{Read, Seek, SeekFrom},
@@ -14,6 +15,7 @@ use std::{
     sync::Mutex,
 };
 use tauri::{AppHandle, Manager, State};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -69,14 +71,13 @@ pub struct SetupPreview {
     can_launch: bool,
 }
 
-#[derive(Clone)]
 struct PreparedSetup {
     path: PathBuf,
     preview: SetupPreview,
     registration: Option<Installation>,
+    temporary: Option<tempfile::TempDir>,
 }
 
-#[derive(Clone)]
 enum Prepared {
     Setup(PreparedSetup),
     Uninstall {
@@ -95,6 +96,53 @@ impl Prepared {
 
 #[derive(Default)]
 pub struct Maintenance(Mutex<Option<Prepared>>);
+
+impl Maintenance {
+    /// Only the native updater supplies bytes here, after checking the signed release version.
+    pub(crate) async fn stage_online(
+        &self,
+        bytes: Vec<u8>,
+        version: String,
+        rollback: bool,
+        cancel: &CancellationToken,
+    ) -> Result<SetupPreview> {
+        let plan = tokio::task::spawn_blocking(move || {
+            let expected = format!("{:x}", Sha256::digest(&bytes));
+            let temporary = tempfile::Builder::new()
+                .prefix("tideterm-update-")
+                .tempdir()
+                .map_err(|_| "file")?;
+            let path = temporary
+                .path()
+                .join(format!("TideTerm_{version}_x64-setup.exe"));
+            fs::write(&path, bytes).map_err(|_| "file")?;
+            let mut plan = prepare_setup(path, Some(expected))?;
+            let action = if rollback {
+                Action::Rollback
+            } else {
+                Action::Upgrade
+            };
+            if plan.preview.version != version || plan.preview.action != action {
+                return Err("stale".into());
+            }
+            if !plan.preview.can_launch {
+                return Err("changed".into());
+            }
+            plan.preview.hash_source = "onlineSignature";
+            plan.temporary = Some(temporary);
+            Ok::<_, String>(plan)
+        })
+        .await
+        .map_err(|_| "file")??;
+        let mut guard = self.0.lock().map_err(|_| "maintenance")?;
+        if cancel.is_cancelled() {
+            return Err("cancelled".into());
+        }
+        let preview = plan.preview.clone();
+        *guard = Some(Prepared::Setup(plan));
+        Ok(preview)
+    }
+}
 
 fn edition(value: &str) -> Option<[u32; 3]> {
     let base = if let Some((base, revision)) = value.split_once("-r") {
@@ -293,6 +341,17 @@ fn registered_installation() -> Option<Installation> {
     }
 }
 
+/// Ordinary updates may not downgrade either the running program or an installed copy.
+pub(crate) fn online_baseline(rollback: bool) -> [u32; 3] {
+    let current = release::version(env!("CARGO_PKG_VERSION")).unwrap_or_default();
+    let installed = registered_installation().and_then(|entry| edition(&entry.version));
+    match (rollback, installed) {
+        (true, Some(installed)) => installed,
+        (false, Some(installed)) => current.max(installed),
+        (_, None) => current,
+    }
+}
+
 #[tauri::command]
 pub fn maintenance_status(scope: State<'_, crate::scope::Scope>) -> Result<InstallationStatus> {
     let exe = fs::canonicalize(std::env::current_exe().map_err(|_| "file")?).map_err(|_| "file")?;
@@ -402,6 +461,7 @@ fn prepare_setup(path: PathBuf, expected: Option<String>) -> Result<PreparedSetu
         path,
         preview,
         registration,
+        temporary: None,
     })
 }
 
@@ -416,7 +476,11 @@ pub async fn maintenance_select_setup(
     let path = if let Some(current) = &token {
         let guard = state.0.lock().map_err(|_| "maintenance")?;
         match guard.as_ref() {
-            Some(Prepared::Setup(plan)) if plan.preview.token == *current => plan.path.clone(),
+            Some(Prepared::Setup(plan))
+                if plan.preview.token == *current && plan.temporary.is_none() =>
+            {
+                plan.path.clone()
+            }
             _ => return Err("stale".into()),
         }
     } else if let Some(directory) = archive {
@@ -499,6 +563,7 @@ struct Launch {
     action: Action,
     version: String,
     registration: Option<Installation>,
+    temporary: Option<tempfile::TempDir>,
 }
 
 impl Launch {
@@ -530,6 +595,11 @@ impl Launch {
             .current_dir(self.path.parent().ok_or("file")?)
             .spawn()
             .map_err(|_| "launch")?;
+        // The NSIS process still needs its executable after this application exits.
+        // Keep the verified file in the Windows temporary directory for that handoff.
+        if let Some(temporary) = self.temporary {
+            let _ = temporary.keep();
+        }
         Ok(())
     }
 }
@@ -555,6 +625,7 @@ fn validate_launch(prepared: Prepared) -> Result<Launch> {
                 action: plan.preview.action,
                 version,
                 registration: plan.registration,
+                temporary: plan.temporary,
             };
             launch.check_registration()?;
             Ok(launch)
@@ -569,6 +640,7 @@ fn validate_launch(prepared: Prepared) -> Result<Launch> {
                 action: Action::Uninstall,
                 version: installation.version.clone(),
                 registration: Some(installation),
+                temporary: None,
             };
             launch.check_registration()?;
             Ok(launch)

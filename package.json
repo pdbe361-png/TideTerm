@@ -1,7 +1,7 @@
 {
   "name": "tideterm",
   "private": true,
-  "version": "1.0.4",
+  "version": "1.0.5",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -15,6 +15,7 @@
     "test:phase102": "node tests/t172-profile-selection.mjs && node tests/t173-tab-reconnect.mjs && node tests/t174-desktop-integration.mjs && node tests/t175-dpi-layout.mjs && node tests/t176-release-notice.mjs",
     "test:phase103": "node tests/t177-windows-hello.mjs && node tests/t178-language.mjs && node tests/t179-window-placement.mjs && node tests/t180-release-signature.mjs && node tests/t180-journal-recovery.mjs",
     "test:phase104": "node tests/t182-version-management.mjs",
+    "test:phase105": "node tests/t187-online-update.mjs",
     "test:bash-wsl": "node tests/integrated-bash.mjs",
     "test:phase95": "node tests/t159.mjs && node tests/t161.mjs && node tests/t160.mjs && node tests/t162.mjs && node tests/t163-soak.mjs --smoke && node tests/t164-ipc.mjs && node tests/upgrade.mjs && node tests/t99.mjs",
     "test:soak95": "node tests/t163-soak.mjs",

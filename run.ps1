@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('dev','test','build','run','package','package-signed','desktop-test','phase2-test','phase3-test','phase4-test','phase5-test','phase6-test','phase6-extra-test','phase61-test','phase7-test','phase8-test','phase9-test','phase91-test','phase91r2-test','phase92-test','phase93-test','phase94-test','phase94r2-test','phase95-test','phase100-test','phase102-test','phase103-test','phase104-test','soak95-smoke','soak95-short','soak95-24','soak95-72','soak24','soak72','stress9','stress')][string]$Action='run',
+    [ValidateSet('dev','test','build','run','package','package-signed','desktop-test','phase2-test','phase3-test','phase4-test','phase5-test','phase6-test','phase6-extra-test','phase61-test','phase7-test','phase8-test','phase9-test','phase91-test','phase91r2-test','phase92-test','phase93-test','phase94-test','phase94r2-test','phase95-test','phase100-test','phase102-test','phase103-test','phase104-test','phase105-test','soak95-smoke','soak95-short','soak95-24','soak95-72','soak24','soak72','stress9','stress')][string]$Action='run',
     [string]$SigningThumbprint = $env:TIDETERM_SIGN_THUMBPRINT,
     [string]$TimestampUrl = $env:TIDETERM_SIGN_TIMESTAMP
 )
@@ -21,6 +21,32 @@ function Invoke-ToolStep {
     param([string]$Program, [string[]]$Arguments)
     & $Program @Arguments
     if ($LASTEXITCODE -ne 0) { throw "$Program returned code $LASTEXITCODE" }
+}
+function Invoke-UpdaterBundle {
+    param([string[]]$Arguments)
+    $local = !$env:TAURI_SIGNING_PRIVATE_KEY -and !$env:TAURI_SIGNING_PRIVATE_KEY_PATH
+    try {
+        if ($local) {
+            $keyDirectory = Join-Path $env:LOCALAPPDATA 'TideTerm-release-signing'
+            $key = Join-Path $keyDirectory 'updater.key'
+            $protectedPassword = Join-Path $keyDirectory 'password.dpapi'
+            if (!(Test-Path -LiteralPath $key) -or !(Test-Path -LiteralPath $protectedPassword)) {
+                throw 'Set the Tauri updater signing secrets or use the project signing key saved by the current Windows user.'
+            }
+            Add-Type -AssemblyName System.Security
+            $env:TAURI_SIGNING_PRIVATE_KEY = [IO.File]::ReadAllText($key).Trim()
+            $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = [Text.Encoding]::UTF8.GetString(
+                [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($protectedPassword), $null,
+                    [Security.Cryptography.DataProtectionScope]::CurrentUser)
+            )
+        }
+        Invoke-ToolStep npm.cmd $Arguments
+    }
+    finally {
+        if ($local) {
+            Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY,Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
+        }
+    }
 }
 if (!(Test-Path -LiteralPath 'node_modules/.bin/vite.cmd')) { Invoke-ToolStep npm.cmd @('ci') }
 if ($Action -eq 'dev') { Invoke-ToolStep npm.cmd @('run','desktop'); return }
@@ -45,13 +71,13 @@ if ($Action -in @('package','package-signed')) {
         } } } | ConvertTo-Json -Depth 5
         try {
             [IO.File]::WriteAllText($config, $override)
-            Invoke-ToolStep npm.cmd @('run','package','--','--config',$config)
+            Invoke-UpdaterBundle @('run','package','--','--config',$config)
         }
         finally {
             if (Test-Path -LiteralPath $config) { Remove-Item -LiteralPath $config -Force }
         }
     }
-    else { Invoke-ToolStep npm.cmd @('run','package') }
+    else { Invoke-UpdaterBundle @('run','package') }
     $version = (Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json).version
     # Keep every original trial and its checksums intact.
     $edition = if ($version -in @('0.6.0','0.9.1','0.9.4')) { "$version-r2" } else { $version }
@@ -79,11 +105,15 @@ if ($Action -in @('package','package-signed')) {
     @('@echo off','start "" "%~dp0TideTerm.exe" --portable') | Set-Content -Encoding ascii -LiteralPath "$($portable.FullName)/TideTerm-Portable.cmd"
     $files += "$($portable.FullName)/TideTerm-Portable.cmd"
     Copy-Item -LiteralPath "$release/bundle/nsis/$builtSetup" -Destination "$($output.FullName)/$setup"
+    Copy-Item -LiteralPath "$release/bundle/nsis/$builtSetup.sig" -Destination "$($output.FullName)/$setup.sig"
     Compress-Archive -LiteralPath $files -DestinationPath "$($output.FullName)/$zip" -Force
     @($zip,$setup) | ForEach-Object {
         $hash = Get-FileHash -LiteralPath "$($output.FullName)/$_" -Algorithm SHA256
         "$($hash.Hash.ToLowerInvariant())  $_"
     } | Set-Content -Encoding ascii -LiteralPath "$($output.FullName)/SHA256SUMS.txt"
+    $notesFile = "docs/release-notes/$version.md"
+    $notes = if (Test-Path -LiteralPath $notesFile) { Get-Content -Raw -Encoding utf8 -LiteralPath $notesFile } else { "TideTerm $version" }
+    & ./scripts/New-ReleaseManifest.ps1 -Directory $output.FullName -Version $version -Notes $notes
     Write-Output $output.FullName
     return
 }
@@ -96,6 +126,7 @@ if ($Action -eq 'test') {
 }
 Invoke-ToolStep cargo @('build','--locked','--manifest-path','src-tauri/Cargo.toml','--features','custom-protocol')
 if ($Action -eq 'desktop-test') { Invoke-ToolStep npm.cmd @('run','test:desktop'); return }
+if ($Action -eq 'phase105-test') { Invoke-ToolStep npm.cmd @('run','test:phase105'); return }
 if ($Action -eq 'phase104-test') { Invoke-ToolStep npm.cmd @('run','test:phase104'); return }
 if ($Action -eq 'phase103-test') { Invoke-ToolStep npm.cmd @('run','test:phase103'); return }
 if ($Action -eq 'phase102-test') { Invoke-ToolStep npm.cmd @('run','test:phase102'); return }

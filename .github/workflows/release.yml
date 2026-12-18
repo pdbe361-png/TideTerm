@@ -1,0 +1,125 @@
+name: Windows release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the verified draft release
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'pdbe361-png/TideTerm'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Validate release tag
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $config = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          if ($env:GITHUB_REF_TYPE -ne 'tag' -or $version -notmatch '^\d+\.\d+\.\d+$' -or
+              $env:GITHUB_REF_NAME -cne "v$version" -or $config.version -cne $version) {
+            throw 'The release tag must match the application version.'
+          }
+          if (!(Select-String -Path src-tauri/Cargo.toml -Pattern ('^version = "' + [regex]::Escape($version) + '"$'))) {
+            throw 'Rust package version differs from the release tag.'
+          }
+          "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
+      - name: Install dependencies
+        run: |
+          rustup update stable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable-x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm ci --registry=https://registry.npmjs.org/ --replace-registry-host=registry.npmmirror.com
+      - name: Test frontend and native code
+        run: |
+          npm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build and sign Windows packages
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if (!$env:TAURI_SIGNING_PRIVATE_KEY -or !$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) {
+            throw 'The repository updater signing secrets have not been configured.'
+          }
+          ./run.ps1 package
+      - name: Verify package contents and version-bound signature
+        run: |
+          ./tests/verify-package.ps1
+          $env:TIDETERM_RELEASE_DIR = (Resolve-Path "artifacts/$env:RELEASE_VERSION").Path
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol online::tests::signed_release_artifact -- --exact
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload and verify release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $version = $env:RELEASE_VERSION
+          $dir = (Resolve-Path "artifacts/$version").Path
+          $names = @("TideTerm_${version}_x64-setup.exe", "TideTerm_${version}_x64.zip", 'SHA256SUMS.txt', "TideTerm_${version}_x64-setup.exe.sig", 'latest.json')
+          $record = gh release view $tag --json isDraft 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            if (!($record | ConvertFrom-Json).isDraft) { throw 'This release is already published.' }
+          } else {
+            $notesFile = "docs/release-notes/$version.md"
+            if (Test-Path -LiteralPath $notesFile) {
+              gh release create $tag --verify-tag --draft --title "TideTerm $version" --notes-file $notesFile
+            } else {
+              gh release create $tag --verify-tag --draft --title "TideTerm $version" --generate-notes
+            }
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $files = $names | ForEach-Object { Join-Path $dir $_ }
+          gh release upload $tag @files --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $record = gh release view $tag --json assets,isDraft | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or !$record.isDraft -or $record.assets.Count -ne $names.Count) {
+            throw 'The draft release asset list is incomplete.'
+          }
+          $verifyDir = Join-Path $env:RUNNER_TEMP ("tideterm-verify-" + [guid]::NewGuid())
+          New-Item -ItemType Directory -Path $verifyDir | Out-Null
+          foreach ($name in $names) {
+            if ($record.assets.name -cnotcontains $name) { throw "Missing release asset: $name" }
+            gh release download $tag --pattern $name --dir $verifyDir
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if ((Get-FileHash -LiteralPath (Join-Path $verifyDir $name)).Hash -ne
+                (Get-FileHash -LiteralPath (Join-Path $dir $name)).Hash) {
+              throw "Uploaded release file does not match the verified build: $name"
+            }
+          }
+      - name: Publish verified release
+        if: github.event_name == 'push' || inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release edit $env:GITHUB_REF_NAME --draft=false --latest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release view $env:GITHUB_REF_NAME --json url,isDraft,assets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

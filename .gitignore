@@ -18,6 +18,7 @@ TideTerm-data/
 *.ppk
 *.pfx
 *.p12
+*.dpapi
 *.tidebackup
 *.dmp
 *.zip

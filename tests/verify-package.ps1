@@ -37,9 +37,16 @@ if ((Get-FileHash -LiteralPath (Join-Path $dir $setup)).Hash -ne (Get-FileHash -
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $dir "TideTerm_$($current)_x64.zip"))
 try {
-    $expectedEntries = if ([version]$version -ge [version]'1.0.0') { 3 } else { 2 }
+    $binaryNames = @('TideTerm.exe')
+    # Windows GNU ships the loader DLL. MSVC may link the WebView2 loader into
+    # the executable, so the portable archive must follow the actual build.
+    if (Test-Path -LiteralPath (Join-Path $release 'WebView2Loader.dll')) {
+        $binaryNames += 'WebView2Loader.dll'
+    }
+    $launcher = [version]$version -ge [version]'1.0.0'
+    $expectedEntries = $binaryNames.Count + [int]$launcher
     if ($zip.Entries.Count -ne $expectedEntries) { throw 'Unexpected ZIP entries' }
-    foreach ($name in @('TideTerm.exe', 'WebView2Loader.dll')) {
+    foreach ($name in $binaryNames) {
         $stream = $zip.GetEntry($name).Open()
         try { $actual = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash }
         finally { $stream.Dispose() }
@@ -49,7 +56,7 @@ try {
             }
         }
     }
-    if ($expectedEntries -eq 3) {
+    if ($launcher) {
         $stream = $zip.GetEntry('TideTerm-Portable.cmd').Open()
         try { $actual = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash }
         finally { $stream.Dispose() }
@@ -57,4 +64,13 @@ try {
     }
 }
 finally { $zip.Dispose() }
-Write-Output "$versions archived releases verified. TideTerm $current ZIP, portable executable, DLL and setup match build output."
+if ([version]$version -ge [version]'1.0.5') {
+    $manifest = Get-Content -Raw -LiteralPath (Join-Path $dir 'latest.json') | ConvertFrom-Json
+    $target = $manifest.platforms.'windows-x86_64'
+    $signature = [IO.File]::ReadAllText((Join-Path $dir "$setup.sig")).Trim()
+    if ($manifest.version -cne $version -or $target.signature -cne $signature -or
+        $target.url -cne "https://github.com/pdbe361-png/TideTerm/releases/download/v$version/$setup") {
+        throw 'The updater manifest does not match the release assets.'
+    }
+}
+Write-Output "$versions archived releases verified. TideTerm $current ZIP, portable files and setup match build output."

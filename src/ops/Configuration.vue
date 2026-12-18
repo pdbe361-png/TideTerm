@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { uiText, uiMessage } from '../i18n'
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import VersionManagement from './VersionManagement.vue'
+import OnlineUpdates from './OnlineUpdates.vue'
 import { signatureLabels, type SignatureState, type MaintenanceRequest } from './versionManagement'
 type Info = {
   portable: boolean
@@ -31,6 +32,11 @@ const info = ref<Info>(),
 const error = ref(''),
   success = ref(''),
   busy = ref(false)
+const maintenanceBusy = ref(false)
+const onlineBusy = ref(false)
+watch([maintenanceBusy, onlineBusy], ([local, online]) => emit('lock', local || online), {
+  flush: 'sync',
+})
 async function load() {
   try {
     info.value = await invoke<Info>('scope_info')
@@ -108,7 +114,17 @@ function releases() {
           : uiText('当前尚无公开发布版本记录。')
       }}
     </p>
-    <VersionManagement @execute="emit('execute', $event)" @lock="emit('lock', $event)" />
+    <OnlineUpdates
+      :portable="info.portable"
+      :disabled="maintenanceBusy"
+      @execute="emit('execute', $event)"
+      @lock="onlineBusy = $event"
+    />
+    <VersionManagement
+      :disabled="onlineBusy"
+      @execute="emit('execute', $event)"
+      @lock="maintenanceBusy = $event"
+    />
     <h3>{{ uiText('数据位置') }}</h3>
     <p>
       {{ info.portable ? uiText('便携配置') : uiText('Windows 用户配置') }} ·
