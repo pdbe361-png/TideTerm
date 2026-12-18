@@ -1,0 +1,597 @@
+use crate::session::{Id, Result, Sessions};
+use russh_sftp::{
+    client::SftpSession,
+    protocol::{FileAttributes, OpenFlags},
+};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::time::Duration;
+use tauri::State;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    time::timeout,
+};
+const LIMIT: usize = 1024 * 1024;
+#[derive(Serialize)]
+pub struct Document {
+    text: String,
+    stamp: String,
+}
+
+async fn read(cli: &SftpSession, path: &str, limit: usize) -> Result<(Document, FileAttributes)> {
+    let meta = cli.symlink_metadata(path).await.map_err(|_| "read")?;
+    if !meta.is_regular() || meta.permissions.unwrap_or(0) & 0o7000 != 0 {
+        return Err("special".into());
+    }
+    if meta.len() > limit as u64 {
+        return Err("large".into());
+    }
+    let file = cli.open(path).await.map_err(|_| "read")?;
+    let mut bytes = Vec::new();
+    file.take((limit + 1) as u64)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|_| "read")?;
+    if bytes.len() > limit {
+        return Err("large".into());
+    }
+    if bytes.contains(&0) {
+        return Err("binary".into());
+    }
+    let stamp = format!(
+        "{:x}:{:?}:{:?}:{:?}:{:?}",
+        Sha256::digest(&bytes),
+        meta.mtime,
+        meta.uid,
+        meta.gid,
+        meta.permissions
+    );
+    let text = String::from_utf8(bytes).map_err(|_| "binary")?;
+    Ok((Document { text, stamp }, meta))
+}
+
+async fn permissions(
+    cli: &SftpSession,
+    tmp: &str,
+    meta: &FileAttributes,
+    mut actual: FileAttributes,
+) -> Result {
+    if actual.uid != meta.uid || actual.gid != meta.gid {
+        return Err("owner".into());
+    }
+    let wanted = meta.permissions.ok_or("special")? & 0o777;
+    if actual.permissions.map(|p| p & 0o777) != Some(wanted) {
+        let mut mode = FileAttributes::empty();
+        mode.permissions = Some(wanted);
+        cli.set_metadata(tmp.to_owned(), mode)
+            .await
+            .map_err(|_| "mode")?;
+        actual = cli
+            .symlink_metadata(tmp.to_owned())
+            .await
+            .map_err(|_| "mode")?;
+        if actual.permissions.map(|p| p & 0o777) != Some(wanted) {
+            return Err("mode".into());
+        }
+    }
+
+    Ok(())
+}
+async fn replace(
+    cli: &SftpSession,
+    path: &str,
+    text: String,
+    expected: String,
+    meta: FileAttributes,
+    limit: usize,
+) -> Result<Document> {
+    if text.len() > limit || text.contains('\0') {
+        return Err("large".into());
+    }
+    let dir = path.rsplit_once('/').ok_or("path")?.0;
+    let tmp = format!("{dir}/.tideterm-{}.part", uuid::Uuid::new_v4());
+    let mut attrs = FileAttributes::empty();
+    attrs.permissions = Some(0o600);
+    let mut file = cli
+        .open_with_flags_and_attributes(
+            tmp.clone(),
+            OpenFlags::CREATE | OpenFlags::WRITE | OpenFlags::EXCLUDE,
+            attrs,
+        )
+        .await
+        .map_err(|_| "write")?;
+    let outcome = async {
+        file.write_all(text.as_bytes()).await.map_err(|_| "write")?;
+        file.shutdown().await.map_err(|_| "write")?;
+        let (copy, actual) = read(cli, &tmp, limit).await?;
+        if copy.text != text {
+            return Err("write".into());
+        }
+        permissions(cli, &tmp, &meta, actual).await?;
+        // Re-read as late as possible. SFTP v3 has no compare-and-swap rename.
+        if read(cli, path, limit).await?.0.stamp != expected {
+            return Err("changed".into());
+        }
+        if !cli
+            .posix_rename(tmp.clone(), path)
+            .await
+            .map_err(|_| "rename")?
+        {
+            return Err("unsupported".into());
+        }
+        Ok::<_, String>(())
+    }
+    .await;
+    if let Err(reason) = outcome {
+        if cli.remove_file(tmp.clone()).await.is_err() {
+            return Err(format!("{reason}|{tmp}"));
+        }
+        return Err(reason);
+    }
+    let checked = read(cli, path, limit).await.map_err(|_| "verify")?.0;
+    if checked.text != text {
+        return Err("verify".into());
+    }
+    Ok(checked)
+}
+
+#[tauri::command]
+pub async fn remote_text(
+    s: State<'_, Sessions>,
+    db: State<'_, crate::storage::Storage>,
+    id: Id,
+    path: String,
+    stamp: Option<String>,
+    text: Option<String>,
+    backup: Option<bool>,
+) -> Result<Document> {
+    if !path.starts_with('/') || path.ends_with('/') || path.contains('\0') {
+        return Err("path".into());
+    }
+    let files = s.files(&id)?;
+    if text.is_some() {
+        files.allow_write()?;
+        crate::audit::record(
+            &db,
+            crate::audit::Event::FileChange,
+            files.profile.get().map(|p| p.id.as_str()),
+        )
+        .await;
+    }
+    let operation = async {
+        let cli = files.connect().await?;
+        crate::actions::parent(&cli, &path).await?;
+        let (doc, meta) = read(&cli, &path, LIMIT).await?;
+        let result = match (text, stamp) {
+            (None, None) => Ok(doc),
+            (Some(new), Some(old)) if old == doc.stamp => {
+                if backup == Some(true) {
+                    crate::actions::publish(&cli, &format!("{path}.bak"), doc.text.as_bytes())
+                        .await?;
+                }
+                replace(&cli, &path, new, old, meta, LIMIT).await
+            }
+            _ => Err("changed".into()),
+        };
+        let _ = timeout(Duration::from_secs(2), cli.close()).await;
+        result
+    };
+    tokio::select! {
+       _=files.stop.cancelled()=>Err("closed".into()),
+       res=timeout(Duration::from_secs(60),operation)=>res.map_err(|_|"timeout")?,
+    }
+}
+pub struct LocalCopy {
+    _lock: std::fs::File,
+    key: String,
+    dir: tempfile::TempDir,
+    remote: String,
+    stamp: String,
+}
+#[derive(Serialize)]
+pub struct External {
+    path: String,
+    text: Option<String>,
+}
+#[tauri::command]
+pub async fn external_text(
+    db: State<'_, crate::storage::Storage>,
+    s: State<'_, Sessions>,
+    id: Id,
+    path: String,
+    stamp: String,
+    action: String,
+) -> Result<External> {
+    let files = s.files(&id)?;
+    if action == "discard" {
+        let mut edit = files.editor.lock().await;
+        if edit
+            .as_ref()
+            .is_some_and(|v| v.remote == path && v.stamp == stamp)
+        {
+            if let Some(copy) = edit.take() {
+                let key = copy.key.clone();
+                drop(copy);
+                crate::drafts::remove(&db, &key).await?
+            }
+        }
+        return Ok(External {
+            path: String::new(),
+            text: None,
+        });
+    }
+    let work = async {
+        let cli = files.connect().await?;
+        crate::actions::parent(&cli, &path).await?;
+        let (doc, _) = read(&cli, &path, LIMIT).await?;
+        let _ = cli.close().await;
+        if doc.stamp != stamp {
+            return Err("changed".into());
+        }
+        let mut edit = files.editor.lock().await;
+        match action.as_str() {
+            "open" => {
+                if edit.is_some() {
+                    return Err("busy".into());
+                }
+                let scope = crate::file_state::scope(&files, &db).await?;
+                let (lock, dir, key) = crate::drafts::register(&db, &scope, &path, &stamp).await?;
+                let file = dir.path().join("draft.txt");
+                tokio::fs::write(&file, doc.text.as_bytes())
+                    .await
+                    .map_err(|_| "local")?;
+                if !(cfg!(debug_assertions) && std::env::var_os("TIDETERM_TEST_DIR").is_some()) {
+                    let editor =
+                        std::path::PathBuf::from(std::env::var_os("SystemRoot").ok_or("local")?)
+                            .join("System32")
+                            .join("notepad.exe");
+                    std::process::Command::new(editor)
+                        .arg(&file)
+                        .spawn()
+                        .map_err(|_| "local")?;
+                }
+                *edit = Some(LocalCopy {
+                    _lock: lock,
+                    key,
+                    dir,
+                    remote: path,
+                    stamp,
+                });
+                Ok(External {
+                    path: file.to_string_lossy().into_owned(),
+                    text: None,
+                })
+            }
+            "pull" => {
+                let copy = edit
+                    .as_ref()
+                    .filter(|d| d.remote == path && d.stamp == stamp)
+                    .ok_or("changed")?;
+                let file = copy.dir.path().join("draft.txt");
+                let meta = tokio::fs::symlink_metadata(&file)
+                    .await
+                    .map_err(|_| "local")?;
+                if !meta.is_file() || crate::browse::linked(&meta) || meta.len() > LIMIT as u64 {
+                    return Err("local".into());
+                }
+                let mut text = String::new();
+                tokio::fs::File::open(&file)
+                    .await
+                    .map_err(|_| "local")?
+                    .take((LIMIT + 1) as u64)
+                    .read_to_string(&mut text)
+                    .await
+                    .map_err(|_| "binary")?;
+                if text.contains('\0') || text.len() > LIMIT {
+                    return Err("binary".into());
+                }
+                Ok(External {
+                    path: file.to_string_lossy().into_owned(),
+                    text: Some(text),
+                })
+            }
+            _ => Err("invalid".into()),
+        }
+    };
+    tokio::select! {_=files.stop.cancelled()=>Err("closed".into()),r=timeout(Duration::from_secs(30),work)=>r.map_err(|_|"timeout")?}
+}
+#[derive(Serialize)]
+pub struct Page {
+    offset: u64,
+    next: u64,
+    total: u64,
+    text: String,
+    stamp: String,
+}
+const PAGE: u64 = 65536;
+const EDIT_MAX: usize = 16 * LIMIT;
+async fn block(cli: &SftpSession, path: &str, offset: u64) -> Result<Page> {
+    let meta = cli
+        .symlink_metadata(path.to_owned())
+        .await
+        .map_err(|_| "read")?;
+    if !meta.is_regular() || meta.permissions.is_none_or(|p| p & 0o7000 != 0) || offset > meta.len()
+    {
+        return Err("special".into());
+    }
+    let mut file = cli.open(path.to_owned()).await.map_err(|_| "read")?;
+    crate::resume::seek(&mut file, offset).await?;
+    let mut buf = Vec::new();
+    let count = (meta.len() - offset).min(PAGE);
+    file.take(count)
+        .read_to_end(&mut buf)
+        .await
+        .map_err(|_| "read")?;
+    if buf.len() as u64 != count {
+        return Err("changed".into());
+    }
+    if buf.contains(&0) {
+        return Err("binary".into());
+    }
+    if offset + count < meta.len() {
+        if let Err(err) = std::str::from_utf8(&buf) {
+            if err.error_len().is_some() {
+                return Err("binary".into());
+            }
+            buf.truncate(err.valid_up_to())
+        }
+        if buf.last() == Some(&b'\r') {
+            buf.pop();
+        }
+    }
+    let stamp = format!(
+        "{:x}:{}:{}:{:?}:{:?}:{:?}:{:?}",
+        Sha256::digest(&buf),
+        meta.len(),
+        offset,
+        meta.mtime,
+        meta.uid,
+        meta.gid,
+        meta.permissions
+    );
+    Ok(Page {
+        offset,
+        next: offset + buf.len() as u64,
+        total: meta.len(),
+        text: String::from_utf8(buf).map_err(|_| "binary")?,
+        stamp,
+    })
+}
+const RANGE_MAX: u64 = 128 * 1024 * 1024;
+#[derive(serde::Deserialize, Default)]
+pub struct Options {
+    offset: u64,
+    enable: bool,
+    find: Option<String>,
+    stamp: Option<String>,
+    text: Option<String>,
+    backup: bool,
+}
+async fn locate(cli: &SftpSession, path: &str, offset: u64, needle: &str) -> Result<u64> {
+    if needle.is_empty() || needle.len() > 512 || needle.chars().any(char::is_control) {
+        return Err("invalid".into());
+    }
+    let meta = cli.symlink_metadata(path).await.map_err(|_| "read")?;
+    if !meta.is_regular() {
+        return Err("special".into());
+    }
+    let mut file = cli.open(path).await.map_err(|_| "read")?;
+    crate::resume::seek(&mut file, offset).await?;
+    let mut window = vec![0u8; PAGE as usize + 512];
+    let mut keep = 0;
+    let mut at = offset;
+    while at - offset < RANGE_MAX {
+        let n = file
+            .read(&mut window[keep..keep + PAGE as usize])
+            .await
+            .map_err(|_| "read")?;
+        if n == 0 {
+            return Err("absent".into());
+        }
+        let slice = &window[..keep + n];
+        if let Some(i) = slice
+            .windows(needle.len())
+            .position(|v| v == needle.as_bytes())
+        {
+            return Ok(at - keep as u64 + i as u64);
+        }
+        at += n as u64;
+        let end = n + keep;
+        keep = (needle.len() - 1).min(end);
+        window.copy_within(end - keep..end, 0);
+    }
+    Err(if at >= meta.len() {
+        "absent"
+    } else {
+        "findLimit"
+    }
+    .into())
+}
+
+async fn full_hash(cli: &SftpSession, path: &str, size: u64) -> Result<String> {
+    let mut f = cli.open(path).await.map_err(|_| "read")?;
+    let value = crate::sync::digest(&mut f, size).await?;
+    f.shutdown().await.map_err(|_| "read")?;
+    Ok(value)
+}
+
+// Only the displayed block can change. Stream the untouched prefix and suffix verbatim.
+async fn write_range(
+    cli: &SftpSession,
+    path: &str,
+    page: &Page,
+    text: &str,
+    backup: bool,
+    original: &str,
+) -> Result {
+    use crate::actions::{available, create};
+    if page.total > RANGE_MAX || text.len() > PAGE as usize || text.contains('\0') {
+        return Err("large".into());
+    }
+    let size = page.total - (page.next - page.offset) + text.len() as u64;
+    if size > RANGE_MAX {
+        return Err("large".into());
+    }
+    let meta = cli.symlink_metadata(path).await.map_err(|_| "read")?;
+    let bak = format!("{path}.bak");
+    if backup {
+        available(cli, &bak).await?
+    }
+    let tmp = format!("{path}.tideterm-{}.part", uuid::Uuid::new_v4());
+    let saved = format!("{tmp}.bak.part");
+    let mut file = create(cli, &tmp).await?;
+    let mut made_backup = false;
+    let op = async {
+        let mut old = cli.open(path).await.map_err(|_| "read")?;
+        let mut copy = if backup {
+            let v = create(cli, &saved).await?;
+            made_backup = true;
+            Some(v)
+        } else {
+            None
+        };
+        let mut buf = vec![0; 65536];
+        let mut before = Sha256::new();
+        let mut after = Sha256::new();
+        let mut at = 0u64;
+        for (end, retain) in [(page.offset, true), (page.next, false), (page.total, true)] {
+            while at < end {
+                let n = (end - at).min(65536) as usize;
+                let data = &mut buf[..n];
+                old.read_exact(data).await.map_err(|_| "changed")?;
+                before.update(&*data);
+                if let Some(f) = &mut copy {
+                    f.write_all(data).await.map_err(|_| "write")?;
+                }
+                if retain {
+                    file.write_all(data).await.map_err(|_| "write")?;
+                    after.update(&*data);
+                }
+                at += n as u64;
+            }
+            if !retain {
+                file.write_all(text.as_bytes()).await.map_err(|_| "write")?;
+                after.update(text.as_bytes())
+            }
+        }
+        old.shutdown().await.map_err(|_| "read")?;
+        file.shutdown().await.map_err(|_| "write")?;
+        if format!("{:x}", before.finalize()) != original {
+            return Err("changed".into());
+        }
+        let wanted = format!("{:x}", after.finalize());
+        if full_hash(cli, &tmp, size).await? != wanted {
+            return Err("write".into());
+        }
+        let actual = cli
+            .symlink_metadata(tmp.clone())
+            .await
+            .map_err(|_| "mode")?;
+        permissions(cli, &tmp, &meta, actual).await?;
+        if let Some(mut f) = copy {
+            f.shutdown().await.map_err(|_| "write")?;
+            if full_hash(cli, &saved, page.total).await? != original {
+                return Err("write".into());
+            }
+            available(cli, &bak).await?;
+            cli.rename(saved.clone(), bak).await.map_err(|_| "rename")?;
+            made_backup = false;
+        }
+        if full_hash(cli, path, page.total).await? != original
+            || block(cli, path, page.offset).await?.stamp != page.stamp
+        {
+            return Err("changed".into());
+        }
+        if !cli
+            .posix_rename(tmp.clone(), path)
+            .await
+            .map_err(|_| "rename")?
+        {
+            return Err("unsupported".into());
+        }
+        if full_hash(cli, path, size).await.map_err(|_| "verify")? != wanted {
+            return Err("verify".into());
+        }
+        Ok(())
+    }
+    .await;
+    if op.is_err() {
+        drop(file);
+        let _ = cli.remove_file(tmp).await;
+        if made_backup {
+            let _ = cli.remove_file(saved).await;
+        }
+    }
+    op
+}
+
+#[tauri::command]
+pub async fn remote_block(
+    s: State<'_, Sessions>,
+    db: State<'_, crate::storage::Storage>,
+    id: Id,
+    path: String,
+    options: Options,
+) -> Result<Page> {
+    let files = s.files(&id)?;
+    if options.text.is_some() {
+        files.allow_write()?;
+        crate::audit::record(
+            &db,
+            crate::audit::Event::FileChange,
+            files.profile.get().map(|p| p.id.as_str()),
+        )
+        .await;
+    }
+    let work = async {
+        let cli = files.connect().await?;
+        crate::actions::parent(&cli, &path).await?;
+        let mut offset = options.offset;
+        if let Some(query) = options.find {
+            offset = locate(&cli, &path, offset, &query).await?
+        } else if offset > 0 && options.text.is_none() {
+            let meta = cli
+                .symlink_metadata(path.clone())
+                .await
+                .map_err(|_| "read")?;
+            if !meta.is_regular() || offset >= meta.len() {
+                return Err("range".into());
+            }
+            let mut f = cli.open(path.clone()).await.map_err(|_| "read")?;
+            let start = offset.saturating_sub(3);
+            crate::resume::seek(&mut f, start).await?;
+            let mut tmp = [0; 4];
+            let mut i = (offset - start) as usize;
+            f.read_exact(&mut tmp[..=i]).await.map_err(|_| "read")?;
+            while i > 0 && tmp[i] & 0xc0 == 0x80 {
+                i -= 1
+            }
+            if i > 0 && tmp[i] == b'\n' && tmp[i - 1] == b'\r' {
+                i -= 1
+            }
+            offset = start + i as u64;
+        }
+        let mut page = block(&cli, &path, offset).await?;
+        let allow = page.total <= EDIT_MAX as u64 || options.enable && page.total <= RANGE_MAX;
+        if allow {
+            let hash = full_hash(&cli, &path, page.total).await?;
+            let stamp = format!("{}:{hash}", page.stamp);
+            if let Some(text) = options.text {
+                if options.stamp.as_ref() != Some(&stamp) {
+                    return Err("changed".into());
+                }
+                write_range(&cli, &path, &page, &text, options.backup, &hash).await?;
+                page = block(&cli, &path, offset).await?;
+                let new_hash = full_hash(&cli, &path, page.total).await?;
+                page.stamp = format!("{}:{new_hash}", page.stamp);
+            } else {
+                page.stamp = stamp
+            }
+        } else if options.text.is_some() {
+            return Err("large".into());
+        }
+        let _ = cli.close().await;
+        Ok(page)
+    };
+    tokio::select! {_=files.stop.cancelled()=>Err("closed".into()),r=timeout(Duration::from_secs(600),work)=>r.map_err(|_|"timeout")?}
+}

@@ -1,0 +1,84 @@
+export type DockSide = 'dialog' | 'left' | 'right' | 'bottom'
+export type PanelName = 'history' | 'snippets' | 'files'
+export type QuickSection = 'pinned' | 'recent'
+export type DockState = { side: DockSide; width: number; height: number; open: boolean }
+export type WorkspaceState = {
+  closedGroups: string[]
+  closedQuick: QuickSection[]
+  sidebarWidth: number
+  history: DockState
+  snippets: DockState
+  files: DockState
+}
+export type WorkspaceChange =
+  | { op: 'group'; path: string; collapsed: boolean }
+  | { op: 'quick'; section: QuickSection; collapsed: boolean }
+  | { op: 'sidebar'; width: number }
+  | ({ op: 'dock'; panel: PanelName } & Partial<DockState>)
+  | { op: 'resetLayout' }
+
+export const defaultWorkspace = (): WorkspaceState => ({
+  closedGroups: [],
+  closedQuick: [],
+  sidebarWidth: 235,
+  history: { side: 'dialog', width: 405, height: 280, open: false },
+  snippets: { side: 'dialog', width: 350, height: 245, open: false },
+  files: { side: 'right', width: 330, height: 270, open: false },
+})
+const integer = (value: unknown, min: number, max: number, fallback: number) =>
+  typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
+    ? value
+    : fallback
+const object = (v: unknown) =>
+  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
+const sides: DockSide[] = ['dialog', 'left', 'right', 'bottom']
+export function readWorkspace(raw: unknown): WorkspaceState {
+  const v = object(raw)
+  const next = defaultWorkspace()
+  if (Array.isArray(v.closedGroups))
+    next.closedGroups = [
+      ...new Set(
+        v.closedGroups.filter(
+          (s): s is string =>
+            typeof s === 'string' && s.length <= 4096 && !/[\x00-\x1f\x7f]/.test(s),
+        ),
+      ),
+    ].slice(0, 4096)
+  if (Array.isArray(v.closedQuick))
+    next.closedQuick = [
+      ...new Set(v.closedQuick.filter((s): s is QuickSection => s === 'pinned' || s === 'recent')),
+    ]
+  next.sidebarWidth = integer(v.sidebarWidth, 180, 480, next.sidebarWidth)
+  for (const panel of ['history', 'snippets', 'files'] as const) {
+    const item = object(v[panel]),
+      state = next[panel]
+    if (sides.includes(item.side as DockSide) && !(panel === 'files' && item.side === 'dialog'))
+      state.side = item.side as DockSide
+    state.width = integer(item.width, 220, 960, state.width)
+    state.height = integer(item.height, 110, 560, state.height)
+    state.open = panel !== 'files' && state.side !== 'dialog' && item.open === true
+  }
+  return next
+}
+function toggle<T>(values: T[], item: T, closed: boolean) {
+  return closed ? [...new Set([...values, item])] : values.filter((v) => v !== item)
+}
+export function changeWorkspace(current: WorkspaceState, change: WorkspaceChange): WorkspaceState {
+  const next = readWorkspace(current)
+  if (change.op === 'group')
+    next.closedGroups = toggle(next.closedGroups, change.path, change.collapsed)
+  else if (change.op === 'quick')
+    next.closedQuick = toggle(next.closedQuick, change.section, change.collapsed)
+  else if (change.op === 'sidebar') next.sidebarWidth = change.width
+  else if (change.op === 'dock') {
+    const { op, panel, ...patch } = change
+    next[panel] = { ...next[panel], ...patch }
+  } else {
+    const defaults = defaultWorkspace()
+    next.sidebarWidth = defaults.sidebarWidth
+    next.history = defaults.history
+    next.snippets = defaults.snippets
+    next.files = defaults.files
+  }
+  return readWorkspace(next)
+}

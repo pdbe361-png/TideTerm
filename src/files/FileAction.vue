@@ -1,0 +1,360 @@
+<script setup lang="ts">
+import { ref, computed, onMounted } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
+import type { Job } from './queue'
+import { isReadOnly } from '../ipc'
+import { useSessions, type Tab } from '../sessions/store'
+import { tabAddress } from '../sessions/navigation'
+import Environment from '../sessions/Environment.vue'
+import { acceptable } from './paths'
+import { fmt } from './browser'
+import { copyText } from '../stability/clipboard'
+const props = defineProps<{
+  tab: Tab
+  path: string
+  create: boolean
+  initialOperation?: 'rename' | 'delete' | 'touch' | 'mkdir'
+}>()
+const emit = defineEmits<{ close: []; done: []; relay: [jobs: Job[]] }>()
+const box = ref<HTMLDialogElement>(),
+  id = { tabId: props.tab.tabId, connectionId: props.tab.connectionId }
+const sessions = useSessions(),
+  to = ref('')
+const peers = computed(() =>
+  sessions.tabs.filter(
+    (t) => t.target.type === 'ssh' && !t.target.readOnly && t.phase === 'online' && t.tabId !== id.tabId,
+  ),
+)
+const peer = computed(() => peers.value.find((t) => t.connectionId === to.value))
+const labels: Record<string, string> = {
+  touch: '新建文件',
+  mkdir: '新建目录',
+  rename: '重命名',
+  move: '移动',
+  copy: '复制文件',
+  relay: '跨服务器传输',
+  gzip: '压缩 Gzip',
+  gunzip: '解压 Gzip',
+  mode: '修改权限',
+  delete: '删除',
+}
+type Info = {
+  dir: boolean
+  size: number
+  uid: number | null
+  gid: number | null
+  mode: number | null
+  mtime: number | null
+}
+const meta = ref<Info>(),
+  op = ref(props.create ? (props.initialOperation === 'mkdir' ? 'mkdir' : 'touch') : 'rename'),
+  target = ref(''),
+  mode = ref('644'),
+  review = ref(false),
+  busy = ref(false),
+  error = ref('')
+const root = props.create
+  ? props.path.replace(/\/$/, '')
+  : props.path.slice(0, props.path.lastIndexOf('/'))
+const dest = computed(() =>
+  ['touch', 'mkdir', 'rename'].includes(op.value) ? root + '/' + target.value : target.value,
+)
+const named = computed(() => !['delete', 'mode'].includes(op.value))
+const valid = computed(() => {
+  if (!props.create && !meta.value) return false
+  if (op.value === 'relay')
+    return !!peer.value && !!meta.value && acceptable(dest.value) && !dest.value.endsWith('/')
+  if (!named.value) return op.value === 'delete' || /^[0-7]{3}$/.test(mode.value)
+  return (
+    !!target.value.trim() &&
+    acceptable(dest.value) &&
+    !dest.value.endsWith('/') &&
+    dest.value !== props.path &&
+    (!['touch', 'mkdir', 'rename'].includes(op.value) || !target.value.includes('/'))
+  )
+})
+const bits = ['属主', '组', '其他']
+function toggle(mask: number) {
+  mode.value = ((parseInt(mode.value, 8) || 0) ^ mask).toString(8).padStart(3, '0')
+}
+function pick(value: string) {
+  op.value = value
+  target.value =
+    value === 'rename'
+      ? props.path.slice(props.path.lastIndexOf('/') + 1)
+      : ['move', 'copy', 'relay'].includes(value)
+        ? props.path
+        : ''
+  if (value === 'gzip') target.value = props.path + '.gz'
+  if (value === 'gunzip')
+    target.value = props.path.endsWith('.gz') ? props.path.slice(0, -3) : props.path + '.out'
+  error.value = ''
+}
+async function copy() {
+  try {
+    await copyText(props.path)
+  } catch {
+    error.value = '无法复制路径'
+  }
+}
+type Item = { job: Job; conflict: boolean; rename?: string }
+const items = ref<Item[]>([])
+const planned = computed(() =>
+  items.value.flatMap(({ job, conflict, rename }) => {
+    if (!conflict || !meta.value?.dir) return [job]
+    if (!rename?.trim() || !job.relay) return []
+    const path = job.relay.dest
+    return [
+      { ...job, relay: { ...job.relay, dest: path.slice(0, path.lastIndexOf('/') + 1) + rename } },
+    ]
+  }),
+)
+const namesOk = computed(
+  () =>
+    planned.value.length > 0 &&
+    new Set(planned.value.map((x) => x.relay?.dest)).size === planned.value.length &&
+    items.value.every(
+      (x) => !x.rename || (!/[\\/]/.test(x.rename) && !['.', '..'].includes(x.rename)),
+    ),
+)
+async function preview() {
+  if (op.value !== 'relay') {
+    review.value = true
+    return
+  }
+  const t = peer.value
+  if (!t || !meta.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    const job = {
+      upload: false,
+      overwrite: false,
+      local: '',
+      remote: props.path,
+      dir: meta.value.dir,
+      size: meta.value.size,
+      relay: {
+        to: { tabId: t.tabId, connectionId: t.connectionId },
+        dest: dest.value,
+        label: t.name + ' · ' + tabAddress(t),
+        expected: meta.value,
+      },
+    }
+    items.value = await invoke<Item[]>('relay_plan', { id, job })
+    if (t.connectionId !== to.value || dest.value !== job.relay.dest) throw 'stale'
+    review.value = true
+  } catch (e) {
+    error.value =
+      String(e) === 'limit'
+        ? '单批最多 1500 项、32 层目录'
+        : String(e) === 'special'
+          ? '存在链接、特殊文件或目录冲突，未传输'
+          : '无法核对两端，请检查连接、文件版本及目标路径'
+  } finally {
+    busy.value = false
+  }
+}
+async function run(inspect = false) {
+  if (
+    busy.value ||
+    id.connectionId !== props.tab.connectionId ||
+    (!inspect && (!valid.value || !review.value))
+  )
+    return
+  if (!inspect && op.value === 'relay' && peer.value && meta.value) {
+    emit('relay', planned.value)
+    return
+  }
+  busy.value = true
+  error.value = ''
+  try {
+    const data = await invoke<Info>('file_action', {
+      id,
+      request: {
+        kind: inspect ? 'inspect' : op.value,
+        path: props.create ? dest.value : props.path,
+        target: dest.value,
+        mode: op.value === 'mode' ? parseInt(mode.value, 8) : null,
+        expected: meta.value,
+      },
+    })
+    if (inspect) {
+      meta.value = data
+      mode.value = ((data.mode ?? 0) & 511).toString(8).padStart(3, '0')
+      pick(props.initialOperation === 'delete' ? 'delete' : 'rename')
+    } else emit('done')
+  } catch (e) {
+    const errors: Record<string, string> = {
+      changed: '源文件已变化，请关闭后重新核对',
+      exists: '目标已存在，未覆盖',
+      notEmpty: '目录非空，未删除',
+      limit: '复制或压缩的文件超出大小限制',
+      special: '不支持链接、特殊文件或特殊权限',
+      verify: '权限修改后无法验证，请刷新',
+      path: '请检查完整路径',
+      missing: '文件不存在或无法读取',
+      gzip: '压缩数据无效',
+    }
+    error.value = errors[String(e)] || '操作未完成，请刷新后检查路径、连接与权限'
+    review.value = false
+  } finally {
+    busy.value = false
+  }
+}
+onMounted(() => {
+  box.value?.showModal()
+  if (!props.create) void run(true)
+})
+</script>
+<template>
+  <dialog
+    ref="box"
+    class="panel file-modal"
+    aria-label="远程文件操作"
+    @cancel.prevent="!busy && emit('close')"
+  >
+    <h2>{{ review ? '核对远程操作' : create ? '新建远程项目' : '属性与操作' }}</h2>
+    <p class="target">
+      <Environment v-if="tab.target.type === 'ssh'" :profile="tab.target.profile" />
+      {{ tab.name }} · {{ tabAddress(tab) }}
+    </p>
+    <p class="path">{{ path }}</p>
+    <div v-if="meta" class="props-grid">
+      <span>{{ meta.dir ? '目录' : fmt(meta.size) }}</span>
+      <span>属主 UID {{ meta.uid ?? '未知' }}</span>
+      <span>组 GID {{ meta.gid ?? '未知' }}</span>
+      <span>权限 {{ meta.mode?.toString(8) ?? '未知' }}</span>
+      <small>{{ meta.mtime ? new Date(meta.mtime * 1000).toLocaleString() : '' }}</small>
+      <button @click="copy">复制完整路径</button>
+    </div>
+    <template v-if="isReadOnly(tab.target)">
+      <p>当前为只读连接，允许查看文件属性。</p>
+      <div class="actions"><button class="ghost" @click="emit('close')">关闭</button></div>
+    </template>
+    <template v-else-if="review">
+      <h3>{{ labels[op] }}</h3>
+      <p class="target" v-if="op === 'relay'">
+        目标 · {{ peer ? peer.name + ' · ' + tabAddress(peer) : '连接已断开，请返回重新选择' }}
+      </p>
+      <section v-if="op === 'relay' && meta?.dir" class="my-2">
+        <p>
+          目录预览 · 共 {{ items.length }} 项，计划传输
+          {{ planned.length }} 项。同名文件留空跳过，填写新名称可另存。
+        </p>
+        <div class="max-h-44 overflow-auto">
+          <div v-for="item in items" :key="item.job.remote" class="py-1 break-all">
+            {{ item.job.remote }}
+            <span v-if="!item.job.dir">{{ fmt(item.job.size || 0) }}</span>
+            <label v-if="item.conflict">
+              同名 · 另存为
+              <input
+                aria-label="同名另存为"
+                maxlength="255"
+                v-model="item.rename"
+                placeholder="跳过"
+              />
+            </label>
+          </div>
+        </div>
+        <p class="warn" v-if="!namesOk">请使用不同的文件名，不可包含路径。</p>
+      </section>
+      <p class="path" v-if="named">{{ dest }}</p>
+      <p v-else-if="op === 'mode'">新权限 {{ mode }}</p>
+      <p v-else class="warn">此操作无法撤销。仅可删除普通文件或空目录。</p>
+      <div class="actions">
+        <button autofocus class="ghost" :disabled="busy" @click="review = false">返回</button>
+        <button
+          :disabled="busy || !valid || (op === 'relay' && !namesOk)"
+          class="primary"
+          @click="run()"
+        >
+          确认{{ labels[op] }}
+        </button>
+      </div>
+    </template>
+    <template v-else>
+      <nav>
+        <template v-for="(label, k) in labels" :key="k">
+          <button
+            v-if="
+              ['touch', 'mkdir'].includes(String(k)) === create &&
+              !(meta?.dir && ['copy', 'gzip', 'gunzip'].includes(String(k)))
+            "
+            :class="{ on: op === k }"
+            @click="pick(String(k))"
+            :disabled="busy"
+          >
+            {{ label }}
+          </button>
+        </template>
+      </nav>
+      <div v-if="op === 'relay'">
+        <select aria-label="目标服务器" v-model="to" class="w-full p-2 mb-2 rounded bg-slate-900">
+          <option value="">
+            {{ peers.length ? '选择已连接的目标服务器' : '请先登录另一个 SSH 会话' }}
+          </option>
+          <option v-for="t in peers" :key="t.connectionId" :value="t.connectionId">
+            {{ t.name }} · {{ tabAddress(t) }}
+          </option>
+        </select>
+        <p class="mb-2">通过本机内存中转，合并已有目录，文件不覆盖。传输期间请保持两个连接。</p>
+      </div>
+      <label v-if="named">
+        {{ ['move', 'copy', 'relay', 'gzip', 'gunzip'].includes(op) ? '目标绝对路径' : '名称' }}
+        <input v-model="target" aria-label="操作目标" maxlength="2048" />
+      </label>
+      <template v-if="op === 'mode'">
+        <label>
+          权限数字
+          <input v-model="mode" maxlength="3" inputmode="numeric" />
+        </label>
+        <div v-for="(name, i) in bits" :key="name" class="bits">
+          {{ name }}
+          <label v-for="(bit, j) in ['读', '写', '执行']" :key="bit">
+            <input
+              type="checkbox"
+              :aria-label="name + bit"
+              :checked="!!(parseInt(mode, 8) & (256 >> (i * 3 + j)))"
+              @change="toggle(256 >> (i * 3 + j))"
+            />
+            {{ bit }}
+          </label>
+        </div>
+      </template>
+      <p role="alert" v-if="error">{{ error }}</p>
+      <div class="actions">
+        <button class="ghost" :disabled="busy" @click="emit('close')">取消</button>
+        <button class="primary" :disabled="busy || !valid" @click="preview">
+          {{ busy ? '正在核对…' : '预览操作' }}
+        </button>
+      </div>
+    </template>
+  </dialog>
+</template>
+<style scoped>
+.props-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  background: var(--sub);
+  padding: 10px;
+  border-radius: 7px;
+  font-size: 12px;
+}
+.props-grid button {
+  color: var(--mint);
+}
+.bits {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  margin: 12px 0;
+}
+.bits label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+}
+</style>

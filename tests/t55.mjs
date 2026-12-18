@@ -1,0 +1,65 @@
+import { desktop, output } from './desktop.mjs'
+import { fixture, login } from './fixture.mjs'
+import { click } from './ops.mjs'
+import assert from 'node:assert/strict'
+await fixture((env) =>
+  desktop(async function inline(p) {
+    await login(p, env, 'password', true)
+    const keys = p.keyboard
+    const press = (k) => keys.press(k)
+    const term = p.locator('.xterm-screen:visible')
+    const ghost = p.locator('.ghost-hint')
+    const status = p.locator('.shell-status')
+    await term.click()
+    await keys.type('doc')
+    await output(p, 'doc')
+    assert.equal(await ghost.count(), 0)
+    await press('Enter')
+    await click(p, 'Shell 集成')
+    await click(p, '取消')
+    assert.equal(await status.count(), 0)
+    await click(p, 'Shell 集成')
+    await click(p, '仅在本次 Bash 启用')
+    await status.waitFor()
+    await term.click()
+    await keys.type('docker lo')
+    await output(p, 'docker lo')
+    await ghost.waitFor()
+    assert.match(await ghost.innerText(), /^gs/)
+    await p.screenshot({ path: 'test-results/inline-prediction.png' })
+    await press('Control+ArrowRight')
+    await output(p, 'docker logs')
+    await p.waitForFunction(() =>
+      document.querySelector('.ghost-hint')?.textContent.startsWith('-f'),
+    )
+    await press('ArrowRight')
+    await output(p, 'docker logs -f')
+    assert.equal(await p.locator('.xterm-rows:visible').getByText('sample output').count(), 0)
+    await press('Enter')
+    await output(p, 'sample output')
+    await keys.type('ls')
+    await output(p, 'tester$ ls')
+    await ghost.waitFor()
+    await press('Control+Space')
+    await press('ArrowDown')
+    await press('Tab')
+    await output(p, 'ls -lh')
+    await press('Control+c')
+    await output(p, '^C')
+    await keys.type('doc')
+    await output(p, 'tester$ doc')
+    await ghost.waitFor()
+    await press('Escape')
+    await ghost.waitFor({ state: 'hidden' })
+    await press('Tab')
+    await output(p, 'TAB_OK')
+    await press('Control+r')
+    await output(p, 'CTRL_R_OK')
+    await press('Control+d')
+    await output(p, 'CTRL_D_OK')
+    assert.equal((await env.cmd('stats')).ctrl, 1)
+    console.log(
+      'T55 T56 T59 no integration, cancel, OSC, word, suffix, select, native Tab and Ctrl+C/R/D OK',
+    )
+  }),
+)

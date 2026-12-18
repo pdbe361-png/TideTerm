@@ -1,0 +1,37 @@
+import { desktop } from './desktop.mjs'
+import { seed, click, ipc } from './ops.mjs'
+import assert from 'node:assert/strict'
+await desktop(async function templates(p) {
+  await seed(p, 2)
+  await click(p, '会话管理')
+  await click(p, '会话模板')
+  await p.getByLabel('模板名称').fill('示例')
+  await p.getByLabel('默认分组路径').fill('测试分组')
+  await p.getByLabel('默认用户名').fill('alice')
+  await p.getByLabel('默认端口').fill('2202')
+  await p.getByLabel('默认环境').selectOption('测试')
+  await click(p, '保存模板')
+  await p.getByText('模板已保存，原有会话不变').waitFor()
+  await click(p, '返回会话')
+  await p.getByLabel('选择所列会话').check()
+  await p.getByLabel('批量修改项目').selectOption('preset')
+  await p.getByLabel('应用模板', { exact: true }).selectOption({ index: 1 })
+  await click(p, '预览修改')
+  await click(p, '确认修改')
+  await p.getByText('已更新 2 条会话').waitFor()
+  const rows = await ipc(p, 'profiles')
+  assert.ok(rows.every((t) => t.meta.env === '测试' && t.user === 'tester' && t.port === 2222))
+  await p.reload()
+  await click(p, '新建 SSH 连接')
+  await p.getByPlaceholder('未分组').fill('测试分组/应用')
+  await p.getByText(/来源 · 示例/).waitFor()
+  assert.equal(await p.getByPlaceholder('登录用户').inputValue(), 'alice')
+  assert.equal(await p.locator('form input[type=number]').inputValue(), '2202')
+  await p.getByPlaceholder('登录用户').fill('local')
+  await p.getByPlaceholder('未分组').fill('其他')
+  assert.equal(await p.getByPlaceholder('登录用户').inputValue(), 'local')
+  assert.equal(await p.locator('form input[type=number]').inputValue(), '22')
+  console.log(
+    'T90 saved defaults, inherited subfolder, impact, explicit override and unchanged login on existing profiles OK',
+  )
+})

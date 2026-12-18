@@ -1,0 +1,32 @@
+// In a test build local.rs explicitly starts WSL with no user startup or history files.
+import { desktop, output } from './desktop.mjs'
+import { click } from './ops.mjs'
+import assert from 'node:assert/strict'
+await desktop(async function interactiveBash(p) {
+  await p.getByLabel('本地终端', { exact: true }).selectOption('wsl')
+  await output(p, 'bash-')
+  await click(p, 'Shell 集成')
+  await click(p, '仅在本次 Bash 启用')
+  await p.locator('.shell-status').waitFor()
+  await p.locator('.xterm-screen:visible').click()
+  await p.keyboard.type('ech')
+  await p.waitForFunction(() => document.querySelector('.ghost-hint')?.textContent === 'o ')
+  await p.keyboard.press('ArrowRight')
+  await p.waitForFunction(() => !document.querySelector('.ghost-hint'))
+  await p.keyboard.type('TIDE-BASH')
+  await p.keyboard.press('Enter')
+  await p.locator('.shell-status').filter({ hasText: '退出码 0' }).waitFor()
+  await click(p, '查看命令块')
+  await p.locator('.command-blocks summary').first().click()
+  assert.equal(await p.locator('.command-blocks code').first().innerText(), 'echo TIDE-BASH')
+  assert.equal((await p.locator('.command-blocks pre').first().innerText()).trim(), 'TIDE-BASH')
+  await click(p, '关闭命令块')
+  await p.locator('.xterm-screen:visible').click()
+  await p.keyboard.type('false')
+  await p.keyboard.press('Enter')
+  await p.locator('.shell-status').filter({ hasText: '退出码 1' }).waitFor()
+  await click(p, '查看命令块')
+  assert.equal(await p.locator('.command-blocks code').first().textContent(), 'false')
+  assert.equal(await p.locator('.command-blocks details').count(), 2)
+  console.log('T56 native WSL Bash parser, hints, right arrow, command and output OK')
+})

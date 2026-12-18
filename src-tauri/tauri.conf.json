@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "TideTerm",
+  "version": "1.0.0",
+  "identifier": "local.tideterm.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      { "label":"main","title":"TideTerm 1.0.0","width":1220,"height":780,"minWidth":820,"minHeight":530,"transparent":true,"backgroundColor":"#00000000","dragDropEnabled":true }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' asset: data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-src 'none'"
+    }
+  },
+  "bundle": {"active":true,"targets":["nsis"],"windows":{"nsis":{"languages":["SimpChinese","English"],"displayLanguageSelector":true}},"icon":["icons/icon.ico","icons/icon.png"]}
+}

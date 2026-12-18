@@ -1,0 +1,90 @@
+import { describe, it, expect } from 'vitest'
+import { defaults, parsePreferences, terminalOptions } from '../src/terminal/preferences'
+import { actionFor, defaultsForKeys, readKeys } from '../src/terminal/shortcuts'
+
+describe('terminal preferences', () => {
+  it('keeps the old defaults when there is no record', () => {
+    expect(parsePreferences(null)).toEqual(defaults())
+    expect(terminalOptions(defaults()).scrollback).toBe(5000)
+  })
+  it('does not pass arbitrary strings or unsupported limits to the terminal', () => {
+    const config = parsePreferences(
+      JSON.stringify({
+        theme: '__proto__',
+        height: 200,
+        font: 'unknown',
+        shape: 'toString',
+        scroll: 5000000,
+        autoCopy: 1,
+        right: 'unknown',
+        text: 'unused',
+        keys: null,
+      }),
+    )
+    expect(config).toEqual(defaults())
+  })
+  it('preserves disabled shortcuts but discards collisions and malformed codes', () => {
+    expect(readKeys({ ...defaultsForKeys, compose: '' }).compose).toBe('')
+    expect(readKeys({ ...defaultsForKeys, copy: 'KeyP' })).toEqual(defaultsForKeys)
+    expect(readKeys({ ...defaultsForKeys, ops: 'Tab' })).toEqual(defaultsForKeys)
+  })
+  it('leaves shell characters, composition and AltGr alone', () => {
+    const key = {
+      code: 'KeyD',
+      ctrlKey: true,
+      shiftKey: false,
+      altKey: false,
+      metaKey: false,
+      isComposing: false,
+    }
+    const keys = { ...defaultsForKeys, ops: 'KeyD' }
+    expect(actionFor(key as KeyboardEvent, keys)).toBeUndefined()
+    expect(actionFor({ ...key, shiftKey: true } as KeyboardEvent, keys)).toBe('ops')
+    expect(
+      actionFor({ ...key, shiftKey: true, isComposing: true } as KeyboardEvent, keys),
+    ).toBeUndefined()
+    expect(
+      actionFor({ ...key, shiftKey: true, altKey: true } as KeyboardEvent, keys),
+    ).toBeUndefined()
+  })
+})
+it('T145 migrates old preferences and persists the native Tab policy', () => {
+  expect(parsePreferences('{}').hintTab).toBe('candidate')
+  expect(parsePreferences('{"hintTab":"shell"}').hintTab).toBe('shell')
+  expect(parsePreferences('{"hintTab":"unknown"}').hintTab).toBe('candidate')
+})
+it('T154 R2 preserves the explicit close-confirmation choice and upgrades old preferences safely', () => {
+  expect(parsePreferences('{}').confirmTabClose).toBe(true)
+  expect(parsePreferences('{"confirmTabClose":false}').confirmTabClose).toBe(false)
+  expect(parsePreferences('{"confirmTabClose":"false"}').confirmTabClose).toBe(true)
+  expect(defaults().confirmTabClose).toBe(true)
+})
+import { classicKeys, label, binding } from '../src/terminal/shortcuts'
+it('T149 compatible preset maps scoped alternatives without consuming terminal control keys', () => {
+  expect(readKeys(classicKeys)).toEqual(classicKeys)
+  const event = (code: string, mods: Partial<KeyboardEvent> = {}) =>
+    ({
+      code,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+      isComposing: false,
+      ...mods,
+    }) as KeyboardEvent
+  expect(actionFor(event('KeyO', { altKey: true }), classicKeys)).toBe('picker')
+  expect(actionFor(event('KeyR', { altKey: true }), classicKeys)).toBe('history')
+  expect(actionFor(event('Insert', { ctrlKey: true }), classicKeys)).toBe('copy')
+  expect(actionFor(event('Insert', { shiftKey: true }), classicKeys)).toBe('paste')
+  expect(actionFor(event('KeyD', { ctrlKey: true }), classicKeys)).toBeUndefined()
+  expect(actionFor(event('KeyR', { ctrlKey: true }), classicKeys)).toBeUndefined()
+  expect(binding(event('KeyO', { altKey: true, ctrlKey: true }))).toBe('')
+  expect(binding(event('KeyR', { altKey: true, isComposing: true }))).toBe('')
+  expect(actionFor(event('KeyC', { ctrlKey: true, shiftKey: true }), classicKeys)).toBe('copy')
+  expect(actionFor(event('KeyV', { ctrlKey: true, shiftKey: true }), classicKeys)).toBe('paste')
+  expect(
+    actionFor(event('KeyC', { ctrlKey: true, shiftKey: true }), { ...classicKeys, ops: 'KeyC' }),
+  ).toBe('ops')
+  expect(label('Alt+KeyR')).toBe('Alt+R')
+  expect(readKeys({ ...classicKeys, ops: 'Alt+KeyO' })).toEqual(defaultsForKeys)
+})

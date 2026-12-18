@@ -1,0 +1,267 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod actions;
+mod audit;
+mod backup;
+mod batch;
+mod browse;
+mod clipboard;
+mod commands;
+mod completion;
+mod crash;
+mod diagnostics;
+mod drafts;
+mod file_state;
+mod identity;
+mod jobs;
+mod journal;
+mod library;
+mod links;
+mod local;
+mod lock;
+mod metrics;
+mod notice;
+mod organizer;
+mod plan;
+mod protection;
+mod recovery;
+mod release;
+mod remote;
+mod resume;
+mod scope;
+mod scroll;
+mod search;
+mod secure;
+mod session;
+mod sftp;
+mod snippets;
+mod ssh;
+mod storage;
+mod sync;
+mod tunnel;
+mod window;
+mod workspace;
+use commands::*;
+use tauri::Manager;
+fn main() {
+    let options = scope::Options::parse().expect("Invalid TideTerm profile arguments");
+    if let Some(path) = options
+        .early_webview_directory()
+        .expect("Unable to initialize independent profile")
+    {
+        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", path);
+    }
+    tauri::Builder::default()
+        .setup(move |app| {
+            let dir = app.path().app_local_data_dir()?;
+            #[cfg(debug_assertions)]
+            let dir = std::env::var_os("TIDETERM_TEST_DIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or(dir);
+            let scope = scope::Scope::new(options, &dir)?;
+            let dir = scope.directory().to_path_buf();
+            if scope.options.isolated() {
+                if let Some(window) = app.get_webview_window("main") {
+                    let location = if scope.options.portable {
+                        "便携"
+                    } else {
+                        "独立配置"
+                    };
+                    let name = if scope.options.name.is_empty() {
+                        "默认"
+                    } else {
+                        &scope.options.name
+                    };
+                    window.set_title(&format!(
+                        "TideTerm {} · {location} · {name}",
+                        env!("CARGO_PKG_VERSION")
+                    ))?;
+                }
+            }
+            #[cfg(debug_assertions)]
+            if std::env::var_os("TIDETERM_TEST_DIR").is_some() {
+                if let Some(w) = app.get_webview_window("main") {
+                    w.set_title("TideTerm  ·  自动测试  ·  使用临时数据")?;
+                    if let Ok(display) = w.available_monitors() {
+                        let left = display.iter().map(|m| m.position().x).min().unwrap_or(0);
+                        w.set_position(tauri::PhysicalPosition::new(left - 4500, 0))?;
+                    }
+                }
+            }
+            std::fs::create_dir_all(&dir)?;
+            diagnostics::init(&dir);
+            let safety = tauri::async_runtime::block_on(backup::Safety::start(dir))?;
+            let mut store =
+                tauri::async_runtime::block_on(storage::Storage::new(&safety.active()))?;
+            if scope.options.isolated() {
+                tauri::async_runtime::block_on(store.isolate_credentials())?;
+            }
+            app.manage(scope);
+            if !safety.isolated {
+                if tauri::async_runtime::block_on(backup::automatic_snapshot(&store, &safety.base))
+                    .is_err()
+                {
+                    diagnostics::record(diagnostics::Record::Error);
+                }
+                let snapshot_store = store.clone();
+                let snapshot_base = safety.base.clone();
+                tauri::async_runtime::spawn(async move {
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+                        if backup::automatic_snapshot(&snapshot_store, &snapshot_base)
+                            .await
+                            .is_err()
+                        {
+                            diagnostics::record(diagnostics::Record::Error);
+                        }
+                    }
+                });
+            }
+            app.manage(crash::Windows::new(&safety.active()));
+            app.manage(safety);
+            tauri::async_runtime::spawn(scroll::prune_periodically(store.db.clone()));
+            app.manage(store.clone());
+            let security = tauri::async_runtime::block_on(lock::Security::load(&store))
+                .map_err(std::io::Error::other)?;
+            app.manage(security);
+            app.manage(clipboard::Clipboard::default());
+            tauri::async_runtime::spawn(lock::observe(app.handle().clone()));
+            app.manage(session::Sessions::new(store));
+            Ok(())
+        })
+        .on_page_load(|webview, page| {
+            // Each process owns a single webview. A reload destroys its IPC
+            // listeners, so cancel the previous generation before mounting Vue.
+            if matches!(page.event(), tauri::webview::PageLoadEvent::Started) {
+                if let Some(sessions) = webview.try_state::<session::Sessions>() {
+                    sessions.stop_all();
+                }
+            }
+        })
+        .on_window_event(|window, event| {
+            // A native close request can still be cancelled in the WebView.
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(clipboard) = window.try_state::<clipboard::Clipboard>() {
+                    clipboard.cleanup();
+                }
+                window.state::<session::Sessions>().stop_all();
+                window.state::<crash::Windows>().finish();
+                diagnostics::record(diagnostics::Record::Shutdown);
+            }
+        })
+        .invoke_handler({
+            let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+                lock::security_status,
+                lock::security_configure,
+                lock::security_lock,
+                lock::security_unlock,
+                clipboard::copy_text,
+                #[cfg(debug_assertions)]
+                clipboard::clipboard_fixture,
+                open_session,
+                completion::allow_hints,
+                completion::read_hints,
+                diagnostics::resources,
+                diagnostics::report_lag,
+                ssh::probe_connections,
+                crash::checkpoint_window,
+                crash::pending_windows,
+                window::window_entry,
+                scope::scope_info,
+                scope::open_scope,
+                release::check_release,
+                release::verify_release,
+                window::open_window,
+                notice::command_notice,
+                journal::journal,
+                journal::archived_output,
+                links::open_http,
+                backup::export_backup,
+                backup::restore_backup,
+                identity::host_pins,
+                identity::forget_host_pin,
+                audit::audit_status,
+                audit::audit_enabled,
+                audit::audit_clear,
+                audit::audit_risk,
+                jobs::run_job,
+                jobs::stop_job,
+                batch::batch_profiles,
+                organizer::ops_list,
+                organizer::startup_workspace,
+                organizer::ops_put,
+                organizer::ops_delete,
+                snippets::snippets,
+                snippets::save_snippet,
+                snippets::reorder_snippets,
+                snippets::remove_snippet,
+                storage::settings,
+                storage::terminal_preferences,
+                storage::set_tab_close_confirmation,
+                storage::save_settings,
+                workspace::workspace_preferences,
+                workspace::update_workspace,
+                session::output_peak,
+                tunnel::start_forward,
+                tunnel::stop_forward,
+                metrics::sample_system,
+                remote::remote_text,
+                remote::external_text,
+                drafts::editor_draft,
+                remote::remote_block,
+                browse::ls_local,
+                browse::choose_directory,
+                plan::choose_uploads,
+                plan::transfer_plan,
+                sync::cancel_scan,
+                sync::sync_plan,
+                sync::sync_remove,
+                sftp::ls_remote,
+                file_state::file_folders,
+                recovery::queue_files,
+                recovery::forget_files,
+                recovery::interrupted_files,
+                scroll::scroll_history,
+                backup::isolated_storage,
+                backup::config_snapshots,
+                actions::file_action,
+                search::search_files,
+                search::search_context,
+                sftp::relay::relay_plan,
+                sftp::transfer,
+                sftp::choose_file,
+                sftp::cancel_transfer,
+                storage::profiles,
+                storage::save_profile,
+                storage::remove_profile,
+                library::session_templates,
+                library::connection_stats,
+                library::check_connection,
+                library::trash,
+                library::recover_profile,
+                select_key,
+                reply,
+                write_input,
+                resize_pty,
+                ack,
+                close_session,
+                shutdown_sessions,
+                active_tasks
+            ];
+            move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
+                let locked = invoke
+                    .message
+                    .webview()
+                    .try_state::<lock::Security>()
+                    .is_some_and(|state| state.locked());
+                if locked && !lock::allowed_while_locked(invoke.message.command()) {
+                    invoke.resolver.reject("locked");
+                    true
+                } else {
+                    handler(invoke)
+                }
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("Failed to start TideTerm");
+}

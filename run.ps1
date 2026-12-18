@@ -1,0 +1,75 @@
+param([ValidateSet('dev','test','build','run','package','desktop-test','phase2-test','phase3-test','phase4-test','phase5-test','phase6-test','phase6-extra-test','phase61-test','phase7-test','phase8-test','phase9-test','phase91-test','phase91r2-test','phase92-test','phase93-test','phase94-test','phase94r2-test','phase95-test','phase100-test','soak95-smoke','soak95-short','soak95-24','soak95-72','soak24','soak72','stress9','stress')][string]$Action='run')
+$ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath $PSScriptRoot
+function Invoke-ToolStep {
+    param([string]$Program, [string[]]$Arguments)
+    & $Program @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "$Program returned code $LASTEXITCODE" }
+}
+if (!(Test-Path -LiteralPath 'node_modules/.bin/vite.cmd')) { Invoke-ToolStep npm.cmd @('ci') }
+if ($Action -eq 'dev') { Invoke-ToolStep npm.cmd @('run','desktop'); return }
+if ($Action -eq 'package') {
+    Invoke-ToolStep npm.cmd @('run','package')
+    $version = (Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json).version
+    # Keep every original trial and its checksums intact.
+    $edition = if ($version -in @('0.6.0','0.9.1','0.9.4')) { "$version-r2" } else { $version }
+    $output = New-Item -ItemType Directory -Force -Path "artifacts/$edition"
+    $portable = New-Item -ItemType Directory -Force -Path "$($output.FullName)/TideTerm"
+    $release = 'src-tauri/target/release'
+    $builtSetup = "TideTerm_${version}_x64-setup.exe"
+    $setup = "TideTerm_${edition}_x64-setup.exe"
+    $zip = "TideTerm_${edition}_x64.zip"
+    Copy-Item -LiteralPath "$release/tideterm.exe" -Destination "$($portable.FullName)/TideTerm.exe"
+    $files = @("$($portable.FullName)/TideTerm.exe")
+    if (Test-Path -LiteralPath "$release/WebView2Loader.dll") {
+        Copy-Item -LiteralPath "$release/WebView2Loader.dll" -Destination $portable.FullName
+        $files += "$($portable.FullName)/WebView2Loader.dll"
+    }
+    @('@echo off','start "" "%~dp0TideTerm.exe" --portable') | Set-Content -Encoding ascii -LiteralPath "$($portable.FullName)/TideTerm-Portable.cmd"
+    $files += "$($portable.FullName)/TideTerm-Portable.cmd"
+    Copy-Item -LiteralPath "$release/bundle/nsis/$builtSetup" -Destination "$($output.FullName)/$setup"
+    Compress-Archive -LiteralPath $files -DestinationPath "$($output.FullName)/$zip" -Force
+    @($zip,$setup) | ForEach-Object {
+        $hash = Get-FileHash -LiteralPath "$($output.FullName)/$_" -Algorithm SHA256
+        "$($hash.Hash.ToLowerInvariant())  $_"
+    } | Set-Content -Encoding ascii -LiteralPath "$($output.FullName)/SHA256SUMS.txt"
+    Write-Output $output.FullName
+    return
+}
+Invoke-ToolStep npm.cmd @('run','build')
+if ($Action -eq 'test') {
+    Invoke-ToolStep npm.cmd @('test')
+    Invoke-ToolStep node @('tests/browser.mjs')
+    Invoke-ToolStep cargo @('test','--locked','--manifest-path','src-tauri/Cargo.toml','--features','custom-protocol')
+    return
+}
+Invoke-ToolStep cargo @('build','--locked','--manifest-path','src-tauri/Cargo.toml','--features','custom-protocol')
+if ($Action -eq 'desktop-test') { Invoke-ToolStep npm.cmd @('run','test:desktop'); return }
+if ($Action -eq 'phase100-test') { Invoke-ToolStep npm.cmd @('run','test:phase100'); return }
+if ($Action -eq 'phase95-test') { Invoke-ToolStep npm.cmd @('run','test:phase95'); return }
+if ($Action -in @('soak95-smoke','soak95-short','soak95-24','soak95-72')) {
+    $mode = $Action.Substring(7)
+    if ($mode -in @('smoke','short')) { $mode = "--$mode" }
+    Invoke-ToolStep npm.cmd @('run','test:soak95','--',$mode)
+    return
+}
+if ($Action -eq 'phase94r2-test') { Invoke-ToolStep npm.cmd @('run','test:phase94r2'); return }
+if ($Action -eq 'phase94-test') { Invoke-ToolStep npm.cmd @('run','test:phase94'); return }
+if ($Action -eq 'phase93-test') { Invoke-ToolStep npm.cmd @('run','test:phase93'); return }
+if ($Action -eq 'phase92-test') { Invoke-ToolStep npm.cmd @('run','test:phase92'); return }
+if ($Action -eq 'phase91r2-test') { Invoke-ToolStep npm.cmd @('run','test:phase91r2'); return }
+if ($Action -eq 'phase91-test') { Invoke-ToolStep npm.cmd @('run','test:phase91'); return }
+if ($Action -eq 'phase9-test') { Invoke-ToolStep npm.cmd @('run','test:phase9'); return }
+if ($Action -in @('soak24','soak72')) { Invoke-ToolStep npm.cmd @('run','test:soak9','--',$Action.Substring(4)); return }
+if ($Action -eq 'stress9') { Invoke-ToolStep npm.cmd @('run','test:stress9'); return }
+if ($Action -eq 'phase8-test') { Invoke-ToolStep npm.cmd @('run','test:phase8'); return }
+if ($Action -eq 'phase7-test') { Invoke-ToolStep npm.cmd @('run','test:phase7'); return }
+if ($Action -eq 'phase61-test') { Invoke-ToolStep npm.cmd @('run','test:phase61'); return }
+if ($Action -eq 'phase6-extra-test') { Invoke-ToolStep npm.cmd @('run','test:phase6-extra'); return }
+if ($Action -eq 'phase6-test') { Invoke-ToolStep npm.cmd @('run','test:phase6'); return }
+if ($Action -eq 'phase5-test') { Invoke-ToolStep npm.cmd @('run','test:phase5'); return }
+if ($Action -eq 'phase4-test') { Invoke-ToolStep npm.cmd @('run','test:phase4'); return }
+if ($Action -eq 'phase3-test') { Invoke-ToolStep npm.cmd @('run','test:phase3'); return }
+if ($Action -eq 'phase2-test') { Invoke-ToolStep npm.cmd @('run','test:phase2'); return }
+if ($Action -eq 'stress') { Invoke-ToolStep npm.cmd @('run','test:stress'); return }
+if ($Action -eq 'run') { & "$PSScriptRoot/src-tauri/target/debug/tideterm.exe" }

@@ -1,0 +1,60 @@
+import { fixture, login } from './fixture.mjs'
+import { desktop } from './desktop.mjs'
+import { writeFileSync, readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import assert from 'node:assert/strict'
+await fixture(async (env) =>
+  desktop(async function remoteEdit(page) {
+    const dir = join(env.root, 'remote'),
+      file = join(dir, '文本.txt')
+    writeFileSync(file, '旧内容\r\n二\r\n')
+    const mixed = join(dir, '换行.txt')
+    writeFileSync(mixed, 'a\r\nb\nc\r')
+    writeFileSync(join(dir, 'binary'), Buffer.from([12, 0, 1]))
+    writeFileSync(join(dir, 'large'), Buffer.alloc(1048577, 65))
+    const click = (name) => page.getByRole('button', { name, exact: true }).click()
+    await login(page, env, 'password', true)
+    await click('远程文件')
+    await click('编辑 文本.txt')
+    const text = page.getByLabel('远程文本')
+    assert.equal(await text.inputValue(), '旧内容\n二\n')
+    await text.fill('中文\n二\n')
+    await click('保存到服务器')
+    await click('确认保存')
+    await page.getByText('已保存并校验').waitFor()
+    assert.equal(readFileSync(file, 'utf8'), '中文\r\n二\r\n')
+    await text.fill('local draft')
+    writeFileSync(file, 'changed')
+    await text.press('Control+s')
+    await click('确认保存')
+    await page.getByText(/远程文件已变化/).waitFor()
+    assert.equal(readFileSync(file, 'utf8'), 'changed')
+    assert.equal(await text.inputValue(), 'local draft')
+    await click('关闭')
+    await click('放弃修改')
+    await click('编辑 binary')
+    await page.getByText(/包含二进制/).waitFor()
+    await click('关闭')
+    await click('编辑 large')
+    await page.getByText(/仅支持 1 MiB/).waitFor()
+    await click('关闭')
+    await click('编辑 换行.txt')
+    await text.fill('一\n二\n三\n')
+    await click('保存到服务器')
+    await click('确认保存')
+    await page.getByText('已保存并校验').waitFor()
+    assert.equal(readFileSync(mixed, 'utf8'), '一\r\n二\n三\r')
+    await env.cmd('noAtomic')
+    await text.fill('should not replace')
+    await click('保存到服务器')
+    await click('确认保存')
+    await page.getByText(/不支持原子替换/).waitFor()
+    assert.equal(readFileSync(mixed, 'utf8'), '一\r\n二\n三\r')
+    await click('关闭')
+    await click('放弃修改')
+    assert.ok(!readdirSync(dir).some((x) => x.endsWith('.part')))
+    console.log(
+      'T17 remote text read, atomic save, mixed line endings, unsupported rename, concurrent edits, binary and size guard OK',
+    )
+  }),
+)

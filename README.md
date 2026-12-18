@@ -1,0 +1,53 @@
+# TideTerm
+
+TideTerm 是面向 Windows 的桌面 SSH 客户端。它提供多会话终端、智能命令提示、SFTP 文件工作流及集中的运维和安全功能。
+
+TideTerm is a desktop SSH client for Windows with multi-session terminals, command suggestions, file transfers, and operations tooling.
+
+当前源码版本为 **1.0.0 发布候选版**。完整英文界面、托盘及全局唤起热键仍处于后续开发计划中。现有应用支持简体中文界面。
+
+## 功能
+
+- SSH 密码、私钥、键盘交互及 Windows OpenSSH Agent 认证，主机指纹管理、跳板连接和本机端口转发。
+- 标签管理、拖动排序、分屏、独立窗口、工作区恢复、快捷命令和历史提示。
+- SFTP 文件浏览、上传下载、双栏管理、远程文本编辑、文件搜索、目录同步与断点续传。
+- 自动重连、输入及网络延迟诊断、可选预测回显和分批输出渲染。
+- 主密码和离机锁定、生产命令确认、只读连接、脱敏操作审计、加密配置备份和自动快照。
+- 敏感终端内容遮罩、可选剪贴板过期清理、浅色/深色/系统主题、独立配置和便携数据目录。
+
+## 构建
+
+使用 Windows x64、Node.js 24、Rust stable、MSVC C++ 构建工具、Windows SDK 和 Microsoft Edge WebView2。请使用 PowerShell 在仓库根目录执行。
+
+```powershell
+npm ci
+npm run desktop
+```
+
+创建安装包和便携 ZIP：
+
+```powershell
+./run.ps1 package
+```
+
+产物保存在 `artifacts/1.0.0/`，包括 NSIS 安装包、免安装程序、便携启动脚本和 SHA-256 校验清单。
+
+默认启动使用 Windows 用户应用数据目录。若需要将配置独立保存在程序旁，运行 `TideTerm.exe --portable` 或压缩包内的 `TideTerm-Portable.cmd`。也可以使用 `--profile example` 创建命名配置，或在运维中心的“配置与版本”中打开独立窗口。记住的 SSH 凭据由当前 Windows 用户的系统凭据库管理。
+
+## 测试
+
+```powershell
+npm test
+npm run build
+python -m pip install -r tests/requirements.txt
+./run.ps1 test
+./run.ps1 phase100-test
+```
+
+原生集成测试需要 Microsoft Edge 和 Python，使用临时数据目录、合成会话及本机回环 SSH 服务。测试不会连接实际业务服务器。`tests/verify-package.ps1` 可核对安装包、ZIP、版本及校验清单。
+
+进一步了解 [技术架构与发布状态](docs/architecture.md)。
+
+## 提交约定
+
+提交可复现的源码、构建配置、通用文档和合成测试数据。个人会话数据库、本机备份、运行日志、终端内容、真实密钥、密码及编译产物属于本地数据。仓库忽略规则覆盖常见凭据、数据库和运行产物类别，提交前还应检查新增文件的实际内容。

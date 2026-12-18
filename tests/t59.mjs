@@ -1,0 +1,88 @@
+import { desktop, output } from './desktop.mjs'
+import { fixture, login } from './fixture.mjs'
+import { click } from './ops.mjs'
+import assert from 'node:assert/strict'
+await fixture((env) =>
+  desktop(async function isolation(p) {
+    const term = p.locator('.xterm-screen:visible')
+    const press = (k) => p.keyboard.press(k)
+    const type = async (text) => {
+      await term.click({ position: { x: 5, y: 5 } })
+      await p.keyboard.type(text)
+    }
+    const run = async (text) => {
+      await type(text)
+      await press('Enter')
+    }
+    const on = async () => {
+      await click(p, 'Shell 集成')
+      await click(p, '仅在本次 Bash 启用')
+      await p.locator('.shell-status').waitFor()
+    }
+    const ghost = p.locator('.ghost-hint:visible'),
+      popup = p.locator('.live-hints:visible')
+    const settings = async (flag) => {
+      await click(p, '终端设置')
+      await click(p, '自动补全')
+      await p.getByLabel(flag).click()
+      await click(p, '保存设置')
+    }
+    await login(p, env, 'password', true)
+    await on()
+    await click(p, '命令历史管理')
+    await p.getByLabel('在此目标保存命令历史').check()
+    await click(p, '关闭历史管理')
+    await run('zz-private-demo')
+    await output(p, 'sample output')
+    await run('echo --token example')
+    await output(p, '--token example')
+    await type('zz-p')
+    await ghost.waitFor()
+    assert.match(await ghost.innerText(), /rivate-demo/)
+    await click(p, '命令历史管理')
+    assert.equal(await p.locator('.journal .row').count(), 1)
+    await click(p, '关闭历史管理')
+    await term.click()
+    await press('Control+c')
+    await output(p, '^C')
+    await settings('行内灰字预测')
+    await type('docker lo')
+    await popup.waitFor()
+    assert.equal(await ghost.count(), 0)
+    await press('Control+c')
+    await settings('行内灰字预测')
+    await settings('显示候选列表')
+    await type('docker lo')
+    await ghost.waitFor()
+    assert.equal(await popup.count(), 0)
+    await press('Control+c')
+    await settings('显示候选列表')
+    await run('sudo')
+    await output(p, 'Password:')
+    await type('docker')
+    await output(p, 'Password: docker')
+    assert.equal(await ghost.count(), 0)
+    assert.equal(await popup.count(), 0)
+    console.log('T55 T59 independent switches, target history, secret and sudo exclusion OK')
+    await login(p, env, 'password', false)
+    await on()
+    await type('zz-p')
+    await output(p, 'tester$ zz-p')
+    assert.equal(await ghost.count(), 0)
+    await press('Control+c')
+    await run('alt')
+    await output(p, 'vim')
+    await type('docker lo')
+    await output(p, 'vimdocker lo')
+    assert.equal(await ghost.count(), 0)
+    await click(p, '重新连接')
+    await p.locator('form input[type=password]').fill(env.password)
+    await click(p, '登录')
+    await output(p, 'TEST password READY')
+    await type('docker lo')
+    await output(p, 'docker lo')
+    assert.equal(await ghost.count(), 0)
+    assert.equal(await p.locator('.shell-status').count(), 0)
+    console.log('T60 separate sessions, alternate screen, reconnect resets integration OK')
+  }),
+)

@@ -1,0 +1,2699 @@
+<script setup lang="ts">
+import {
+  defineAsyncComponent,
+  provide,
+  computed,
+  nextTick,
+  ref,
+  shallowRef,
+  watch,
+  onMounted,
+  onUnmounted,
+} from 'vue'
+import {
+  Plus,
+  Ellipsis,
+  ArrowLeftRight,
+  Undo2,
+  Settings2,
+  History,
+  ListTree,
+  X,
+  ListFilter,
+  LocateFixed,
+  LockKeyhole,
+  LockKeyholeOpen,
+  PanelLeft,
+  ArrowRightLeft,
+  PanelsTopLeft,
+  Search,
+  Eraser,
+  Minus,
+  Monitor,
+  ChevronUp,
+  ChevronDown,
+  SquareTerminal,
+  Cable,
+  Activity,
+  Gauge,
+  Highlighter,
+  Columns2,
+  LayoutGrid,
+  Link2,
+  PanelsLeftBottom,
+  Rows2,
+  Maximize2,
+  Fullscreen,
+  Shrink,
+  Expand,
+  Keyboard,
+  RotateCcw,
+  Star,
+  Pencil,
+  Trash2,
+  Pin,
+  Server,
+  FolderOpen,
+  Clock3,
+  Bookmark,
+  Pause,
+  Play,
+  EyeOff,
+  Eye,
+} from 'lucide-vue-next'
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import { NButton } from 'naive-ui/es/button'
+import type { Profile } from './ipc'
+import { isReadOnly } from './ipc'
+import { riskyCommand } from './terminal/risk'
+import { isLocked, securityStatus, lockApplication } from './stability/security'
+import { copyText, setClipboardExpiry } from './stability/clipboard'
+import { useUiTheme } from './stability/theme'
+const RemoteEditor = defineAsyncComponent(() => import('./files/RemoteEditor.vue'))
+import type { Id, LocalShell } from './ipc'
+import Files from './files/Files.vue'
+const TransferCenter = defineAsyncComponent(() => import('./files/TransferCenter.vue'))
+import { layouts } from './ops/layout'
+import { captureKey } from './ops/analysis'
+import { useOps } from './ops/store'
+import Center from './ops/Center.vue'
+import Library from './sessions/Library.vue'
+import {
+  accounts,
+  tree,
+  findProfile,
+  expired,
+  dropped,
+  quickProfiles,
+  changed,
+  copyProfile,
+  identity,
+} from './sessions/catalog'
+import ContextMenu, { type MenuEntry } from './workspace/ContextMenu.vue'
+import { useWorkspace } from './workspace/useWorkspace'
+import DockFrame from './workspace/DockFrame.vue'
+import ResizeHandle from './workspace/ResizeHandle.vue'
+import { dockLayout, clamp } from './workspace/layout'
+import type { PanelName, DockSide } from './workspace/model'
+import GroupBranch from './sessions/GroupBranch.vue'
+import Environment from './sessions/Environment.vue'
+import Editor from './sessions/Editor.vue'
+import { useSessions, uid, type Tab } from './sessions/store'
+import { tabAddress, tabStatus, useTabNavigation, visibleOverlay } from './sessions/navigation'
+import { useTabDrag } from './sessions/tabDrag'
+import TabPicker from './sessions/TabPicker.vue'
+import CloseGuard from './sessions/CloseGuard.vue'
+import Tunnel from './terminal/Tunnel.vue'
+import Metrics from './terminal/Metrics.vue'
+import type { TargetLink } from './terminal/links'
+import HistoryCenter from './terminal/HistoryCenter.vue'
+import { syncHints } from './terminal/journal'
+import Composer from './terminal/Composer.vue'
+import Snippets, { type Snippet } from './terminal/Snippets.vue'
+import { actionFor, label as keyLabel, type Action } from './terminal/shortcuts'
+import type { FindOptions } from './terminal/finder'
+import PreferencesDialog from './terminal/PreferencesDialog.vue'
+import {
+  defaults,
+  parsePreferences,
+  type Preferences,
+  type ToolbarItem,
+  type StatusItem,
+} from './terminal/preferences'
+import Pane from './terminal/Pane.vue'
+import SplitDialog from './terminal/SplitDialog.vue'
+import { useSplit } from './terminal/split'
+import './workspace.css'
+import TabActions from './sessions/TabActions.vue'
+import {
+  tabTitle,
+  tabLatency,
+  requiresCloseGuard,
+  hasCloseRisk,
+  adjacentTab,
+  orderTab,
+} from './sessions/tabs'
+import TabPreview from './sessions/TabPreview.vue'
+const historyOpen = ref(false),
+  snippetsDialog = ref(false),
+  composer = ref<InstanceType<typeof Composer>>()
+const snippetItems = ref<Snippet[]>([])
+async function refreshSnippets() {
+  try {
+    snippetItems.value = (await invoke<Snippet[]>('snippets')) ?? []
+    syncHints(snippetItems.value)
+  } catch {
+    toast('无法读取快捷命令')
+    throw Error('snippets')
+  }
+}
+void refreshSnippets().catch(() => {})
+function fillCommand(text: string) {
+  const connection = sessions.active?.connectionId
+  if (!connection) {
+    toast('请先打开终端标签')
+    return
+  }
+  historyOpen.value = false
+  snippetsDialog.value = false
+  composing.value = true
+  void nextTick(() => {
+    if (sessions.active?.connectionId === connection) composer.value?.insert(text)
+  })
+}
+function previewSnippet(text: string) {
+  const connection = sessions.active?.connectionId
+  if (!connection) {
+    toast('请先打开终端标签')
+    return
+  }
+  snippetsDialog.value = false
+  composing.value = true
+  void nextTick(() => {
+    if (sessions.active?.connectionId === connection) composer.value?.previewSnippet(text)
+  })
+}
+const composing = ref(false),
+  monitorId = ref(''),
+  tunnelId = ref('')
+import { useNetwork } from './stability/network'
+import { ReconnectQueue, recoveryLabel } from './stability/reconnect'
+const { now, offline, probe, wakeRevision } = useNetwork()
+const sessions = useSessions()
+function tabForGeneration(id: Id) {
+  return sessions.tabs.find((t) => t.tabId === id.tabId && t.connectionId === id.connectionId)
+}
+const reconnectQueue = new ReconnectQueue(
+  (id, notice) => {
+    const tab = tabForGeneration(id)
+    if (tab) tab.recovery = notice
+  },
+  (id, attempt) => {
+    const tab = tabForGeneration(id)
+    if (!tab) return
+    if (tab.phase !== 'offline' || tab.dormant || tab.target.type !== 'ssh') {
+      tab.recovery = undefined
+      return
+    }
+    tab.retries = attempt
+    void reconnect(tab, true)
+  },
+)
+watch(offline, (down) => reconnectQueue.setOffline(down), { immediate: true })
+watch(wakeRevision, () => reconnectQueue.wake())
+watch(
+  () => sessions.tabs.map((t) => [t.tabId, t.connectionId] as const),
+  (rows) => reconnectQueue.retain(new Map(rows)),
+)
+onUnmounted(() => reconnectQueue.dispose())
+const workspace = useWorkspace(toast)
+const workspaceState = workspace.state
+watch(
+  () => sessions.active?.connectionId,
+  () => {
+    snippetsDialog.value = false
+  },
+)
+import { useLag } from './stability/lag'
+const isolated = ref(false)
+if (isTauri())
+  void invoke<boolean>('isolated_storage')
+    .then((v) => (isolated.value = v))
+    .catch(() => toast('无法检查数据库状态'))
+const healthOpen = ref(false),
+  delays = useLag(() => sessions.tabs.length)
+function togglePrediction(id: string) {
+  const t = sessions.active
+  if (t && t.connectionId === id && t.phase === 'online' && t.target.type === 'ssh') {
+    t.predictInput = !t.predictInput
+    if (!t.predictInput) t.predictAuto = false
+  }
+}
+function toggleAutoPrediction(id: string) {
+  const t = sessions.active
+  if (
+    t &&
+    t.connectionId === id &&
+    t.phase === 'online' &&
+    t.target.type === 'ssh' &&
+    t.predictInput
+  )
+    t.predictAuto = !t.predictAuto
+}
+const Health = defineAsyncComponent(() => import('./stability/Health.vue'))
+function loadMetrics(id: string) {
+  return paneForTab(id)?.metrics()
+}
+const center = ref(false),
+  ops = useOps()
+
+const shells: Record<LocalShell, string> = { powershell: 'PowerShell', cmd: 'CMD', wsl: 'WSL' }
+function openLocal(event: Event) {
+  const select = event.target as HTMLSelectElement
+  const shell = select.value as LocalShell
+  select.value = ''
+  if (shell) sessions.open({ type: 'local', shell }, shells[shell])
+}
+function dispatch(ids: string[], text: string, run: boolean) {
+  const chosen = ids.map((id) =>
+    sessions.tabs.find((t) => t.connectionId === id && t.phase === 'online'),
+  )
+  if (
+    isLocked.value ||
+    !ids.length ||
+    chosen.some((t) => !t || t.masked || isReadOnly(t.target) || !panes.has(t.connectionId))
+  )
+    return false
+  for (const t of chosen) {
+    if (
+      t!.target.type === 'ssh' &&
+      t!.target.profile.meta?.env === '生产' &&
+      riskyCommand(text) &&
+      (run || /[\r\n]/.test(text))
+    ) {
+      void invoke('audit_risk', {
+        id: { tabId: t!.tabId, connectionId: t!.connectionId },
+        approved: true,
+      }).catch(() => {})
+    }
+    panes.get(t!.connectionId)!.command(text, run)
+  }
+  return true
+}
+const view = useSplit()
+const customSplit = ref(false)
+const { linked, secondary } = view
+function chooseSplit(ids: string[]) {
+  customSplit.value = false
+  zoomed.value = false
+  view.choose(ids)
+  void nextTick(() => current()?.focus())
+}
+function syncScroll(position: number) {
+  if (!linked.value || !divided.value) return
+  for (const key of slots.value)
+    if (key !== sessions.activeId) paneForTab(key)?.syncScroll(position)
+}
+const { axis, slots, split, ratio, visible, arrange, close, exit, drag } = view
+const zoomed = ref(false),
+  fullscreen = ref(false)
+const divided = computed(() => split.value && !zoomed.value)
+const displayed = (t: Tab) => (zoomed.value ? t.tabId === sessions.activeId : visible(t))
+watch([axis, split], () => (zoomed.value = false))
+function zoomPane() {
+  zoomed.value = !zoomed.value
+  void nextTick(() => current()?.focus())
+}
+let changingWindow = false
+async function toggleFullscreen() {
+  if (changingWindow) return
+  changingWindow = true
+  try {
+    const next = !fullscreen.value
+    if (isTauri()) await getCurrentWindow().setFullscreen(next)
+    fullscreen.value = next
+    await nextTick()
+    current()?.focus()
+  } catch {
+    toast('未能切换全屏模式')
+  } finally {
+    changingWindow = false
+  }
+}
+import { useRecovery } from './stability/recovery'
+const restoreLayout = layouts(view)
+const recovery = useRecovery(restoreLayout, toast)
+const editing = ref(false)
+const initial = ref<Profile>()
+const filter = ref(''),
+  exactHost = ref('')
+watch(
+  filter,
+  (q) => {
+    if (exactHost.value !== q) exactHost.value = ''
+  },
+  { flush: 'sync' },
+)
+const library = ref(false)
+const moving = ref('')
+const dropTarget = ref<HTMLElement>()
+function clearDrop() {
+  dropTarget.value?.classList.remove('drop-before', 'drop-after')
+  dropTarget.value = undefined
+}
+function endMove() {
+  moving.value = ''
+  clearDrop()
+}
+function dragProfile(e: DragEvent, p: Profile) {
+  moving.value = p.id
+  e.dataTransfer?.setData('application/x-tideterm-session', p.id)
+}
+function dragOver(e: DragEvent) {
+  if (!moving.value) return
+  const el = (e.target as HTMLElement).closest<HTMLElement>('.profile,summary')
+  clearDrop()
+  if (!el) return
+  e.preventDefault()
+  const box = el.getBoundingClientRect()
+  el.classList.add(e.clientY > box.top + box.height / 2 ? 'drop-after' : 'drop-before')
+  dropTarget.value = el
+}
+async function dropProfile(e: DragEvent) {
+  const id = moving.value
+  const el = dropTarget.value
+  const after = el?.classList.contains('drop-after')
+  moving.value = ''
+  clearDrop()
+  if (!id || !el || e.dataTransfer?.getData('application/x-tideterm-session') !== id) return
+  const group = el.closest('details')?.dataset.group
+  if (group === undefined) return
+  try {
+    const changes = dropped(sessions.profiles, id, group, el.dataset.profile, after)
+    if (!changes.length) return
+    await sessions.arrange(changes)
+    toast('会话位置已保存')
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '会话已变化，请重试')
+    await sessions.refresh()
+  }
+}
+function editFromManager(p: Profile) {
+  library.value = false
+  edit(p)
+}
+const removing = ref<Profile>()
+const paste = ref<{ text: string; name: string; id: string }>()
+function matchesFilter(p: Profile) {
+  if (exactHost.value) return p.host === exactHost.value
+  return findProfile(p, filter.value)
+}
+const alternatives = computed(() =>
+  sessions.active?.target.type === 'ssh'
+    ? accounts(sessions.active.target.profile, sessions.profiles)
+    : [],
+)
+function openIdentity(e: Event) {
+  const select = e.target as HTMLSelectElement
+  const profile = alternatives.value.find((t) => t.id === select.value)
+  select.value = ''
+  if (profile) void connect(profile)
+}
+const sourceId = computed(() =>
+  sessions.active?.target.type === 'ssh' ? sessions.active.target.profile.id : '',
+)
+async function locateSource() {
+  const profile = sessions.profiles.find((p) => p.id === sourceId.value)
+  if (!profile) {
+    toast('当前标签没有对应的已保存会话')
+    return
+  }
+  await locateProfile(profile, true)
+}
+async function locateProfile(profile: Profile, focusTerminal = false) {
+  const cleared: string[] = []
+  if (!matchesFilter(profile)) {
+    filter.value = ''
+    cleared.push('搜索')
+  }
+  if (ops.project && !ops.project.detail.members.includes(profile.id)) {
+    ops.projectId = ''
+    cleared.push('项目')
+  }
+  side.value = true
+  await nextTick()
+  const row = document.getElementById('profile-' + profile.id)
+  for (
+    let folder = row?.closest('details');
+    folder;
+    folder = folder.parentElement?.closest('details')
+  )
+    if (workspaceState.value.closedGroups.includes(folder.dataset.group ?? ''))
+      workspace.change({ op: 'group', path: folder.dataset.group ?? '', collapsed: false })
+  await nextTick()
+  row?.scrollIntoView({ block: 'center', inline: 'nearest' })
+  if (cleared.length) toast('已定位会话，已清除' + cleared.join('和') + '筛选')
+  if (focusTerminal) current()?.focus()
+  else row?.querySelector<HTMLButtonElement>('button')?.focus()
+}
+const filteredProfiles = computed(() =>
+  sessions.profiles.filter(
+    (p) => matchesFilter(p) && (!ops.project || ops.project.detail.members.includes(p.id)),
+  ),
+)
+const groups = computed(() => tree(filteredProfiles.value))
+const quick = computed(() => quickProfiles(filteredProfiles.value, sessions.stats))
+const quickSections = [
+  { key: 'pinned', label: '置顶会话', icon: Pin },
+  { key: 'recent', label: '最近使用', icon: Clock3 },
+] as const
+const sessionMenu = ref<{ profile: Profile; x: number; y: number }>()
+const menuEntries = computed<MenuEntry[]>(() => {
+  const p = sessionMenu.value?.profile
+  if (!p) return []
+  return [
+    { id: 'connect', label: '新建连接' },
+    { id: 'readOnly', label: '打开只读连接' },
+    { id: 'switch', label: '切换到已打开标签', disabled: !openTabs.value.has(p.id) },
+    { id: 'window', label: '在独立窗口打开离线副本' },
+    { id: 'locate', label: '在会话树中定位' },
+    { id: 'pin', label: p.meta?.pin ? '取消置顶' : '置顶会话' },
+    { id: 'star', label: p.favorite ? '取消收藏' : '收藏会话' },
+    { id: 'edit', label: '编辑会话' },
+    { id: 'duplicate', label: '复制为新会话' },
+    { id: 'address', label: '复制主机地址' },
+    { id: 'remove', label: '删除会话', danger: true },
+  ]
+})
+function openProfileMenu(p: Profile, x: number, y: number) {
+  sessionMenu.value = { profile: p, x, y }
+}
+function profileKey(e: KeyboardEvent, p: Profile) {
+  if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return
+  e.preventDefault()
+  e.stopPropagation()
+  const bounds = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  openProfileMenu(p, bounds.left, bounds.bottom)
+}
+async function profileAction(id: string) {
+  const requested = sessionMenu.value
+  sessionMenu.value = undefined
+  if (!requested) return
+  const p = sessions.profiles.find((row) => row.id === requested.profile.id)
+  if (!p || JSON.stringify(p) !== JSON.stringify(requested.profile)) {
+    toast('会话已变化，请重新打开菜单')
+    return
+  }
+  try {
+    if (id === 'connect') await connect(p)
+    else if (id === 'readOnly') await connect(p, false, true, true)
+    else if (id === 'switch') nav.cycle(openTabs.value.get(p.id) ?? [], 1)
+    else if (id === 'window') await invoke('open_window', { id: p.id })
+    else if (id === 'locate') await locateProfile(p)
+    else if (id === 'pin') await sessions.arrange([changed(p, p.group, { pin: !p.meta?.pin })])
+    else if (id === 'star') await sessions.save({ ...p, favorite: !p.favorite }, p)
+    else if (id === 'edit') edit(p)
+    else if (id === 'duplicate') edit(copyProfile(p, uid()))
+    else if (id === 'remove') removing.value = p
+    else if (id === 'address') {
+      const host = p.host.includes(':') ? '[' + p.host + ']' : p.host
+      await copyText(host + ':' + p.port)
+      toast('已复制主机地址')
+    }
+  } catch {
+    toast('会话操作失败，请重新核对会话')
+    void sessions.refresh().catch(() => {})
+  }
+}
+watch([filter, () => ops.projectId], () => {
+  sessionMenu.value = undefined
+})
+async function connect(p: Profile, save = false, open = true, readOnly = false) {
+  try {
+    if (save) await sessions.save(p, editingSource)
+    editing.value = false
+    if (open) {
+      if (p.blocked || !p.user || (p.auth === 'key' && !p.keyPath)) {
+        edit(p)
+        toast('请先核对登录或代理设置')
+        return
+      }
+      sessions.open(
+        { type: 'ssh', profile: p, readOnly },
+        (p.name || p.host) + (readOnly ? ' · 只读' : ''),
+      )
+    }
+  } catch (error) {
+    if (error === 'stale') {
+      await sessions.refresh().catch(() => {})
+      toast('其他窗口已修改会话，请取消并重新打开编辑')
+      return
+    }
+    toast('无法保存会话，请检查凭据库和本地存储')
+  }
+}
+let editingSource: Profile | undefined
+function edit(p?: Profile) {
+  editingSource = p && sessions.profiles.some((row) => row.id === p.id) ? p : undefined
+  initial.value = p
+  editing.value = true
+}
+async function remove() {
+  if (!removing.value) return
+  try {
+    await sessions.remove(removing.value)
+    removing.value = undefined
+  } catch {
+    toast('删除失败，请刷新会话或检查凭据库')
+  }
+}
+function recoveryRequest(t: Tab) {
+  return {
+    tabId: t.tabId,
+    connectionId: t.connectionId,
+    attempts: t.retries,
+    established: !!t.everOnline,
+  }
+}
+function loginIdentity(p: Profile) {
+  return JSON.stringify([identity(p), p.auth, p.keyPath, p.blocked, p.meta?.env || ''])
+}
+function sameJump(t: Tab, p: Profile) {
+  if (!p.jumpId) return !t.jumpProfile
+  const jump = sessions.profiles.find((item) => item.id === p.jumpId)
+  return !!jump && !!t.jumpProfile && loginIdentity(jump) === loginIdentity(t.jumpProfile)
+}
+function connectionState(t: Tab, generation: string, phase: string, retry: boolean) {
+  if (t.connectionId !== generation || !sessions.tabs.includes(t) || t.target.type !== 'ssh') return
+  if (phase === 'online') {
+    reconnectQueue.cancel(t.tabId)
+    t.recovery = undefined
+    t.everOnline = true
+    t.onlineSince = Date.now()
+    t.autoRecovering = false
+  } else if (phase === 'offline') {
+    if (t.onlineSince != null && Date.now() - t.onlineSince >= 30000) t.retries = 0
+    t.onlineSince = undefined
+    if (retry) reconnectQueue.schedule(recoveryRequest(t))
+    else {
+      reconnectQueue.cancel(t.tabId)
+      t.recovery = undefined
+    }
+  }
+}
+let refreshingForRecovery: Promise<void> | undefined
+function refreshRecoveryProfiles() {
+  if (!refreshingForRecovery)
+    refreshingForRecovery = sessions.refresh().finally(() => {
+      refreshingForRecovery = undefined
+    })
+  return refreshingForRecovery
+}
+async function reconnect(t: Tab, automatic = false) {
+  if (t.phase === 'closing' || isLocked.value) return
+  if (!automatic) {
+    reconnectQueue.cancel(t.tabId)
+    t.recovery = undefined
+    t.retries = 0
+  } else if (t.phase !== 'offline' || t.dormant) return
+  if (t.dormant) {
+    if (t.target.type === 'ssh') {
+      const target = t.target
+      const profile = t.temporary
+        ? target.profile
+        : sessions.profiles.find((p) => p.id === target.profile.id)
+      if (!profile) {
+        toast('会话已删除，请重新选择')
+        return
+      }
+      if (profile.blocked || !profile.user || (profile.auth === 'key' && !profile.keyPath)) {
+        edit(profile)
+        return
+      }
+      const old = target.profile
+      t.target = { ...t.target, profile }
+      if (t.name === old.name) t.name = profile.name
+      if (
+        old.host !== profile.host ||
+        old.port !== profile.port ||
+        old.user !== profile.user ||
+        old.jumpId !== profile.jumpId ||
+        old.auth !== profile.auth ||
+        old.keyPath !== profile.keyPath ||
+        old.meta?.env !== profile.meta?.env
+      ) {
+        toast('登录目标已更新，请重新核对后连接')
+        return
+      }
+    }
+    t.dormant = false
+    t.autoRecovering = false
+    t.phase = 'connecting'
+    t.connectionId = uid()
+    return
+  }
+  const generation = t.connectionId
+  const same = () => sessions.tabs.includes(t) && t.connectionId === generation
+  const defer = () => {
+    t.phase = 'offline'
+    t.retries = Math.max(0, t.retries - 1)
+    reconnectQueue.schedule(recoveryRequest(t))
+  }
+  if (automatic && (offline.value || !preferences.value.autoReconnect || isLocked.value)) {
+    defer()
+    return
+  }
+  t.phase = 'closing'
+  if (paste.value?.id === generation) paste.value = undefined
+  try {
+    if (automatic && t.target.type === 'ssh' && !t.temporary) {
+      const before = t.target.profile
+      const expected = loginIdentity(before)
+      await refreshRecoveryProfiles()
+      if (!same()) return
+      const latest = sessions.profiles.find((p) => p.id === before.id)
+      if (!latest || latest.blocked || loginIdentity(latest) !== expected || !sameJump(t, latest)) {
+        t.phase = 'offline'
+        t.recovery = undefined
+        t.reason = '已保存的登录目标或身份配置发生变化，请核对后手动连接'
+        return
+      }
+      t.target = { ...t.target, profile: latest }
+    }
+    const pane = panes.get(generation)
+    if (pane) await pane.disconnect()
+    else await invoke('close_session', { id: { tabId: t.tabId, connectionId: generation } })
+  } catch {
+    if (same()) {
+      t.phase = 'offline'
+      t.recovery = undefined
+      t.reason = '无法核对会话或清理旧连接，请重试'
+      toast(t.reason)
+    }
+    return
+  }
+  if (!same()) return
+  if (automatic && (offline.value || !preferences.value.autoReconnect || isLocked.value)) {
+    defer()
+    return
+  }
+  t.onlineSince = undefined
+  t.forward = undefined
+  t.transfer = undefined
+  t.ping = undefined
+  t.missed = 0
+  t.autoRecovering = automatic
+  t.connectionId = uid()
+  t.phase = 'connecting'
+  t.reason = ''
+}
+function preview(t: Tab, text: string) {
+  if (t.tabId !== sessions.activeId || isLocked.value) return
+  paste.value = { text, name: t.name, id: t.connectionId }
+  void nextTick(() => cancelPaste.value?.focus())
+}
+function approve(yes: boolean) {
+  const p = paste.value
+  paste.value = undefined
+  if (p && sessions.active?.connectionId === p.id) {
+    const tab = sessions.active
+    if (
+      tab.target.type === 'ssh' &&
+      tab.target.profile.meta?.env === '生产' &&
+      riskyCommand(p.text)
+    )
+      void invoke('audit_risk', {
+        id: { tabId: tab.tabId, connectionId: tab.connectionId },
+        approved: yes,
+      }).catch(() => {})
+    if (yes && !isLocked.value) current()?.paste(p.text)
+  }
+  void nextTick(() => current()?.focus())
+}
+
+const documentOpen = ref<
+  Id & { path: string; label: string; hit?: { offset: number; matched: string; line: number } }
+>()
+const savedFile = ref('')
+const filesByConnection = new Map<string, InstanceType<typeof Files>>()
+async function locateLink(t: Tab, link: TargetLink) {
+  if (t !== sessions.active) return
+  if (link.kind === 'ip') {
+    side.value = true
+    ops.projectId = ''
+    filter.value = exactHost.value = link.value
+    await nextTick()
+    toast('已按主机地址筛选，请自行选择会话和端口')
+  } else if (link.kind === 'path') {
+    if (t.target.type !== 'ssh' || t.phase !== 'online') {
+      toast('连接已失效')
+      return
+    }
+    const connection = t.connectionId
+    filePanels.value.add(t.tabId)
+    focusDock('files')
+    await nextTick()
+    if (t === sessions.active && connection === t.connectionId)
+      void filesByConnection.get(connection)?.locate(link.value)
+  }
+}
+const showTransfers = ref(false)
+function locateTransfer(t: Tab) {
+  showTransfers.value = false
+  nav.select(t.tabId)
+  if (t.phase === 'online') {
+    filePanels.value.add(t.tabId)
+    focusDock('files')
+  }
+}
+function queueFor(t: Tab) {
+  return filesByConnection.get(t.connectionId)?.q
+}
+const filePanels = ref(new Set<string>())
+const dockPriority = ref<PanelName[]>(['history', 'snippets', 'files'])
+const draftSizes = ref<Partial<Record<'sidebar' | PanelName, { width?: number; height?: number }>>>(
+  {},
+)
+const workArea = ref<HTMLElement>()
+const workExtent = ref({ width: 950, height: 600 })
+const viewportWidth = ref(window.innerWidth)
+let workObserver: ResizeObserver | undefined
+function measureWorkspace() {
+  const area = workArea.value
+  if (area?.clientWidth && area.clientHeight) {
+    const { clientWidth: width, clientHeight: height } = area
+    if (width !== workExtent.value.width || height !== workExtent.value.height)
+      workExtent.value = { width, height }
+  }
+}
+function measureViewport() {
+  viewportWidth.value = window.innerWidth
+  measureWorkspace()
+}
+onMounted(() => {
+  measureViewport()
+  if (workArea.value) {
+    workObserver = new ResizeObserver(measureWorkspace)
+    workObserver.observe(workArea.value)
+  }
+  window.addEventListener('resize', measureViewport)
+})
+onUnmounted(() => {
+  workObserver?.disconnect()
+  window.removeEventListener('resize', measureViewport)
+})
+const historyDocked = computed(
+  () => workspaceState.value.history.side !== 'dialog' && workspaceState.value.history.open,
+)
+const snippetsDocked = computed(
+  () => workspaceState.value.snippets.side !== 'dialog' && workspaceState.value.snippets.open,
+)
+const activeFile = computed(
+  () =>
+    !!sessions.active &&
+    sessions.active.phase === 'online' &&
+    filePanels.value.has(sessions.activeId),
+)
+const activeDocks = computed<PanelName[]>(() => {
+  const names: PanelName[] = []
+  if (historyDocked.value) names.push('history')
+  if (snippetsDocked.value) names.push('snippets')
+  if (activeFile.value && !sessions.active?.fileManager) names.push('files')
+  return names
+})
+const displayLayout = computed(() => {
+  const configured = workspaceState.value
+  const state = {
+    ...configured,
+    history: { ...configured.history, ...draftSizes.value.history },
+    snippets: { ...configured.snippets, ...draftSizes.value.snippets },
+    files: { ...configured.files, ...draftSizes.value.files },
+  }
+  return dockLayout(
+    state,
+    activeDocks.value,
+    dockPriority.value,
+    workExtent.value.width,
+    workExtent.value.height,
+    {
+      columns: divided.value && (axis.value === 'vertical' || slots.value.length > 2) ? 2 : 1,
+      rows: divided.value && (axis.value === 'horizontal' || slots.value.length > 2) ? 2 : 1,
+    },
+  )
+})
+const sidebarLimit = computed(() =>
+  clamp(Math.floor(viewportWidth.value / (preferences.value.zoom / 100)) - 300, 180, 480),
+)
+const sidebarWidth = computed(() =>
+  clamp(
+    draftSizes.value.sidebar?.width ?? workspaceState.value.sidebarWidth,
+    180,
+    sidebarLimit.value,
+  ),
+)
+function focusDock(panel: PanelName) {
+  dockPriority.value = [panel, ...dockPriority.value.filter((name) => name !== panel)]
+}
+function previewSize(panel: 'sidebar' | PanelName, axis: 'width' | 'height', value: number) {
+  draftSizes.value = { ...draftSizes.value, [panel]: { [axis]: value } }
+}
+function cancelSize(panel: 'sidebar' | PanelName) {
+  const draft = { ...draftSizes.value }
+  delete draft[panel]
+  draftSizes.value = draft
+}
+function commitSize(panel: PanelName, axis: 'width' | 'height', value: number) {
+  workspace.change({ op: 'dock', panel, [axis]: value })
+  cancelSize(panel)
+}
+function commitSidebar(width: number) {
+  workspace.change({ op: 'sidebar', width })
+  cancelSize('sidebar')
+}
+function dockProperties(panel: PanelName) {
+  const layout = displayLayout.value
+  const zone = layout.zoneFor[panel]
+  return {
+    panel,
+    side: workspaceState.value[panel].side,
+    zone,
+    members: zone ? layout.zones[zone] : [],
+    visible: !!zone && layout.selected[zone] === panel,
+    value: zone ? layout.sizes[zone] : 0,
+    limit: zone ? layout.limits[zone] : 0,
+    zoom: preferences.value.zoom / 100,
+  }
+}
+function openHistory() {
+  if (workspaceState.value.history.side === 'dialog') historyOpen.value = true
+  else {
+    workspace.change({ op: 'dock', panel: 'history', open: true })
+    focusDock('history')
+  }
+}
+function closeHistory() {
+  historyOpen.value = false
+  if (historyDocked.value) workspace.change({ op: 'dock', panel: 'history', open: false })
+}
+function openSnippets() {
+  if (workspaceState.value.snippets.side === 'dialog') snippetsDialog.value = true
+  else {
+    workspace.change({ op: 'dock', panel: 'snippets', open: true })
+    focusDock('snippets')
+  }
+  void refreshSnippets().catch(() => {})
+}
+function closeSnippets() {
+  snippetsDialog.value = false
+  if (snippetsDocked.value) workspace.change({ op: 'dock', panel: 'snippets', open: false })
+}
+function changeDockSide(panel: PanelName, side: DockSide) {
+  if (panel === 'files') {
+    if (side !== 'dialog') workspace.change({ op: 'dock', panel, side })
+  } else {
+    const modal = panel === 'history' ? historyOpen : snippetsDialog
+    const wasOpen = modal.value || workspaceState.value[panel].open
+    modal.value = wasOpen && side === 'dialog'
+    workspace.change({ op: 'dock', panel, side, open: wasOpen && side !== 'dialog' })
+  }
+  focusDock(panel)
+}
+function restoreDockLayout() {
+  draftSizes.value = {}
+  workspace.change({ op: 'resetLayout' })
+  toast('已恢复面板的默认位置和尺寸')
+}
+
+const interrupted = ref<string[]>([])
+function report(message: string) {
+  interrupted.value = [...interrupted.value.slice(-4), message]
+}
+const closeRequest = ref<Id | 'window'>()
+const rememberingClose = ref(false)
+function closeTarget(request: Id | 'window' | undefined) {
+  if (!request || request === 'window') return
+  return tabForGeneration(request)
+}
+function hasEditor(t: Tab) {
+  return documentOpen.value?.connectionId === t.connectionId
+}
+const rememberableClose = computed(() => {
+  const t = closeTarget(closeRequest.value)
+  return !!(
+    t &&
+    settingsReady.value &&
+    preferences.value.confirmTabClose &&
+    !hasCloseRisk(t) &&
+    !hasEditor(t)
+  )
+})
+const windowRisk = computed(
+  () =>
+    sessions.tabs.length > 1 ||
+    sessions.tabs.some((t) => t.protected || t.target.type !== 'echo') ||
+    editing.value ||
+    library.value ||
+    !!documentOpen.value ||
+    center.value ||
+    composing.value ||
+    snippetsDialog.value,
+)
+let exiting = false
+async function exitWindow() {
+  if (exiting) return
+  exiting = true
+  try {
+    // Active workers have a bounded opportunity to save transfer checkpoints.
+    await invoke('shutdown_sessions').catch(() => {})
+    await getCurrentWindow().destroy()
+  } catch {
+    exiting = false
+    toast('窗口关闭失败，请重试')
+  }
+}
+if (isTauri()) {
+  const listener = getCurrentWindow()
+    .onCloseRequested((event) => {
+      event.preventDefault()
+      if (isLocked.value) {
+        window.dispatchEvent(new Event('tideterm-locked-close'))
+        return
+      }
+      if (closeRequest.value || exiting) return
+      if (!windowRisk.value) void exitWindow()
+      else closeRequest.value = 'window'
+    })
+    .catch(() => toast('退出保护无法启用，请先保存工作'))
+  onUnmounted(() => void listener.then((off) => off?.()))
+}
+function requestClose(t: Tab) {
+  hideTabPreview()
+  if (t.protected || closeRequest.value) return
+  if (
+    hasEditor(t) ||
+    requiresCloseGuard(
+      t,
+      sessions.activeId,
+      preferences.value.confirmInactiveClose,
+      preferences.value.confirmTabClose,
+    )
+  )
+    closeRequest.value = { tabId: t.tabId, connectionId: t.connectionId }
+  else closeTab(t)
+}
+async function answerClose(approved: boolean, remember = false) {
+  if (rememberingClose.value) return
+  const target = closeRequest.value
+  if (!target) return
+  if (target === 'window') {
+    closeRequest.value = undefined
+    if (approved) void exitWindow()
+    return
+  }
+  if (approved && remember && rememberableClose.value) {
+    rememberingClose.value = true
+    try {
+      await invoke('set_tab_close_confirmation', { enabled: false })
+      preferences.value = { ...preferences.value, confirmTabClose: false }
+    } catch {
+      toast('本次关闭已确认，无法记住设置，下次仍会提示')
+    } finally {
+      rememberingClose.value = false
+    }
+  }
+  closeRequest.value = undefined
+  const t = closeTarget(target)
+  if (approved && t && !t.protected) closeTab(t)
+  else if (approved) toast('连接已变化，请重新核对')
+  void nextTick(() => current()?.focus())
+}
+function closeTab(t: Tab) {
+  reconnectQueue.cancel(t.tabId)
+  filePanels.value.delete(t.tabId)
+  close(t)
+}
+function toggleFiles(t: Tab) {
+  if (filePanels.value.has(t.tabId) && !t.fileManager && !dockProperties('files').visible) {
+    focusDock('files')
+    return
+  }
+  if (t.transfer && filePanels.value.has(t.tabId)) {
+    toast('文件传输中，请等待完成或先取消传输')
+    return
+  }
+  if (filePanels.value.has(t.tabId)) filePanels.value.delete(t.tabId)
+  else {
+    filePanels.value.add(t.tabId)
+    focusDock('files')
+  }
+}
+const side = ref(true),
+  fontSize = ref(15),
+  query = ref(''),
+  searching = ref(false),
+  notice = ref('')
+const cancelPaste = ref<HTMLButtonElement>()
+const accelerated = ref(false)
+const preferences = ref(defaults()),
+  showPreferences = ref(false),
+  settingsReady = ref(false)
+useUiTheme(() => preferences.value.uiTheme)
+watch(() => preferences.value.clipboardExpiry, setClipboardExpiry, { immediate: true })
+watch(
+  () => preferences.value.autoReconnect && !isLocked.value,
+  (enabled) => reconnectQueue.setEnabled(enabled),
+  { immediate: true },
+)
+const toolVisible = (item: ToolbarItem) => !preferences.value.hiddenToolbar.includes(item)
+const statusVisible = (item: StatusItem) => !preferences.value.hiddenStatus.includes(item)
+watch(
+  () => preferences.value.opacity,
+  (opacity) => {
+    if (opacity < 100) accelerated.value = false
+  },
+  { flush: 'sync' },
+)
+void invoke<string | null>('terminal_preferences')
+  .then((raw) => {
+    preferences.value = parsePreferences(raw)
+  })
+  .catch(() => toast('无法读取终端偏好，使用默认值'))
+  .finally(() => (settingsReady.value = true))
+async function savePreferences(model: Preferences, size: number) {
+  await saved
+  await invoke('save_settings', {
+    settings: { font: size, sidebar: side.value },
+    terminal: JSON.stringify(model),
+  })
+  preferences.value = model
+  // The transaction already includes the size. Suppress the toolbar-only save.
+  if (fontSize.value !== size) persistedSize = size
+  fontSize.value = size
+}
+function closePreferences() {
+  showPreferences.value = false
+  void nextTick(() => current()?.focus())
+}
+let persistedSize: number | undefined
+let saved = Promise.resolve()
+const ready = ref(false)
+void invoke<{ font: number; sidebar: boolean } | null>('settings')
+  .then((value) => {
+    if (value) {
+      fontSize.value = value.font
+      side.value = value.sidebar
+    }
+  })
+  .catch(() => toast('无法读取界面设置'))
+  .finally(() => {
+    ready.value = true
+  })
+watch([fontSize, side], ([font, sidebar]) => {
+  if (!ready.value) return
+  if (font === persistedSize) {
+    persistedSize = undefined
+    return
+  }
+  saved = saved
+    .then(() => invoke<void>('save_settings', { settings: { font, sidebar } }))
+    .catch(() => toast('无法保存界面设置'))
+})
+const findBox = ref<HTMLInputElement>()
+const findStatus = ref('')
+const findOptions = ref<FindOptions>({ regex: false, wholeWord: false, caseSensitive: false })
+const allResults = ref<{ tab: string; connection: string; label: string }[]>(),
+  scanning = ref(false)
+const searchError = ref('')
+let scan = 0
+function stopScan() {
+  searchError.value = ''
+  scan++
+  scanning.value = false
+  allResults.value = undefined
+}
+watch([query, findOptions, searching], stopScan, { deep: true, flush: 'sync' })
+async function searchTabs() {
+  if (allResults.value) {
+    stopScan()
+    return
+  }
+  if (!query.value) return
+  current()?.clearFind()
+  const ticket = ++scan
+  allResults.value = []
+  scanning.value = true
+  try {
+    for (const [i, t] of sessions.tabs.slice().entries()) {
+      const connection = t.connectionId
+      const pane = panes.get(connection)
+      if (!pane) continue
+      const match = await pane.contains(
+        query.value,
+        findOptions.value,
+        () => ticket !== scan || t.connectionId !== connection,
+      )
+      if (ticket !== scan) return
+      if (match && connection === t.connectionId && panes.get(connection) === pane)
+        allResults.value?.push({
+          tab: t.tabId,
+          connection,
+          label: '#' + (i + 1) + ' ' + t.name + ' ' + tabAddress(t),
+        })
+    }
+  } catch (error) {
+    if (ticket === scan) {
+      allResults.value = []
+      searchError.value = error instanceof Error ? error.message : '跨标签查找不可用'
+    }
+  } finally {
+    if (ticket === scan) scanning.value = false
+  }
+}
+async function jumpMatch(tabId: string, connection: string) {
+  const text = query.value
+  stopScan()
+  if (
+    !sessions.tabs.some((t) => t.tabId === tabId && t.connectionId === connection && !t.fileManager)
+  ) {
+    toast('目标已变化或正在双栏管理文件')
+    return
+  }
+  nav.select(tabId)
+  await nextTick()
+  if (sessions.active?.connectionId !== connection) return
+  searching.value = true
+  query.value = text
+  await nextTick()
+  if (sessions.active?.connectionId !== connection) return
+  findBox.value?.focus()
+  find()
+}
+const findFlags = [
+  ['caseSensitive', 'Aa', '区分大小写'],
+  ['wholeWord', 'ab', '整词匹配'],
+  ['regex', '.*', '正则表达式'],
+] as const
+function flipFlag(flag: keyof FindOptions) {
+  findOptions.value[flag] = !findOptions.value[flag]
+  findBox.value?.focus()
+  if (query.value) find()
+}
+watch(
+  query,
+  () => {
+    findStatus.value = ''
+    if (searching.value) current()?.clearFind()
+  },
+  { flush: 'sync' },
+)
+const panes = new Map<string, InstanceType<typeof Pane>>()
+function paneForTab(tabId: string) {
+  const tab = sessions.tabs.find((item) => item.tabId === tabId)
+  return tab && panes.get(tab.connectionId)
+}
+function bindGeneration<T>(map: Map<string, T>, generation: string) {
+  return (el: unknown) => {
+    if (el) map.set(generation, el as T)
+    else map.delete(generation)
+  }
+}
+const current = () => sessions.active && panes.get(sessions.active.connectionId)
+const nav = useTabNavigation(() => current()?.focus())
+const { picking, strip, openTabs } = nav
+const tabMenu = ref<Tab>(),
+  previous = ref<string>()
+const tabDrag = useTabDrag(strip, hideTabPreview, () => void nextTick(() => current()?.focus()))
+const { dragged, dropTarget: tabDropTarget } = tabDrag
+const hoveredTab = shallowRef<{ id: string; anchor: HTMLElement }>()
+let tabPreviewTimer: ReturnType<typeof setTimeout> | undefined
+const previewTab = computed(() => sessions.tabs.find((t) => t.tabId === hoveredTab.value?.id))
+function hideTabPreview() {
+  clearTimeout(tabPreviewTimer)
+  hoveredTab.value = undefined
+}
+function showTabPreview(t: Tab, e: Event) {
+  hideTabPreview()
+  if (!preferences.value.tabPreview || visibleOverlay(true) || dragged.value) return
+  const anchor = e.currentTarget as HTMLElement
+  tabPreviewTimer = setTimeout(() => {
+    if (anchor.isConnected && !visibleOverlay(true) && !dragged.value)
+      hoveredTab.value = { id: t.tabId, anchor }
+  }, 280)
+}
+function selectTab(t: Tab, e: MouseEvent) {
+  if (tabDrag.suppressClick(t, e)) return
+  hideTabPreview()
+  nav.select(t.tabId)
+}
+function cancelTabInteraction() {
+  tabDrag.cancel()
+  hideTabPreview()
+}
+function tabOrderKey(t: Tab, e: KeyboardEvent) {
+  if (
+    !e.altKey ||
+    !e.shiftKey ||
+    e.ctrlKey ||
+    e.metaKey ||
+    e.isComposing ||
+    !['ArrowLeft', 'ArrowRight'].includes(e.key)
+  )
+    return
+  e.preventDefault()
+  e.stopPropagation()
+  const neighbor = adjacentTab(sessions.tabs, t.tabId, e.key === 'ArrowLeft' ? -1 : 1)
+  if (!neighbor) return
+  hideTabPreview()
+  const element = e.currentTarget as HTMLElement
+  if (orderTab(sessions.tabs, t.tabId, neighbor.tabId)) {
+    void nextTick(() => {
+      if (!element.isConnected) return
+      element.focus({ preventScroll: true })
+      element.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    })
+  }
+}
+function openTabMenu(t: Tab) {
+  hideTabPreview()
+  tabMenu.value = t
+}
+window.addEventListener('resize', hideTabPreview)
+window.addEventListener('blur', hideTabPreview)
+onUnmounted(() => {
+  hideTabPreview()
+  window.removeEventListener('resize', hideTabPreview)
+  window.removeEventListener('blur', hideTabPreview)
+})
+watch(
+  () => preferences.value.tabPreview,
+  (on) => {
+    if (!on) hideTabPreview()
+  },
+)
+watch(
+  () => sessions.activeId,
+  (id, old) => {
+    if (sessions.active) sessions.active.unread = false
+    if (old && sessions.tabs.some((t) => t.tabId === old)) previous.value = old
+    else if (previous.value === id) previous.value = undefined
+  },
+  { flush: 'sync' },
+)
+function dismissMenu() {
+  tabMenu.value = undefined
+  void nextTick(() => current()?.focus())
+}
+async function detach(t: Tab) {
+  const target = t.target
+  const id =
+    target.type === 'ssh' && sessions.profiles.some((p) => p.id === target.profile.id)
+      ? target.profile.id
+      : null
+  dismissMenu()
+  try {
+    await invoke('open_window', { id })
+    toast('已打开独立窗口，原标签保持不变')
+  } catch {
+    toast('无法打开新窗口，请检查原会话是否仍存在')
+  }
+}
+function closeMany(tabs: Tab[]) {
+  if (!tabMenu.value) return
+  nav.select(tabMenu.value.tabId)
+  for (const t of tabs) closeTab(t)
+}
+provide(captureKey, () => current()?.snapshot())
+let timer: ReturnType<typeof setTimeout>
+function toast(text: string) {
+  notice.value = text
+  clearTimeout(timer)
+  timer = setTimeout(() => (notice.value = ''), 3000)
+}
+async function toggleSearch() {
+  searching.value = !searching.value
+  await nextTick()
+  if (searching.value) findBox.value?.focus()
+  else {
+    current()?.clearFind()
+    findStatus.value = ''
+    current()?.focus()
+  }
+}
+function find(prev = false) {
+  if (!query.value) return
+  current()?.find(query.value, findOptions.value, prev)
+}
+const hint = (name: Action) => keyLabel(preferences.value.keys[name])
+function shortcut(e: KeyboardEvent) {
+  if (
+    isLocked.value ||
+    e.defaultPrevented ||
+    e.isComposing ||
+    document.querySelector('dialog[open]')
+  )
+    return
+  if (
+    e.code === 'F11' &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    !e.shiftKey &&
+    !visibleOverlay(true)
+  ) {
+    e.preventDefault()
+    e.stopPropagation()
+    if (!e.repeat) void toggleFullscreen()
+    return
+  }
+  const action = actionFor(e, preferences.value.keys)
+  if (!action) return
+  if (
+    (action === 'copy' || action === 'paste') &&
+    !(e.target as HTMLElement | null)?.closest?.('.terminal-host')
+  )
+    return
+  e.preventDefault()
+  e.stopPropagation()
+  if (e.repeat || center.value || picking.value || visibleOverlay(action === 'picker')) return
+  if (action === 'picker') picking.value = true
+  else if (action === 'settings' && ready.value && settingsReady.value) showPreferences.value = true
+  else if (action === 'ops') center.value = true
+  else if (!sessions.active || sessions.active.fileManager) return
+  else if (action === 'history') openHistory()
+  else if (action === 'compose') {
+    composing.value = !composing.value
+    if (!composing.value) void nextTick(() => current()?.focus())
+  } else if (action === 'search') void toggleSearch()
+  else if (action === 'copy') current()?.copySelection()
+  else if (action === 'paste') void current()?.clipboardPaste()
+}
+function keydown(e: KeyboardEvent) {
+  if (
+    isLocked.value ||
+    center.value ||
+    picking.value ||
+    e.isComposing ||
+    document.querySelector('dialog[open]')
+  )
+    return
+  if (paste.value && e.key === 'Escape') {
+    approve(false)
+    return
+  }
+  if (e.key === 'Escape' && searching.value) void toggleSearch()
+}
+window.addEventListener('keydown', shortcut, true)
+window.addEventListener('keydown', keydown)
+onUnmounted(() => {
+  clearTimeout(timer)
+  window.removeEventListener('keydown', shortcut, true)
+  window.removeEventListener('keydown', keydown)
+})
+watch(
+  () => sessions.active?.connectionId,
+  async () => {
+    searching.value = false
+    query.value = ''
+    findStatus.value = ''
+    paste.value = undefined
+    await nextTick()
+    document.querySelector('.tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    document.querySelector('.session-row.chosen')?.scrollIntoView({ block: 'nearest' })
+  },
+)
+async function refreshRestored() {
+  try {
+    await Promise.all([sessions.refresh(), ops.refresh(), sessions.templates()])
+  } catch {
+    toast('配置已恢复，请重启以刷新目录')
+  }
+}
+function refreshOnFocus() {
+  if (isLocked.value || editing.value || visibleOverlay(true)) return
+  void Promise.all([sessions.refresh(), sessions.templates(), sessions.statistics()]).catch(() =>
+    toast('无法刷新会话目录'),
+  )
+}
+window.addEventListener('focus', refreshOnFocus)
+watch(isLocked, (locked) => {
+  if (locked) {
+    paste.value = undefined
+    closeRequest.value = undefined
+    hideTabPreview()
+    composing.value = false
+  }
+})
+onUnmounted(() => window.removeEventListener('focus', refreshOnFocus))
+void sessions.templates().catch(() => toast('会话模板读取失败'))
+void sessions.statistics().catch(() => toast('近期连接记录读取失败'))
+void Promise.all([
+  sessions.refresh(),
+  ops.refresh(),
+  ops.readStartup(),
+  isTauri() ? invoke<string | null>('window_entry') : null,
+])
+  .then(([, , , entry]) => {
+    if (sessions.tabs.length) return
+    if (entry != null) {
+      const profile = sessions.profiles.find((p) => p.id === entry)
+      if (profile) sessions.open({ type: 'ssh', profile }, profile.name, true)
+      else {
+        sessions.open()
+        if (entry) toast('原会话已删除，请重新选择')
+      }
+      return
+    }
+    if (isTauri()) void recovery.check()
+    const boot = ops.items.find((i) => i.id === ops.startup)
+    if (boot?.detail.kind === 'layout') {
+      const count = restoreLayout(boot.detail)
+      if (count < boot.detail.tabs.length) toast('部分会话已删除，已跳过')
+      if (count) return
+    }
+    sessions.open()
+  })
+  .catch(() => {
+    toast('启动布局或会话读取失败')
+    if (!sessions.tabs.length) sessions.open()
+  })
+</script>
+
+<template>
+  <div
+    class="shell"
+    :class="{ compact: !side || fullscreen, fullscreen, translucent: preferences.opacity < 100 }"
+    :style="{
+      zoom: preferences.zoom / 100,
+      '--sidebar-width': sidebarWidth + 'px',
+      width: 10000 / preferences.zoom + 'vw',
+      height: 10000 / preferences.zoom + 'vh',
+    }"
+  >
+    <button v-if="fullscreen" class="leave-full" aria-label="退出全屏" @click="toggleFullscreen">
+      <Shrink :size="14" />
+      F11
+    </button>
+    <aside v-show="side" class="sidebar">
+      <div class="brand flex items-center gap-2.5">
+        <img src="../src-tauri/icons/mark.svg" width="30" height="30" alt="" />
+        TideTerm
+        <small class="text-xs font-normal text-slate-400">1.0.0</small>
+        <button
+          v-if="securityStatus?.enabled"
+          class="icon ml-auto"
+          aria-label="锁定应用"
+          title="锁定应用"
+          @click="lockApplication().catch(() => toast('无法锁定应用'))"
+        >
+          <LockKeyhole :size="16" />
+        </button>
+      </div>
+      <button class="primary wide" @click="edit()">
+        <Plus :size="17" />
+        新建 SSH 连接
+      </button>
+      <button class="ops-entry" :title="'运维中心 · ' + hint('ops')" @click="center = true">
+        <PanelsTopLeft :size="16" />
+        运维中心
+      </button>
+      <button class="ops-entry" @click="showTransfers = true">
+        <ArrowRightLeft :size="16" />
+        传输中心
+      </button>
+      <select
+        class="project-filter"
+        v-if="ops.projects.length"
+        aria-label="项目筛选"
+        v-model="ops.projectId"
+      >
+        <option value="">所有项目</option>
+        <option v-for="p in ops.projects" :key="p.id" :value="p.id">{{ p.name }}</option>
+      </select>
+      <div class="profile-filter">
+        <Search :size="14" />
+        <input v-model="filter" placeholder="搜索会话、地址或分组" />
+      </div>
+      <div v-if="quick.pinned.length || quick.recent.length" class="quick-profiles">
+        <template v-for="section in quickSections" :key="section.key">
+          <details
+            v-if="quick[section.key].length"
+            :open="!workspaceState.closedQuick.includes(section.key)"
+            :data-quick-section="section.key"
+          >
+            <summary
+              @click.prevent="
+                workspace.change({
+                  op: 'quick',
+                  section: section.key,
+                  collapsed: !workspaceState.closedQuick.includes(section.key),
+                })
+              "
+            >
+              <component :is="section.icon" :size="13" />
+              <span>{{ section.label }}</span>
+              <small>{{ quick[section.key].length }}</small>
+            </summary>
+            <div class="quick-list">
+              <button
+                v-for="p in quick[section.key]"
+                :key="p.id"
+                :data-quick-profile="p.id"
+                class="quick-profile"
+                :title="p.name + ' · ' + (p.group || '未分组')"
+                @click="connect(p)"
+                @contextmenu.prevent.stop="openProfileMenu(p, $event.clientX, $event.clientY)"
+                @keydown="profileKey($event, p)"
+              >
+                <Server :size="12" />
+                <span class="truncate">{{ p.name }}</span>
+                <small v-if="openTabs.has(p.id)">{{ openTabs.get(p.id)!.length }}</small>
+              </button>
+            </div>
+          </details>
+        </template>
+      </div>
+      <div class="section-label">
+        我的会话
+        <button
+          class="manage-sessions"
+          @click="library = true"
+          aria-label="会话管理"
+          title="批量整理、查重与恢复"
+        >
+          会话管理
+        </button>
+        <span>
+          {{ ops.project || filter ? filteredProfiles.length + ' / ' : ''
+          }}{{ sessions.profiles.length }}
+        </span>
+      </div>
+      <div class="saved" @dragover="dragOver" @drop.prevent="dropProfile" @dragend="endMove">
+        <div v-if="!groups.length" class="no-saved">
+          {{ filter ? '没有匹配的会话' : '还没有保存的会话' }}
+        </div>
+        <GroupBranch
+          v-for="node in groups"
+          :key="node.path"
+          :node="node"
+          :collapsed="workspaceState.closedGroups"
+          :force-open="!!(filter.trim() || ops.project)"
+          @toggle="(path, collapsed) => workspace.change({ op: 'group', path, collapsed })"
+          v-slot="{ p }"
+        >
+          <div
+            class="profile"
+            :key="p.id"
+            draggable="true"
+            :data-profile="p.id"
+            @dragstart="dragProfile($event, p)"
+            @contextmenu.prevent.stop="openProfileMenu(p, $event.clientX, $event.clientY)"
+            :id="'profile-' + p.id"
+            :class="{ located: p.id === sourceId }"
+          >
+            <button
+              class="flex-1 min-w-0 justify-start!"
+              :title="
+                p.user +
+                '@' +
+                p.host +
+                ':' +
+                p.port +
+                ' · 新建连接' +
+                (p.meta?.note ? ' · ' + p.meta.note : '')
+              "
+              @click="connect(p)"
+              @keydown="profileKey($event, p)"
+            >
+              <Pin v-if="p.meta?.pin" :size="13" color="var(--mint)" />
+              <Star v-else-if="p.favorite" :size="13" color="#f6c774" />
+              <Server v-else :size="13" />
+              <span class="truncate">{{ p.name }}</span>
+              <Environment :profile="p" />
+              <small v-if="expired(p)" style="color: #ffb190">到期</small>
+            </button>
+            <button
+              v-if="openTabs.has(p.id)"
+              class="open-badge"
+              :aria-label="'切换到 ' + p.name + ' 的已打开标签'"
+              :title="'已打开 ' + openTabs.get(p.id)!.length + ' 个标签，点击循环切换'"
+              @click="nav.cycle(openTabs.get(p.id)!, 1)"
+            >
+              <PanelsTopLeft :size="12" />
+              {{ openTabs.get(p.id)!.length }}
+            </button>
+            <div class="profile-actions">
+              <button
+                class="icon tiny"
+                title="切换收藏"
+                @click="
+                  sessions.save({ ...p, favorite: !p.favorite }, p).catch(() => toast('保存失败'))
+                "
+              >
+                <Star />
+              </button>
+              <button
+                class="icon tiny"
+                :title="p.meta?.pin ? '取消置顶' : '置顶'"
+                :aria-label="(p.meta?.pin ? '取消置顶 ' : '置顶 ') + p.name"
+                @click="
+                  sessions
+                    .arrange([changed(p, p.group, { pin: !p.meta?.pin })])
+                    .catch(() => toast('置顶失败'))
+                "
+              >
+                <Pin />
+              </button>
+              <button class="icon tiny" title="编辑" @click="edit(p)"><Pencil /></button>
+              <button class="icon tiny" title="删除" @click="removing = p"><Trash2 /></button>
+            </div>
+          </div>
+        </GroupBranch>
+      </div>
+      <div class="section-label">
+        已打开
+        <span>{{ sessions.tabs.length }}</span>
+      </div>
+      <div class="session-list">
+        <button
+          v-for="(t, i) in sessions.tabs"
+          :key="t.tabId"
+          class="session-row"
+          :class="{ chosen: t.tabId === sessions.activeId }"
+          :title="tabAddress(t) + ' · ' + tabStatus(t) + (tabTitle(t) ? ' · ' + tabTitle(t) : '')"
+          @click="nav.select(t.tabId)"
+        >
+          <small class="tab-number" aria-hidden="true">{{ i + 1 }}</small>
+          <span class="truncate">{{ t.name }}</span>
+          <i class="dot" :class="t.dormant ? 'idle' : t.phase"></i>
+        </button>
+      </div>
+      <ResizeHandle
+        edge="right"
+        label="调整侧栏尺寸"
+        :value="sidebarWidth"
+        :min="180"
+        :max="sidebarLimit"
+        :zoom="preferences.zoom / 100"
+        @preview="previewSize('sidebar', 'width', $event)"
+        @commit="commitSidebar"
+        @cancel="cancelSize('sidebar')"
+      />
+    </aside>
+    <main class="main">
+      <header class="tabs flex items-center">
+        <button class="icon" aria-label="展开或收起侧栏" @click="side = !side">
+          <PanelLeft />
+        </button>
+        <div class="strip" ref="strip" @wheel="nav.wheel" @scroll="hideTabPreview">
+          <div
+            v-for="(t, i) in sessions.tabs"
+            :key="t.tabId"
+            class="tab"
+            :data-tab-id="t.tabId"
+            :style="t.color ? { boxShadow: 'inset 0 3px ' + t.color } : undefined"
+            @contextmenu.prevent="openTabMenu(t)"
+            :class="{
+              active: t.tabId === sessions.activeId,
+              'always-close': preferences.closeButton === 'always',
+              'tab-dragging': dragged === t.tabId,
+              'tab-drop-before': tabDropTarget?.id === t.tabId && tabDropTarget.edge === 'before',
+              'tab-drop-after': tabDropTarget?.id === t.tabId && tabDropTarget.edge === 'after',
+            }"
+          >
+            <button
+              class="tab-label"
+              :aria-label="
+                t.name + ' · ' + tabStatus(t) + (tabLatency(t) ? ' · ' + tabLatency(t) : '')
+              "
+              :aria-describedby="
+                previewTab?.tabId === t.tabId ? 'tab-preview-' + t.tabId : undefined
+              "
+              aria-keyshortcuts="Alt+Shift+ArrowLeft Alt+Shift+ArrowRight"
+              @pointerdown="tabDrag.down(t, $event)"
+              @pointermove="tabDrag.move"
+              @pointerup="tabDrag.up"
+              @pointercancel="tabDrag.lost"
+              @lostpointercapture="tabDrag.lost"
+              @dragstart.prevent
+              @pointerenter="showTabPreview(t, $event)"
+              @pointerleave="hideTabPreview"
+              @focus="showTabPreview(t, $event)"
+              @blur="hideTabPreview"
+              @keydown.esc="cancelTabInteraction"
+              @keydown="tabOrderKey(t, $event)"
+              @click="selectTab(t, $event)"
+            >
+              <i class="dot" :class="t.dormant ? 'idle' : t.phase"></i>
+              <span class="tab-stack">
+                <span class="tab-primary">
+                  <Environment v-if="t.target.type === 'ssh'" :profile="t.target.profile" />
+                  <Pin
+                    v-if="t.pinned"
+                    :size="12"
+                    aria-label="已固定"
+                    class="shrink-0 text-teal-300"
+                  />
+                  <small aria-hidden="true" class="tab-number">{{ i + 1 }}</small>
+                  <b v-if="t.unread" class="text-amber-300" aria-label="有新输出">●</b>
+                  <span class="truncate">{{ t.name }}</span>
+                </span>
+                <small class="tab-state">
+                  <span>{{ tabStatus(t) }}</span>
+                  <span v-if="tabLatency(t)" class="tab-latency">{{ tabLatency(t) }}</span>
+                </small>
+              </span>
+            </button>
+            <button
+              class="icon tiny tab-close"
+              :aria-label="'关闭 ' + t.name"
+              :disabled="t.protected"
+              :title="t.protected ? '此标签已保护，选中后可在顶部解除保护' : '关闭标签'"
+              @pointerdown.stop
+              @dragstart.prevent.stop
+              @click.stop="requestClose(t)"
+            >
+              <LockKeyhole v-if="t.protected" class="text-amber-300" />
+              <X v-else />
+            </button>
+          </div>
+        </div>
+        <button
+          v-if="previous && sessions.tabs.some((t) => t.tabId === previous)"
+          class="icon"
+          aria-label="切换到上一个标签"
+          title="切换到上一个标签"
+          @click="nav.select(previous)"
+        >
+          <ArrowLeftRight />
+        </button>
+        <button
+          v-if="sessions.closedTabs.length"
+          class="icon"
+          aria-label="重开最近关闭的标签"
+          title="重开最近关闭的标签 · 保持离线"
+          @click="sessions.reopen()"
+        >
+          <Undo2 />
+        </button>
+        <button
+          v-if="sessions.active"
+          class="icon"
+          aria-label="标签管理"
+          title="标签管理 · 也可右键单击标签"
+          @click="openTabMenu(sessions.active)"
+        >
+          <Ellipsis />
+        </button>
+        <button
+          class="tab-list-button"
+          aria-label="切换标签"
+          :aria-keyshortcuts="
+            preferences.keys.picker ? hint('picker').replace('Ctrl', 'Control') : undefined
+          "
+          :title="'搜索已打开的标签  ' + hint('picker') + ' · 前后切换  Ctrl+Tab / Ctrl+Shift+Tab'"
+          @click="picking = true"
+        >
+          <ListFilter :size="16" />
+          {{ sessions.tabs.length }}
+        </button>
+        <select
+          v-if="alternatives.length"
+          class="alternate-account"
+          aria-label="切换登录账号"
+          title="用另一账号打开新标签，保留当前连接"
+          @change="openIdentity"
+        >
+          <option value="">其他账号</option>
+          <option v-for="alt in alternatives" :key="alt.id" :value="alt.id">
+            {{ alt.user }} · {{ alt.name }} {{ alt.meta?.env }}
+          </option>
+        </select>
+        <button
+          v-if="sourceId"
+          class="icon"
+          aria-label="定位已保存会话"
+          title="在左侧会话列表中定位当前标签"
+          @click="locateSource"
+        >
+          <LocateFixed />
+        </button>
+        <button
+          v-if="sessions.active"
+          class="icon"
+          :class="{ on: sessions.active.protected }"
+          :aria-label="sessions.active.protected ? '解除标签保护' : '保护当前标签'"
+          :aria-pressed="!!sessions.active.protected"
+          :title="sessions.active.protected ? '解除当前标签的关闭保护' : '保护当前标签，防止误关'"
+          @click="sessions.active.protected = !sessions.active.protected"
+        >
+          <LockKeyhole v-if="sessions.active.protected" />
+          <LockKeyholeOpen v-else />
+        </button>
+        <button
+          class="icon"
+          :title="'命令历史管理  ' + hint('history')"
+          aria-label="命令历史管理"
+          :disabled="!sessions.active || !!sessions.active?.fileManager"
+          @click="openHistory"
+        >
+          <History />
+        </button>
+        <button
+          class="icon"
+          aria-label="终端设置"
+          :title="'终端设置  ' + hint('settings')"
+          :disabled="!settingsReady || !ready"
+          @click="showPreferences = true"
+        >
+          <Settings2 />
+        </button>
+        <button class="icon" title="稳定性诊断" aria-label="稳定性诊断" @click="healthOpen = true">
+          <Gauge />
+        </button>
+        <label class="shell-select">
+          <SquareTerminal :size="16" />
+          <select aria-label="本地终端" title="启动本地终端" @change="openLocal">
+            <option value="" disabled selected>本地终端</option>
+            <option v-for="(name, key) in shells" :key="key" :value="key">{{ name }}</option>
+          </select>
+          <ChevronDown :size="13" />
+        </label>
+        <button
+          class="icon"
+          aria-label="新建回显标签"
+          title="新建本地回显标签"
+          @click="sessions.open()"
+        >
+          <Plus />
+        </button>
+      </header>
+      <div v-if="sessions.active" class="tools">
+        <i class="dot" :class="sessions.active.dormant ? 'idle' : sessions.active.phase"></i>
+        <span>
+          {{
+            sessions.active.target.type === 'echo' && !sessions.active.dormant
+              ? '本地回显'
+              : tabStatus(sessions.active)
+          }}
+        </span>
+        <span v-if="sessions.active.target.type === 'local'" class="muted">
+          本机 · {{ sessions.active.name }}
+        </span>
+        <span
+          v-if="sessions.active.target.type === 'ssh'"
+          class="muted truncate"
+          :title="tabAddress(sessions.active)"
+        >
+          {{ tabAddress(sessions.active)
+          }}{{ sessions.active.target.profile.jumpId ? ' · 经跳板机' : '' }}
+        </span>
+        <Environment
+          v-if="sessions.active.target.type === 'ssh'"
+          :profile="sessions.active.target.profile"
+        />
+        <strong
+          v-if="isReadOnly(sessions.active.target)"
+          class="text-amber-300"
+          title="当前 SSH 连接仅允许浏览与下载"
+        >
+          只读保护
+        </strong>
+        <span class="muted">{{ sessions.active.reason }}</span>
+        <span v-if="sessions.active.recovery" class="muted recovery-status" role="status">
+          {{ recoveryLabel(sessions.active.recovery, now) }}
+        </span>
+        <button
+          v-if="
+            sessions.active.phase === 'offline' &&
+            ['scheduled', 'waiting-network'].includes(sessions.active.recovery?.state || '')
+          "
+          class="icon"
+          title="暂停此标签的自动重连"
+          aria-label="暂停自动重连"
+          @click="reconnectQueue.pause(sessions.activeId)"
+        >
+          <Pause />
+        </button>
+        <button
+          v-else-if="
+            sessions.active.phase === 'offline' &&
+            sessions.active.recovery?.state === 'paused' &&
+            preferences.autoReconnect
+          "
+          class="icon"
+          title="恢复此标签的自动重连"
+          aria-label="恢复自动重连"
+          @click="reconnectQueue.resume(sessions.activeId)"
+        >
+          <Play />
+        </button>
+        <div class="grow"></div>
+        <button
+          v-if="toolVisible('integration') && sessions.active.target.type !== 'echo'"
+          class="icon"
+          :class="{ on: sessions.active.shellReady }"
+          title="可选 Shell 集成 · 命令块与退出码"
+          aria-label="Shell 集成"
+          :disabled="sessions.active.phase !== 'online'"
+          @click="current()?.integration()"
+        >
+          <SquareTerminal />
+        </button>
+        <button
+          v-if="toolVisible('blocks') && (sessions.active.shellReady || sessions.active.lastResult)"
+          class="icon"
+          title="命令块"
+          aria-label="查看命令块"
+          @click="current()?.showBlocks()"
+        >
+          <ListTree />
+        </button>
+        <button
+          v-if="toolVisible('tunnel') && sessions.active.target.type === 'ssh'"
+          class="icon"
+          :disabled="sessions.active.phase !== 'online'"
+          :class="{ on: sessions.active.forward }"
+          aria-label="SSH 隧道"
+          :title="
+            sessions.active.forward
+              ? '本地端口 ' + sessions.active.forward.local + ' 正在监听'
+              : 'SSH 隧道 · 本地端口转发'
+          "
+          @click="tunnelId = sessions.active.connectionId"
+        >
+          <Cable />
+        </button>
+        <button
+          v-if="toolVisible('monitor') && sessions.active.target.type === 'ssh'"
+          :disabled="sessions.active.phase !== 'online'"
+          class="icon"
+          :class="{ on: monitorId === sessions.active.connectionId }"
+          aria-label="系统监控"
+          title="Linux 系统监控 · 每 3 秒读取 CPU、内存、磁盘和网络"
+          @click="
+            monitorId =
+              monitorId === sessions.active.connectionId ? '' : sessions.active.connectionId
+          "
+        >
+          <Activity />
+        </button>
+        <button
+          v-if="toolVisible('highlight')"
+          class="icon"
+          :class="{ on: sessions.active.highlight }"
+          title="日志高亮 · 错误、警告、成功"
+          aria-label="日志高亮"
+          :aria-pressed="!!sessions.active.highlight"
+          @click="sessions.active.highlight = !sessions.active.highlight"
+        >
+          <Highlighter />
+        </button>
+        <button
+          v-if="toolVisible('privacy') && !sessions.active.dormant"
+          class="icon"
+          :class="{ on: sessions.active.masked }"
+          :aria-label="sessions.active.masked ? '显示终端内容' : '遮罩终端内容'"
+          :aria-pressed="!!sessions.active.masked"
+          :title="sessions.active.masked ? '显示终端内容' : '遮罩终端内容'"
+          @click="sessions.active.masked = !sessions.active.masked"
+        >
+          <Eye v-if="sessions.active.masked" />
+          <EyeOff v-else />
+        </button>
+        <button
+          v-if="toolVisible('composer')"
+          class="icon"
+          :class="{ on: composing }"
+          :title="'命令栏 · 同步输入  ' + hint('compose')"
+          aria-label="命令栏"
+          @click="composing = !composing"
+        >
+          <Keyboard />
+        </button>
+        <button
+          v-if="toolVisible('quickCommands')"
+          class="icon"
+          :class="{ on: snippetsDocked || snippetsDialog }"
+          aria-label="快捷命令面板"
+          title="独立打开快捷命令"
+          @click="openSnippets"
+        >
+          <Bookmark />
+        </button>
+        <button
+          v-if="toolVisible('vertical')"
+          class="icon"
+          :class="{ on: split && axis === 'vertical' }"
+          title="垂直分屏 · 左右布局"
+          aria-label="垂直分屏"
+          @click="arrange('vertical')"
+        >
+          <Columns2 />
+        </button>
+        <button
+          v-if="toolVisible('horizontal')"
+          class="icon"
+          :class="{ on: split && axis === 'horizontal' }"
+          title="水平分屏 · 上下布局"
+          aria-label="水平分屏"
+          @click="arrange('horizontal')"
+        >
+          <Rows2 />
+        </button>
+        <button
+          v-if="toolVisible('customSplit')"
+          class="icon"
+          title="选择 2 至 4 个标签"
+          aria-label="自定义分屏"
+          @click="customSplit = true"
+        >
+          <PanelsLeftBottom />
+        </button>
+        <button
+          v-if="toolVisible('grid')"
+          class="icon"
+          title="四宫格 · 不足四项时补充本地回显"
+          aria-label="四宫格"
+          @click="view.grid"
+        >
+          <LayoutGrid />
+        </button>
+        <button
+          v-if="toolVisible('syncScroll') && divided"
+          class="icon"
+          :class="{ on: linked }"
+          :aria-pressed="linked"
+          title="按滚动位置同步，输入保持独立"
+          aria-label="同步滚动"
+          @click="linked = !linked"
+        >
+          <Link2 />
+        </button>
+        <button
+          v-if="toolVisible('fullscreen')"
+          class="icon"
+          title="全屏 F11"
+          aria-label="全屏"
+          @click="toggleFullscreen"
+        >
+          <Fullscreen />
+        </button>
+        <button
+          v-if="split"
+          class="icon"
+          :title="zoomed ? '还原分屏' : '放大当前分屏'"
+          :aria-label="zoomed ? '还原分屏' : '放大当前分屏'"
+          @click="zoomPane"
+        >
+          <Shrink v-if="zoomed" />
+          <Expand v-else />
+        </button>
+        <button v-if="split" class="icon" title="退出分屏" aria-label="退出分屏" @click="exit">
+          <Maximize2 />
+        </button>
+        <span class="rule"></span>
+        <button
+          v-if="toolVisible('files') && sessions.active.target.type === 'ssh'"
+          :disabled="sessions.active.phase !== 'online'"
+          class="icon"
+          title="远程文件"
+          aria-label="远程文件"
+          @click="toggleFiles(sessions.active)"
+        >
+          <FolderOpen />
+        </button>
+        <button
+          v-if="toolVisible('reconnect')"
+          class="icon"
+          title="重新连接"
+          aria-label="重新连接"
+          :disabled="sessions.active.phase === 'closing'"
+          @click="reconnect(sessions.active)"
+        >
+          <RotateCcw />
+        </button>
+        <button
+          v-if="toolVisible('search')"
+          class="icon"
+          aria-label="查找内容"
+          :title="'查找内容  ' + hint('search')"
+          @click="toggleSearch"
+        >
+          <Search />
+        </button>
+        <button
+          v-if="toolVisible('clear')"
+          class="icon"
+          aria-label="清除滚动历史"
+          title="清除滚动历史"
+          @click="current()?.clear()"
+        >
+          <Eraser />
+        </button>
+        <div class="rule"></div>
+        <button
+          v-if="toolVisible('font')"
+          class="icon"
+          aria-label="缩小字号"
+          @click="fontSize = Math.max(11, fontSize - 1)"
+        >
+          <Minus />
+        </button>
+        <button v-if="toolVisible('font')" class="size" title="重置字号" @click="fontSize = 15">
+          {{ fontSize }}
+        </button>
+        <button
+          v-if="toolVisible('font')"
+          class="icon"
+          aria-label="放大字号"
+          @click="fontSize = Math.min(26, fontSize + 1)"
+        >
+          <Plus />
+        </button>
+      </div>
+      <Metrics
+        v-if="
+          sessions.active &&
+          sessions.active.phase === 'online' &&
+          monitorId === sessions.active.connectionId
+        "
+        :key="monitorId"
+        :id="{ tabId: sessions.active.tabId, connectionId: monitorId }"
+        @close="monitorId = ''"
+      />
+      <div
+        ref="workArea"
+        class="workspace dock-grid"
+        :style="{
+          gridTemplateColumns:
+            displayLayout.sizes.left + 'px minmax(0, 1fr) ' + displayLayout.sizes.right + 'px',
+          gridTemplateRows: 'minmax(0, 1fr) ' + displayLayout.sizes.bottom + 'px',
+        }"
+      >
+        <div
+          class="terminal-area"
+          :inert="!!sessions.active?.fileManager"
+          :class="divided ? ['divided', axis] : []"
+          :style="{ '--ratio': ratio + '%', '--secondary': secondary + '%' }"
+        >
+          <div
+            v-for="tab in sessions.tabs.filter((t) => t.dormant)"
+            :key="tab.tabId"
+            v-show="displayed(tab)"
+            :style="divided ? view.cell(tab.tabId) : undefined"
+            class="pane dormant"
+            :class="{
+              first: slots[0] === tab.tabId,
+              second: slots[1] === tab.tabId,
+              selected: sessions.activeId === tab.tabId,
+            }"
+            @pointerdown.capture="sessions.activeId = tab.tabId"
+          >
+            <Monitor :size="24" />
+            <b>{{ tab.name }}</b>
+            <Environment v-if="tab.target.type === 'ssh'" :profile="tab.target.profile" />
+            <span v-if="tab.target.type === 'ssh'">
+              {{ tab.target.profile.user }}@{{ tab.target.profile.host }}:{{
+                tab.target.profile.port
+              }}
+            </span>
+            <small>已恢复布局 · 尚未连接</small>
+            <button class="primary" @click="reconnect(tab)">
+              {{ tab.target.type === 'ssh' ? '连接会话' : '启动终端' }}
+            </button>
+          </div>
+          <Pane
+            v-for="tab in sessions.tabs.filter((t) => !t.dormant)"
+            :key="tab.connectionId"
+            v-show="displayed(tab)"
+            :style="divided ? view.cell(tab.tabId) : undefined"
+            :visible="displayed(tab)"
+            :split="divided"
+            :index="sessions.tabs.indexOf(tab) + 1"
+            :class="{
+              first: slots[0] === tab.tabId,
+              second: slots[1] === tab.tabId,
+              selected: sessions.activeId === tab.tabId,
+            }"
+            @pointerdown.capture="sessions.activeId = tab.tabId"
+            @focusin="sessions.activeId = tab.tabId"
+            :ref="bindGeneration(panes, tab.connectionId)"
+            :tab="tab"
+            :active="tab.tabId === sessions.activeId"
+            :font-size="fontSize"
+            :preferences="preferences"
+            :accelerate="accelerated"
+            @fallback="accelerated = false"
+            :inert="
+              Boolean(
+                paste ||
+                editing ||
+                removing ||
+                documentOpen ||
+                tunnelId === sessions.active?.connectionId,
+              )
+            "
+            @notify="toast"
+            @connection-state="
+              (generation, phase, retry) => connectionState(tab, generation, phase, retry)
+            "
+            @paste="preview(tab, $event)"
+            @search="toggleSearch"
+            @scroll-ratio="syncScroll"
+            @matches="findStatus = $event"
+            @fill="fillCommand"
+            @locate="locateLink(tab, $event)"
+          />
+          <div
+            v-if="divided"
+            class="divider"
+            role="separator"
+            aria-label="调整分屏比例"
+            :aria-orientation="axis"
+            tabindex="0"
+            @pointerdown="($event.currentTarget as HTMLElement).setPointerCapture($event.pointerId)"
+            @pointermove="drag"
+            @dblclick="ratio = 50"
+            @keydown.up.prevent="ratio = Math.max(25, ratio - 5)"
+            @keydown.down.prevent="ratio = Math.min(75, ratio + 5)"
+            @keydown.left.prevent="ratio = Math.max(25, ratio - 5)"
+            @keydown.right.prevent="ratio = Math.min(75, ratio + 5)"
+          ></div>
+          <div
+            v-if="divided && slots.length >= 3"
+            class="cross-divider"
+            :class="{ partial: slots.length === 3 }"
+            role="separator"
+            aria-label="调整副分屏比例"
+            :aria-orientation="axis === 'vertical' ? 'horizontal' : 'vertical'"
+            tabindex="0"
+            @pointerdown="($event.currentTarget as HTMLElement).setPointerCapture($event.pointerId)"
+            @pointermove="drag"
+            @dblclick="secondary = 50"
+            @keydown.up.prevent="secondary = Math.max(25, secondary - 5)"
+            @keydown.down.prevent="secondary = Math.min(75, secondary + 5)"
+            @keydown.left.prevent="secondary = Math.max(25, secondary - 5)"
+            @keydown.right.prevent="secondary = Math.min(75, secondary + 5)"
+          ></div>
+          <div v-if="paste" class="veil" @keydown.esc="approve(false)">
+            <div class="panel">
+              <h2>
+                {{
+                  /[\r\n]/.test(paste.text)
+                    ? '确认多行粘贴'
+                    : /[\x00-\x1f\x7f]/.test(paste.text)
+                      ? '确认控制字符粘贴'
+                      : '确认生产环境粘贴'
+                }}
+              </h2>
+              <div class="endpoint">
+                目标 · {{ paste.name }}
+                <Environment
+                  v-if="sessions.active?.target.type === 'ssh'"
+                  :profile="sessions.active.target.profile"
+                />
+              </div>
+              <div v-if="sessions.active?.target.type === 'ssh'" class="endpoint">
+                {{ sessions.active.target.profile.user }}@{{
+                  sessions.active.target.profile.host
+                }}:{{ sessions.active.target.profile.port }}
+              </div>
+              <pre class="detail"
+                >{{ paste.text.slice(0, 4096)
+                }}{{ paste.text.length > 4096 ? '…（预览已截断）' : '' }}</pre>
+              <p>共 {{ paste.text.length }} 个字符。换行或控制字符可能立即执行命令。</p>
+              <div class="actions">
+                <button ref="cancelPaste" class="ghost" @click="approve(false)">取消</button>
+                <button class="primary" @click="approve(true)">确认粘贴</button>
+              </div>
+            </div>
+          </div>
+          <div class="empty" v-if="!sessions.active">
+            <img src="../src-tauri/icons/mark.svg" width="52" alt="" />
+            <b>TideTerm</b>
+            <button class="primary" @click="sessions.open()">
+              <Plus :size="16" />
+              打开本地回显
+            </button>
+          </div>
+          <div v-if="searching" class="search-box">
+            <input
+              ref="findBox"
+              v-model="query"
+              placeholder="查找终端内容"
+              aria-label="查找终端内容"
+              maxlength="512"
+              @keydown.enter="!$event.isComposing && find($event.shiftKey)"
+            />
+            <button
+              v-for="[key, label, name] in findFlags"
+              :key="key"
+              :aria-label="name"
+              :title="name"
+              :aria-pressed="findOptions[key]"
+              class="flag"
+              @click="flipFlag(key)"
+            >
+              {{ label }}
+            </button>
+            <button
+              class="flag"
+              aria-label="跨标签查找"
+              :aria-pressed="!!allResults"
+              title="查找全部标签的普通缓冲区，再次点击取消"
+              :disabled="!query"
+              @click="searchTabs"
+            >
+              全部标签
+            </button>
+            <div v-if="allResults" class="found-tabs">
+              <p v-if="searchError" role="alert">{{ searchError }}</p>
+              <p v-else>
+                {{ scanning ? '正在查找…' : allResults.length + ' 个匹配标签' }} · 普通终端文本
+              </p>
+              <button
+                v-for="match in allResults"
+                :key="match.connection"
+                @click="jumpMatch(match.tab, match.connection)"
+              >
+                {{ match.label }}
+              </button>
+            </div>
+            <span role="status" aria-label="查找结果" v-if="findStatus">{{ findStatus }}</span>
+            <button class="icon" title="上一项" @click="find(true)"><ChevronUp /></button>
+            <button class="icon" title="下一项" @click="find()"><ChevronDown /></button>
+            <button class="icon" title="关闭查找" @click="toggleSearch"><X /></button>
+          </div>
+        </div>
+        <DockFrame
+          v-if="historyDocked"
+          v-bind="dockProperties('history')"
+          :inert="!!sessions.active?.fileManager"
+          @select="focusDock"
+          @dock="changeDockSide"
+          @preview="previewSize"
+          @commit="commitSize"
+          @cancel="cancelSize"
+        >
+          <HistoryCenter
+            v-if="sessions.active"
+            :key="sessions.active.connectionId"
+            docked
+            @close="closeHistory"
+            @fill="fillCommand"
+          />
+          <div v-else class="dock-empty">
+            打开终端标签后查看命令历史。
+            <button class="ghost" @click="closeHistory">关闭</button>
+          </div>
+        </DockFrame>
+        <DockFrame
+          v-if="snippetsDocked"
+          v-bind="dockProperties('snippets')"
+          :inert="!!sessions.active?.fileManager"
+          @select="focusDock"
+          @dock="changeDockSide"
+          @preview="previewSize"
+          @commit="commitSize"
+          @cancel="cancelSize"
+        >
+          <Snippets
+            docked
+            :context="sessions.active?.connectionId"
+            :items="snippetItems"
+            :draft="composer?.draft || ''"
+            :refresh="refreshSnippets"
+            @close="closeSnippets"
+            @insert="fillCommand"
+            @preview="previewSnippet"
+          />
+        </DockFrame>
+        <template v-for="t in sessions.tabs" :key="t.connectionId">
+          <DockFrame
+            v-if="filePanels.has(t.tabId) && t.phase === 'online'"
+            v-bind="dockProperties('files')"
+            :full="!!t.fileManager"
+            :visible="
+              t.tabId === sessions.activeId && (!!t.fileManager || dockProperties('files').visible)
+            "
+            @select="focusDock"
+            @dock="changeDockSide"
+            @preview="previewSize"
+            @commit="commitSize"
+            @cancel="cancelSize"
+          >
+            <Files
+              :tab="t"
+              :active="
+                t.tabId === sessions.activeId &&
+                (!!t.fileManager || dockProperties('files').visible)
+              "
+              :report="report"
+              :ref="bindGeneration(filesByConnection, t.connectionId)"
+              :saved-file="savedFile"
+              :preferences="preferences"
+              @terminal="t === sessions.active && panes.get(t.connectionId)?.paste($event)"
+              @edit="documentOpen = $event"
+              @notify="toast"
+              @close="toggleFiles(t)"
+            />
+          </DockFrame>
+        </template>
+      </div>
+      <HistoryCenter
+        v-if="historyOpen && sessions.active"
+        @close="closeHistory"
+        @fill="fillCommand"
+        @dock="changeDockSide('history', $event)"
+      />
+      <Snippets
+        v-if="snippetsDialog"
+        :items="snippetItems"
+        :context="sessions.active?.connectionId"
+        :draft="composer?.draft || ''"
+        :refresh="refreshSnippets"
+        @close="closeSnippets"
+        @insert="fillCommand"
+        @preview="previewSnippet"
+        @dock="changeDockSide('snippets', $event)"
+      />
+      <Composer
+        ref="composer"
+        v-if="composing && sessions.active"
+        :dispatch="dispatch"
+        :library-open="snippetsDialog"
+        @snippets="openSnippets"
+        @close="composing = false"
+        @notify="toast"
+      />
+      <footer>
+        <button style="color: #ffc178" v-if="isolated" @click="healthOpen = true">
+          原库检查失败 · 当前为隔离库 · 配置恢复
+        </button>
+        <template v-if="recovery.windows.value.length">
+          <button
+            style="color: #ffcf80"
+            :disabled="recovery.busy.value"
+            aria-label="恢复离线布局"
+            title="追加上次异常退出窗口的离线标签，不会自动登录或执行命令"
+            @click="recovery.choose(true)"
+          >
+            异常退出 · 恢复离线布局 ({{ recovery.windows.value[0]?.layout.tabs.length }})
+          </button>
+          <button
+            class="ghost"
+            :disabled="recovery.busy.value"
+            aria-label="忽略异常退出布局"
+            @click="recovery.choose(false)"
+          >
+            忽略
+          </button>
+        </template>
+        <template v-if="statusVisible('name')">
+          <Monitor :size="14" />
+          {{ sessions.active?.name ?? '未连接' }}
+        </template>
+        <span
+          v-if="
+            statusVisible('hints') &&
+            sessions.active?.nativeReady &&
+            preferences.autoComplete &&
+            (preferences.suggestList || preferences.inlineHint)
+          "
+          class="native-status"
+          title="已识别普通 SSH 提示符，可直接输入。终端设置中可调整自动补全。"
+        >
+          自动提示
+        </span>
+        <button
+          v-if="
+            statusVisible('hints') && (sessions.active?.shellReady || sessions.active?.lastResult)
+          "
+          class="shell-status"
+          @click="current()?.showBlocks()"
+        >
+          {{ sessions.active.shellReady ? 'Shell 已集成' : '命令块' }} ·
+          {{ sessions.active.lastResult || '命令块' }}
+        </button>
+        <button
+          v-if="
+            statusVisible('latency') &&
+            sessions.active?.target.type === 'ssh' &&
+            sessions.active.phase === 'online'
+          "
+          aria-label="检测连接"
+          @click="probe"
+          title="检测所有在线 SSH 连接，不会发送终端命令"
+        >
+          {{
+            offline
+              ? '网络不可用'
+              : sessions.active.missed
+                ? '心跳超时'
+                : sessions.active.ping == null
+                  ? '检测连接'
+                  : sessions.active.ping + ' ms'
+          }}
+          · 空闲 {{ Math.max(0, Math.floor((now - (sessions.active.activity || now)) / 1000)) }}s
+        </button>
+        <button
+          v-if="sessions.active?.predictInput"
+          class="predict-toggle"
+          title="带下划线的文字尚未收到服务器确认，点击关闭本次预测回显"
+          aria-label="关闭预测回显"
+          @click="togglePrediction(sessions.active.connectionId)"
+        >
+          <template v-if="sessions.active.predictAuto">
+            {{ sessions.active.predicting ? '自动预显中' : '自动预显 · 等待高延迟' }} ×
+          </template>
+          <template v-else>预显中 ×</template>
+        </button>
+        <span class="grow"></span>
+        <template v-if="sessions.active">
+          <button
+            v-if="statusVisible('renderer')"
+            :disabled="preferences.opacity < 100"
+            aria-label="切换渲染模式"
+            :aria-pressed="accelerated"
+            :title="
+              preferences.opacity < 100 ? '透明背景使用 DOM 渲染' : '切换默认渲染与 WebGL 加速'
+            "
+            @click="accelerated = !accelerated"
+          >
+            {{ sessions.active.renderer || 'DOM' }}
+          </button>
+          <button
+            v-if="
+              statusVisible('scroll') &&
+              sessions.active.target.type === 'ssh' &&
+              !sessions.active.temporary &&
+              sessions.active.phase === 'online'
+            "
+            aria-label="磁盘回滚"
+            :aria-pressed="!!sessions.active.rolling"
+            @click="current()?.showScroll()"
+          >
+            {{ sessions.active.rolling ? '● 正在记录' : '磁盘回滚' }}
+          </button>
+          <button
+            v-if="
+              statusVisible('remoteHints') &&
+              sessions.active.target.type === 'ssh' &&
+              sessions.active.phase === 'online'
+            "
+            aria-label="远程补全"
+            :aria-pressed="!!sessions.active.remoteHints"
+            title="为本次 SSH 连接选择远程补全来源"
+            @click="current()?.showRemote()"
+          >
+            {{ sessions.active.remoteHints ? '● 远程补全' : '远程补全' }}
+          </button>
+          <span v-if="statusVisible('size')" aria-label="终端尺寸">
+            {{ sessions.active.cols }} × {{ sessions.active.rows }}
+          </span>
+          <span v-if="statusVisible('encoding')">UTF-8</span>
+        </template>
+      </footer>
+    </main>
+    <TabPreview v-if="previewTab && hoveredTab" :tab="previewTab" :anchor="hoveredTab.anchor" />
+    <ContextMenu
+      v-if="sessionMenu"
+      :key="sessionMenu.profile.id"
+      label="会话右键菜单"
+      :items="menuEntries"
+      :x="sessionMenu.x"
+      :y="sessionMenu.y"
+      @select="profileAction"
+      @close="sessionMenu = undefined"
+    />
+    <div class="veil" v-if="removing">
+      <div class="panel">
+        <h2>删除会话</h2>
+        <p>
+          将 {{ removing.name }}（{{ removing.user }}@{{ removing.host }}:{{
+            removing.port
+          }}）移入回收站？已保存的凭据会删除，恢复后需要重新登录。已打开的连接不受影响。
+        </p>
+        <div class="actions">
+          <button class="ghost" @click="removing = undefined">取消</button>
+          <NButton type="error" @click="remove">确认删除</NButton>
+        </div>
+      </div>
+    </div>
+    <CloseGuard
+      v-if="closeRequest"
+      :target="closeRequest"
+      :editor="!!documentOpen"
+      :operations="center"
+      :rememberable="rememberableClose"
+      :busy="rememberingClose"
+      @confirm="answerClose(true, $event)"
+      @cancel="answerClose(false)"
+    />
+    <SplitDialog
+      v-if="customSplit"
+      :slots="slots"
+      @cancel="customSplit = false"
+      @apply="chooseSplit"
+    />
+    <TabActions
+      v-if="tabMenu"
+      :tab="tabMenu"
+      @dismiss="dismissMenu"
+      @close-many="closeMany"
+      @detach="detach"
+    />
+    <TransferCenter
+      v-if="showTransfers"
+      :tabs="sessions.tabs"
+      :queue-for="queueFor"
+      @locate="locateTransfer"
+      @close="showTransfers = false"
+    />
+    <Health
+      v-if="healthOpen"
+      @restored="refreshRestored"
+      :active="sessions.active"
+      @predict="togglePrediction"
+      @auto-predict="toggleAutoPrediction"
+      :read="loadMetrics"
+      :tabs="sessions.tabs"
+      :events="delays"
+      @close="healthOpen = false"
+      @probe="probe"
+    />
+    <TabPicker v-if="picking" @select="nav.select" @cancel="picking = false" />
+    <PreferencesDialog
+      v-if="showPreferences"
+      :model="preferences"
+      :size="fontSize"
+      :save="savePreferences"
+      @close="closePreferences"
+      @restore-dock="restoreDockLayout"
+    />
+    <Center v-if="center" @close="center = false" />
+    <RemoteEditor
+      v-if="documentOpen"
+      :doc="documentOpen"
+      @saved="savedFile = uid()"
+      @close="documentOpen = undefined"
+    />
+    <Tunnel
+      v-if="sessions.active?.phase === 'online' && tunnelId === sessions.active.connectionId"
+      :key="tunnelId"
+      :tab="sessions.active"
+      @close="tunnelId = ''"
+    />
+    <Library v-if="library" @close="library = false" @edit="editFromManager" />
+    <Editor v-if="editing" :initial="initial" @cancel="editing = false" @connect="connect" />
+    <aside v-if="interrupted.length" class="transfer-alert" role="status">
+      <div class="flex items-center justify-between">
+        <b>未完成的文件传输</b>
+        <button class="icon" aria-label="关闭传输提醒" @click="interrupted = []"><X /></button>
+      </div>
+      <p v-for="(line, i) in interrupted" :key="i">{{ line }}</p>
+    </aside>
+    <div v-if="notice" class="toast" role="status">{{ notice }}</div>
+  </div>
+</template>

@@ -1,0 +1,233 @@
+.pane.dormant {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--soft);
+  text-align: center;
+}
+.pane.dormant b {
+  color: light-dark(#e9f2ff, #225b83);
+}
+.pane.dormant svg {
+  color: var(--mint);
+}
+.shell-select {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin-left: auto;
+  color: var(--soft);
+}
+.shell-select svg {
+  position: absolute;
+  left: 8px;
+  pointer-events: none;
+}
+.shell-select svg:last-child {
+  left: auto;
+  right: 6px;
+}
+.shell-select select {
+  height: 30px;
+  width: 115px;
+  appearance: none;
+  font-size: 13px;
+  padding: 0 17px 0 30px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: inherit;
+  background: var(--sub);
+  cursor: pointer;
+}
+.shell-select select:hover,
+.shell-select select:focus {
+  border-color: var(--line);
+  color: var(--mint);
+  background: var(--panel);
+}
+.shell-select select option {
+  background: var(--panel);
+  color: light-dark(#e4edf4, #225b83);
+}
+.tools .icon.on,
+.tools .on,
+.on {
+  color: var(--mint);
+  background: light-dark(#173533, #e9f0f6);
+}
+.tools {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tools .icon,
+.tools .rule,
+.tools .size {
+  flex: none;
+}
+.tools > span {
+  white-space: nowrap;
+}
+.terminal-host .xterm-viewport {
+  background-color: var(--viewport-bg, var(--terminal-bg, var(--bg)));
+}
+/* xterm 6 also sets an inline background on the scrollable DOM element.
+   A single pane background supplies the configured alpha without tinting glyphs. */
+.shell.translucent .terminal-host .xterm-scrollable-element {
+  background-color: transparent !important;
+}
+.divided .pane {
+  border: 1px solid var(--line);
+}
+.divided .pane.selected {
+  border-color: light-dark(#3b8d80, #bdcedd);
+}
+.divided .terminal-host {
+  inset: 38px 5px 5px 10px;
+}
+.split-head {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 29px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: start;
+  gap: 10px;
+  background: light-dark(#131d28, #f4f7fa);
+  color: var(--soft);
+  font-size: 12px;
+}
+.selected .split-head {
+  background: light-dark(#19312f, #e9f0f6);
+  color: var(--mint);
+}
+.vertical .pane.first {
+  right: calc(100% - var(--ratio) + 3px);
+}
+.vertical .pane.second {
+  left: calc(var(--ratio) + 3px);
+}
+.horizontal .pane.first {
+  bottom: calc(100% - var(--ratio) + 3px);
+}
+.horizontal .pane.second {
+  top: calc(var(--ratio) + 3px);
+}
+.divider {
+  position: absolute;
+  touch-action: none;
+  background: light-dark(#26313c, #e9f0f6);
+}
+.divider:hover,
+.divider:active {
+  background: var(--mint);
+}
+.vertical .divider {
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  left: calc(var(--ratio) - 3px);
+  cursor: col-resize;
+}
+.horizontal .divider {
+  left: 0;
+  right: 0;
+  height: 6px;
+  top: calc(var(--ratio) - 3px);
+  cursor: row-resize;
+}
+.split-head small {
+  font-variant-numeric: tabular-nums;
+  color: inherit;
+  opacity: 0.78;
+}
+.fullscreen > .sidebar,
+.fullscreen > .main > .tabs,
+.fullscreen > .main > .tools,
+.fullscreen > .main > footer {
+  display: none;
+}
+.leave-full {
+  position: fixed;
+  z-index: 15;
+  right: 20px;
+  top: 4px;
+  padding: 4px 9px;
+  border-radius: 5px;
+  font-size: 11px;
+  background: light-dark(#1d2c38, #e9f0f6);
+  color: var(--mint);
+  opacity: 0.48;
+}
+.leave-full:hover,
+.leave-full:focus {
+  opacity: 1;
+}
+.shell-status {
+  color: var(--mint);
+  padding-left: 10px;
+}
+.tabs {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.found-tabs {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  width: min(380px, 100%);
+  background: light-dark(#131d29, #f4f7fa);
+  padding: 10px;
+  max-height: 37vh;
+  overflow: auto;
+  border: 1px solid light-dark(#354559, #c7d4e1);
+  border-radius: 7px;
+  box-shadow: 0 10px 20px #030a1355;
+}
+.found-tabs p {
+  padding: 6px;
+  color: var(--soft);
+  font-size: 12px;
+}
+.found-tabs button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 7px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.found-tabs button:hover {
+  color: var(--mint);
+  background: light-dark(#203541, #e9f0f6);
+}
+.cross-divider {
+  position: absolute;
+  touch-action: none;
+  background: light-dark(#26313c, #e9f0f6);
+}
+.cross-divider:hover,
+.cross-divider:active {
+  background: var(--mint);
+}
+.vertical .cross-divider {
+  inset: calc(var(--secondary) - 3px) 0 auto 0;
+  height: 6px;
+  cursor: row-resize;
+}
+.vertical .cross-divider.partial {
+  left: var(--ratio);
+}
+.horizontal .cross-divider {
+  inset: 0 auto 0 calc(var(--secondary) - 3px);
+  width: 6px;
+  cursor: col-resize;
+}
+.horizontal .cross-divider.partial {
+  top: var(--ratio);
+}

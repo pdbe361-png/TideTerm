@@ -1,0 +1,113 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { ArrowUpFromLine, ArrowDownToLine, Folder } from 'lucide-vue-next'
+import { fmt } from './browser'
+import type { Job } from './queue'
+const props = defineProps<{
+  plan: { upload: boolean; destination: string; jobs?: Job[]; error?: string }
+  endpoint: string
+}>()
+const emit = defineEmits<{ cancel: []; confirm: [] }>()
+const dialog = ref<HTMLDialogElement>()
+const totals = computed(() =>
+  (props.plan.jobs ?? []).reduce(
+    (acc, t) => {
+      if (t.dir) acc.dirs++
+      else {
+        acc.files++
+        acc.bytes += t.size ?? 0
+      }
+      return acc
+    },
+    { files: 0, dirs: 0, bytes: 0 },
+  ),
+)
+onMounted(() => dialog.value?.showModal())
+</script>
+<template>
+  <dialog
+    ref="dialog"
+    class="panel plan"
+    aria-label="批量传输预览"
+    @cancel.prevent="emit('cancel')"
+  >
+    <h2>
+      <component :is="plan.upload ? ArrowUpFromLine : ArrowDownToLine" :size="18" />
+      {{ plan.upload ? '上传' : '下载' }}预览
+    </h2>
+    <div class="endpoint">{{ endpoint }}</div>
+    <div class="break-all">
+      {{ plan.upload ? '远程目录' : '本地目录' }} · {{ plan.destination }}
+    </div>
+    <p v-if="plan.error" role="alert">{{ plan.error }}</p>
+    <template v-else-if="plan.jobs">
+      <strong>
+        {{ totals.files }} 个文件 · {{ totals.dirs }} 个目录 · {{ fmt(totals.bytes) }}
+      </strong>
+      <div class="manifest">
+        <div v-for="j in plan.jobs" :key="j.remote">
+          <Folder v-if="j.dir" :size="14" />
+          <span>
+            {{ plan.upload ? j.local : j.remote }}
+            <br />
+            <small>→ {{ plan.upload ? j.remote : j.local }}</small>
+          </span>
+          <small v-if="!j.dir">{{ fmt(j.size || 0) }}</small>
+        </div>
+      </div>
+      <p>同名文件会逐项询问。取消预览不会创建目录或写入文件。</p>
+    </template>
+    <p v-else>正在核对路径和统计大小…</p>
+    <div class="actions">
+      <button autofocus class="ghost" @click="emit('cancel')">取消</button>
+      <button
+        class="primary"
+        :disabled="!plan.jobs?.length || !!plan.error"
+        @click="emit('confirm')"
+      >
+        确认加入队列
+      </button>
+    </div>
+  </dialog>
+</template>
+<style scoped>
+.plan {
+  margin: auto;
+  width: min(620px, 89vw);
+  color: light-dark(#d3e0ee, #225b83);
+  max-height: 86vh;
+}
+.plan::backdrop {
+  background: #030913bb;
+}
+h2,
+.manifest > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+h2 svg {
+  color: var(--mint);
+}
+.manifest {
+  overflow: auto;
+  min-height: 50px;
+  background: var(--bg);
+  border-radius: 7px;
+}
+.manifest > div {
+  border-bottom: 1px solid var(--line);
+  padding: 9px 12px;
+}
+.manifest span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+small {
+  color: var(--soft);
+  font-size: 12px;
+}
+[role='alert'] {
+  color: light-dark(#ffc398, #835915);
+}
+</style>

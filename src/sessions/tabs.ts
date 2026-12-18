@@ -1,0 +1,82 @@
+import type { Tab } from './store'
+import { tabStatus } from './navigation'
+export function hasCloseRisk(t: Tab) {
+  return !!(
+    t.pinned ||
+    t.protected ||
+    t.transfer ||
+    t.forward ||
+    t.lastResult === '运行中' ||
+    t.fileQueue?.rows.some((j) => !['cancelled', 'done', 'failed'].includes(j.status))
+  )
+}
+export function retained(t: Tab) {
+  return hasCloseRisk(t) || !!t.fileManager || !['online', 'offline'].includes(t.phase)
+}
+export const candidates = (tabs: Tab[], keep: string) =>
+  tabs.filter((t) => t.tabId !== keep && !retained(t))
+export function closePlan(tabs: Tab[], keep: string) {
+  return candidates(tabs, keep).map((t) => ({
+    tabId: t.tabId,
+    connectionId: t.connectionId,
+    name: t.name,
+    phase: t.phase,
+  }))
+}
+export function orderTab(tabs: Tab[], source: string, target: string) {
+  const a = tabs.findIndex((t) => t.tabId === source),
+    b = tabs.findIndex((t) => t.tabId === target)
+  if (a < 0 || b < 0 || a === b || !!tabs[a].pinned !== !!tabs[b].pinned) return false
+  tabs.splice(b, 0, ...tabs.splice(a, 1))
+  return true
+}
+export function adjacentTab(tabs: Tab[], source: string, step: -1 | 1) {
+  const index = tabs.findIndex((t) => t.tabId === source)
+  if (index < 0) return
+  const neighbor = tabs[index + step]
+  if (neighbor && !!neighbor.pinned === !!tabs[index].pinned) return neighbor
+}
+export function tabLatency(t: Tab) {
+  if (t.dormant || t.phase !== 'online' || t.target.type !== 'ssh') return ''
+  if (t.missed) return '心跳超时'
+  return t.ping != null && Number.isFinite(t.ping) && t.ping >= 0
+    ? Math.round(t.ping) + ' ms'
+    : '待检测'
+}
+export function tabPreviewInfo(t: Tab) {
+  return {
+    name: t.name,
+    type: t.target.type === 'ssh' ? 'SSH' : t.target.type === 'local' ? '本地终端' : '本地回显',
+    status: tabStatus(t),
+    latency: tabLatency(t),
+    dimensions: t.cols && t.rows ? t.cols + ' × ' + t.rows : '',
+    environment: t.target.type === 'ssh' ? t.target.profile.meta?.env || '' : '',
+    protected: !!t.protected,
+    pinned: !!t.pinned,
+    transfer: !!t.transfer,
+    unread: !!t.unread,
+  }
+}
+export function requiresCloseGuard(
+  t: Tab,
+  activeId: string,
+  confirmInactive: boolean,
+  confirmOrdinary = true,
+) {
+  return (
+    hasCloseRisk(t) ||
+    (confirmOrdinary &&
+      ((!t.dormant && t.target.type !== 'echo') || (confirmInactive && t.tabId !== activeId)))
+  )
+}
+export function tabTitle(t: Tab) {
+  return [
+    t.target.type === 'ssh' ? t.target.profile.meta?.env : '',
+    t.cols && t.rows ? t.cols + ' × ' + t.rows : '',
+    t.lastResult,
+    t.transfer ? '正在传输' : '',
+    t.unread ? '有新输出' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}

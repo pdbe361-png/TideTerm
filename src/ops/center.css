@@ -1,0 +1,236 @@
+.ops-center.veil {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(980px, 96vw);
+  height: min(650px, 92vh);
+  border: 1px solid light-dark(#354558, #c7d4e1);
+  display: grid;
+  grid-template-columns: 164px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  place-items: stretch;
+  padding: 0;
+  border-radius: 14px;
+  color: light-dark(#e5ebf4, #225b83);
+  background: light-dark(#101822, #f4f7fa);
+  box-shadow: 0 24px 88px #0009;
+  overflow: hidden;
+  font-size: 13px;
+}
+.ops-center::backdrop {
+  background: #030810ae;
+}
+.op-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 11px;
+  overflow: auto;
+  background: light-dark(#141f2b, #f4f7fa);
+  border-right: 1px solid light-dark(#293746, #c7d4e1);
+}
+.op-nav strong,
+.op-nav button {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 0 12px;
+  min-height: 38px;
+  border-radius: 6px;
+}
+.op-nav strong {
+  font-size: 15px;
+  height: 47px;
+  margin-bottom: 6px;
+}
+.op-nav strong svg,
+.op-item > svg,
+.empty-ops > svg {
+  color: var(--mint);
+}
+.op-nav button {
+  color: light-dark(#aabacb, #33485d);
+}
+.op-nav button:hover,
+.op-item:hover,
+.server-choice:hover {
+  background: light-dark(#1d2b3b, #e9f0f6);
+}
+.op-nav button.selected {
+  background: light-dark(#183c3b, #e9f0f6);
+  color: light-dark(#81f4d2, #14654d);
+}
+.op-detail {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 0 24px 20px;
+  overflow: auto;
+}
+.op-detail > header {
+  height: 64px;
+  flex: none;
+  border-bottom: 1px solid var(--line);
+}
+.op-detail h2 {
+  font-weight: 650;
+  font-size: 18px;
+}
+.op-detail button:not(.icon) {
+  min-height: 30px;
+  flex: none;
+  gap: 6px;
+}
+.op-row,
+.op-item,
+.op-actions,
+.op-detail .check {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.op-detail p,
+.op-detail small,
+.op-detail .hint {
+  color: light-dark(#93a9bf, #33485d);
+  line-height: 1.6;
+}
+.op-detail small {
+  font-size: 12px;
+}
+.op-detail .counter {
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--mint);
+  background: light-dark(#153337, #e9f0f6);
+  border-radius: 5px;
+  padding: 5px 8px;
+}
+.op-detail .field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  color: light-dark(#b4c4d6, #33485d);
+  min-width: 0;
+}
+.op-detail :is(input, textarea, select) {
+  min-width: 0;
+  accent-color: var(--mint);
+  color: light-dark(#e2eaf5, #225b83);
+  font-size: 13px;
+}
+.op-detail textarea,
+.op-detail pre {
+  font:
+    13px/1.6 Consolas,
+    'Microsoft YaHei UI',
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  background: light-dark(#0a1018, #ffffff);
+  padding: 12px;
+  border: 1px solid light-dark(#2b394b, #c7d4e1);
+  border-radius: 7px;
+  user-select: text;
+}
+.op-detail pre {
+  max-height: 31vh;
+  min-height: 45px;
+}
+.op-detail .danger {
+  background: light-dark(#583038, #fbe8e9);
+  border-radius: 6px;
+  padding: 8px 14px;
+  color: light-dark(#ffd5d6, #a9323c);
+}
+.op-detail [role='alert'] {
+  color: light-dark(#ffb5aa, #a9323c);
+}
+.op-detail [role='status'] {
+  color: light-dark(#75dbc0, #14654d);
+}
+.op-detail .hint {
+  padding: 14px;
+}
+.op-list {
+  min-height: 96px;
+  flex: 1;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.op-item,
+.server-choice {
+  padding: 12px 14px;
+  border-bottom: 1px solid light-dark(#263343, #c7d4e1);
+}
+.op-item b,
+.op-detail p {
+  overflow-wrap: anywhere;
+}
+.op-item:last-child,
+.server-choice:last-child {
+  border-bottom: 0;
+}
+.op-actions {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  justify-content: flex-end;
+}
+.server-choice {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 18px minmax(0, 1fr) minmax(15%, auto);
+  gap: 8px;
+  cursor: pointer;
+  padding: 8px 13px;
+}
+.server-choice:has(:checked) {
+  background: light-dark(#163032, #e9f0f6);
+}
+.empty-ops {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 10px;
+}
+.empty-ops b {
+  font-size: 16px;
+}
+.sidebar .ops-entry {
+  margin-top: 9px;
+  min-height: 31px;
+  gap: 10px;
+  justify-content: start;
+  padding: 0 9px;
+  border-radius: 6px;
+  color: light-dark(#a8c3d4, #33485d);
+  background: light-dark(#1d2a39, #e9f0f6);
+  font-size: 13px;
+}
+.sidebar .ops-entry:hover {
+  color: var(--mint);
+}
+.sidebar .project-filter {
+  width: 100%;
+  margin-top: 8px;
+  padding: 5px 7px;
+  font-size: 12px;
+}
+@media (max-height: 620px) {
+  .op-nav button {
+    min-height: 32px;
+  }
+  .op-detail {
+    gap: 9px;
+    padding: 0 16px 12px;
+  }
+  .op-detail > header {
+    height: 48px;
+  }
+}

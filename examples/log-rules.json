@@ -1,0 +1,9 @@
+{
+  "format": "TideTerm/log-rules-1",
+  "name": "订单平台",
+  "rules": [
+    { "contains": "QUEUE_SATURATED", "level": "警告" },
+    { "contains": "订单超时", "level": "错误" },
+    { "contains": "结算完成", "level": "成功" }
+  ]
+}

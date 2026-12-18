@@ -1,0 +1,25 @@
+import { desktop } from './desktop.mjs'
+import { seed, click, ipc } from './ops.mjs'
+import assert from 'node:assert/strict'
+await desktop(async function accounts(p) {
+  const [a] = await seed(p, 1)
+  await click(p, '会话管理')
+  await p.locator('.library .line').first().getByText('复制').click()
+  await click(p, '仅保存')
+  await p.locator('.profile').nth(1).waitFor()
+  await click(p, '会话管理')
+  await p.getByLabel(/只看重复/).check()
+  assert.equal(await p.locator('.library .line').count(), 2)
+  await p.locator('.library .line').first().getByText('新账号').click()
+  const user = p.getByPlaceholder('登录用户')
+  assert.equal(await user.inputValue(), '')
+  await user.fill('alternate')
+  await click(p, '仅保存')
+  await p.locator('.profile').nth(2).waitFor()
+  const rows = await ipc(p, 'profiles')
+  assert.equal(rows[0].id, a.id)
+  assert.equal(new Set(rows.map((t) => t.id)).size, 3)
+  assert.equal(rows[2].remember, false)
+  assert.equal(rows[2].user, 'alternate')
+  console.log('T88 duplicate filter, separate ids and alternate login saved offline OK')
+})

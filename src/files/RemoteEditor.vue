@@ -1,0 +1,607 @@
+<script setup lang="ts">
+import { tokens, foldEnds, difference } from './editor'
+import { onMounted, onBeforeUnmount, ref, computed, watch, nextTick } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
+import { FilePenLine, X } from 'lucide-vue-next'
+import { useSessions } from '../sessions/store'
+import { isReadOnly, type Id } from '../ipc'
+const props = defineProps<{
+  doc: Id & { label: string; path: string; hit?: { offset: number; matched: string; line: number } }
+}>()
+const emit = defineEmits<{ close: []; saved: [] }>()
+const s = useSessions()
+const ready = ref(false),
+  busy = ref(false),
+  message = ref(''),
+  body = ref(''),
+  baseline = ref('')
+const question = ref<'save' | 'drop'>()
+const online = computed(() =>
+  s.tabs.some((t) => t.connectionId === props.doc.connectionId && t.phase === 'online'),
+)
+const readOnly = computed(() => s.tabs.some((t) => t.connectionId === props.doc.connectionId && isReadOnly(t.target)))
+const changed = computed(() => body.value !== baseline.value)
+const backup = ref(false),
+  tools = ref(false),
+  needle = ref(''),
+  replacement = ref(''),
+  comparing = ref(false)
+const input = ref<HTMLTextAreaElement>(),
+  top = ref(0),
+  left = ref(0),
+  folded = ref(new Set<number>())
+const lines = computed(() => body.value.split('\n'))
+const ends = computed(() => foldEnds(lines.value))
+const diff = computed(() => difference(baseline.value, body.value))
+const first = computed(() => Math.max(0, Math.floor(top.value / 22) - 2))
+const indices = computed(() => {
+  const out: number[] = []
+  if (!folded.value.size) {
+    for (let i = first.value; i < Math.min(lines.value.length, first.value + 80); i++) out.push(i)
+  } else {
+    for (let i = 0; i < lines.value.length; i++) {
+      out.push(i)
+      if (folded.value.has(i)) i = ends.value.get(i) ?? i
+    }
+  }
+  return out
+})
+const color = computed(() => body.value.length < 180000 && lines.value.length < 3500)
+function fold(i: number) {
+  if (folded.value.has(i)) folded.value.delete(i)
+  else folded.value.add(i)
+  if (!folded.value.size)
+    void nextTick(() => {
+      if (input.value) input.value.scrollTop = top.value
+    })
+}
+function sync() {
+  top.value = input.value?.scrollTop ?? 0
+  left.value = input.value?.scrollLeft ?? 0
+}
+function find() {
+  if (!needle.value) return
+  const el = input.value
+  if (!el) return
+  let start = body.value.indexOf(needle.value, el.selectionEnd)
+  if (start < 0) start = body.value.indexOf(needle.value)
+  if (start < 0) {
+    message.value = '没有匹配文本'
+    return
+  }
+  message.value = ''
+  el.focus()
+  el.setSelectionRange(start, start + needle.value.length)
+  el.scrollTop = Math.max(0, (body.value.slice(0, start).split('\n').length - 4) * 22)
+}
+function replaceAll() {
+  if (!needle.value || !body.value.includes(needle.value)) {
+    message.value = '没有匹配文本'
+    return
+  }
+  const count = body.value.split(needle.value).length - 1
+  if (body.value.length + count * (replacement.value.length - needle.value.length) > 1048576) {
+    message.value = '替换结果过大'
+    return
+  }
+  body.value = body.value.split(needle.value).join(replacement.value)
+  message.value = '已替换 ' + count + ' 处'
+}
+watch(body, () => folded.value.clear())
+type DocumentData = { text: string; stamp: string; offset?: number; total?: number; next?: number }
+const large = ref(false),
+  page = ref<DocumentData>(),
+  previous = ref<number[]>([]),
+  copyPath = ref('')
+const jump = ref(0),
+  enable = ref(false),
+  draft = ref(false),
+  staleDraft = ref(false)
+const canEdit = computed(
+  () => !readOnly.value && !staleDraft.value && (page.value?.total ?? 0) <= (enable.value ? 128 : 16) * 1024 * 1024,
+)
+async function recover(action: string) {
+  try {
+    const data = await invoke<{ stale: boolean; text?: string } | null>('editor_draft', {
+      id: props.doc,
+      path: props.doc.path,
+      stamp,
+      action,
+    })
+    draft.value = !!data
+    if (data?.text != null) {
+      staleDraft.value = data.stale
+      body.value = data.text.replace(/\r\n?|\n/g, '\n')
+      comparing.value = changed.value
+      message.value = data.stale
+        ? '远程版本已变化，只能复制草稿。'
+        : '已恢复本机草稿，请对比后保存。'
+    }
+  } catch {
+    message.value = '有外部副本正在使用或未完成清理，请关闭记事本后重新启动。'
+  }
+}
+async function enableRange() {
+  enable.value = true
+  await update(false, page.value?.offset)
+  if (message.value) enable.value = false
+}
+async function findAcross() {
+  if (!page.value || !needle.value || changed.value || busy.value) return
+  const el = input.value
+  const selected = body.value.slice(0, el?.selectionEnd || 0)
+  let line = 0
+  const consumed = selected.replace(/\n/g, () => endings[line++] ?? newline)
+  const start = page.value.offset! + new TextEncoder().encode(consumed).length
+  await update(false, start, needle.value)
+  if (message.value) return
+  await nextTick()
+  if (input.value) {
+    input.value.focus()
+    input.value.setSelectionRange(0, needle.value.length)
+  }
+}
+let copyStamp = ''
+async function external(action: string) {
+  if (!online.value || busy.value || changed.value) return
+  busy.value = true
+  try {
+    const res = await invoke<{ path: string; text: string | null }>('external_text', {
+      id: props.doc,
+      path: props.doc.path,
+      action,
+      stamp: action === 'open' ? stamp : copyStamp,
+    })
+    copyPath.value = res.path
+    copyStamp = stamp
+    if (res.text != null) {
+      body.value = res.text.replace(/\r\n?|\n/g, '\n')
+      comparing.value = changed.value
+      message.value = changed.value ? '已载入草稿，请核对差异再保存' : '内容没有变化'
+    }
+  } catch {
+    message.value = '连接、远端版本、权限或本机副本已变化，未回传。'
+  } finally {
+    busy.value = false
+  }
+}
+function discard() {
+  if (copyPath.value)
+    void invoke('external_text', {
+      id: props.doc,
+      path: props.doc.path,
+      action: 'discard',
+      stamp: copyStamp,
+    }).catch(() => {})
+  copyPath.value = ''
+}
+onBeforeUnmount(discard)
+let stamp = '',
+  newline = '\n'
+let endings: string[] = []
+function serialize() {
+  let index = 0
+  return body.value.replace(/\r\n|\r|\n/g, () => endings[index++] ?? newline)
+}
+function close() {
+  if (busy.value) return
+  if (changed.value) question.value = 'drop'
+  else emit('close')
+}
+async function update(saving: boolean, offset?: number, search?: string) {
+  if (busy.value || !online.value || (saving && !canEdit.value)) return
+  const { tabId, connectionId, path } = props.doc
+  busy.value = true
+  question.value = undefined
+  message.value = ''
+  try {
+    const block = offset != null || !!page.value
+    const options = {
+      offset: offset ?? page.value?.offset ?? 0,
+      enable: enable.value,
+      find: search,
+      stamp: saving ? stamp : null,
+      text: saving ? serialize() : null,
+      backup: saving && backup.value,
+    }
+    const data = await invoke<DocumentData>(block ? 'remote_block' : 'remote_text', {
+      options,
+      offset: offset ?? page.value?.offset ?? 0,
+      id: { tabId, connectionId },
+      path,
+      stamp: saving ? stamp : null,
+      text: saving ? serialize() : null,
+      backup: saving && backup.value,
+    })
+    if (block) {
+      if (page.value && offset != null) {
+        if (data.offset === previous.value.at(-1)) previous.value.pop()
+        else if (data.offset !== page.value.offset) previous.value.push(page.value.offset!)
+      }
+      page.value = data
+      jump.value = data.offset ?? 0
+      large.value = false
+      top.value = left.value = 0
+      if (input.value) input.value.scrollTop = input.value.scrollLeft = 0
+    }
+    if (saving) {
+      discard()
+      if (draft.value) await recover('discard')
+    }
+    stamp = data.stamp
+    endings = data.text.match(/\r\n|\r|\n/g) ?? []
+    newline = endings.at(-1) ?? '\n'
+    baseline.value = body.value = data.text.replace(/\r\n|\r/g, '\n')
+    if (!block && !saving) await recover('probe')
+    ready.value = true
+    if (saving) {
+      comparing.value = false
+      message.value = backup.value ? '已保存并校验 · 原内容备份为 ' + path + '.bak' : '已保存并校验'
+      emit('saved')
+    }
+  } catch (e) {
+    const [code, left] = String(e).split('|')
+    if (code === 'large' && !saving && !ready.value) large.value = true
+    const errors: Record<string, string> = {
+      absent: '此位置之后没有匹配文本',
+      findLimit: '已查找 128 MiB，请从更后面的字节继续',
+      range: '位置超出文件范围',
+      exists: '同名备份已存在，未改写原文件。',
+      changed: '远程文件已变化，未覆盖。请复制草稿后重新打开。',
+      special: '只允许编辑普通文件，不能编辑链接或带特殊权限的文件。',
+      large:
+        '整文件编辑仅支持 1 MiB 以内的 UTF-8 文本。较大的文件可分块打开，范围编辑最多 128 MiB，每块写入最多 64 KiB。',
+      binary: '文件包含二进制数据或不是 UTF-8。',
+      unsupported: '服务器不支持原子替换，未覆盖原文件。',
+      mode: '无法保留原权限，已停止替换。',
+      owner: '临时文件属主或组与原文件不同，已停止替换。',
+      verify: '保存后无法校验，请重新核对远程文件。',
+    }
+    message.value =
+      (errors[code] || '操作未完成，请检查连接、权限和远端状态。') +
+      (left ? ' 临时文件 ' + left : '')
+  } finally {
+    busy.value = false
+  }
+}
+onMounted(async () => {
+  const hit = props.doc.hit
+  await update(false)
+  if (hit && large.value) await update(false, hit.offset)
+  await nextTick()
+  const el = input.value
+  el?.focus()
+  if (hit && el && ready.value) {
+    const at = page.value
+      ? 0
+      : body.value
+          .split('\n')
+          .slice(0, hit.line - 1)
+          .reduce((n, line) => n + line.length + 1, 0)
+    const pos = page.value
+      ? body.value.startsWith(hit.matched)
+        ? 0
+        : -1
+      : (lines.value[hit.line - 1]?.indexOf(hit.matched) ?? -1)
+    if (pos < 0) {
+      message.value = '文件内容已变化，未能定位原结果。'
+      return
+    }
+    el.setSelectionRange(at + pos, at + pos + hit.matched.length)
+    el.scrollTop = page.value ? 0 : Math.max(0, (hit.line - 4) * 22)
+    message.value = '定位到第 ' + hit.line + ' 行 · 字节 ' + hit.offset
+  }
+})
+</script>
+<template>
+  <div class="veil" @keydown.esc.stop="question ? (question = undefined) : close()">
+    <div
+      class="panel text-editor"
+      @keydown.ctrl.s.prevent="
+        !busy && ready && changed && online && canEdit && (question = 'save')
+      "
+    >
+      <header class="flex items-center gap-2">
+        <FilePenLine :size="18" />
+        <h2 class="grow">远程编辑 {{ changed ? '· 未保存' : '' }}</h2>
+        <button class="icon" title="关闭编辑器" :disabled="busy" @click="close"><X /></button>
+      </header>
+      <div class="endpoint">{{ doc.label }}　{{ doc.path }}</div>
+      <div v-if="large" class="edit-tools">
+        <button @click="update(false, 0)" :disabled="busy">分块打开</button>
+      </div>
+      <div class="edit-tools" v-if="page">
+        <button
+          :disabled="!previous.length || changed || busy"
+          @click="update(false, previous.at(-1))"
+        >
+          上一块
+        </button>
+        <span>
+          字节 {{ page.offset }} – {{ page.next }} / {{ page.total }} ·
+          {{ busy ? '正在核对' : canEdit ? '按块编辑' : '只读' }}
+        </span>
+        <button
+          :disabled="page.next === page.total || changed || busy"
+          @click="update(false, page.next)"
+        >
+          下一块
+        </button>
+        <input
+          aria-label="定位字节"
+          type="number"
+          min="0"
+          :max="(page.total ?? 0) - 1"
+          v-model.number="jump"
+          class="max-w-28"
+        />
+        <button
+          @click="update(false, jump)"
+          :disabled="busy || changed || !Number.isSafeInteger(jump) || jump < 0"
+        >
+          跳转
+        </button>
+        <button
+          v-if="!readOnly && !canEdit && (page.total ?? 0) <= 128 * 1024 * 1024"
+          @click="enableRange"
+          :disabled="busy"
+        >
+          启用范围编辑
+        </button>
+      </div>
+      <div v-if="draft" class="work-note">
+        上次编辑意外中断，本机有加密草稿。
+        <button :disabled="busy || changed" @click="recover('restore')">恢复外部草稿</button>
+        <button :disabled="busy || changed" @click="recover('discard')">丢弃外部草稿</button>
+      </div>
+      <div class="work-note" v-if="copyPath">
+        本机临时副本 ·
+        <code>{{ copyPath }}</code>
+        。在记事本中保存并关闭，再载入草稿。关闭本编辑器时将清理副本。
+      </div>
+      <template v-if="ready">
+        <div class="edit-tools">
+          <button
+            v-if="!page && !copyPath && !draft"
+            :disabled="busy || !!question || changed || !online"
+            title="在临时目录创建明文副本并用系统记事本打开"
+            @click="external('open')"
+          >
+            记事本编辑副本
+          </button>
+          <button
+            v-else-if="copyPath"
+            :disabled="busy || !!question || changed || !online"
+            @click="external('pull')"
+          >
+            载入外部修改
+          </button>
+          <button
+            :disabled="busy || !!question || comparing || !!folded.size"
+            @click="tools = !tools"
+          >
+            查找替换
+          </button>
+          <button :disabled="!changed || !!question" @click="comparing = !comparing">
+            {{ comparing ? '返回编辑' : '对比改动' }}
+          </button>
+          <button v-if="folded.size" @click="folded.clear()">展开全部</button>
+          <small v-if="folded.size">折叠预览 · 展开后可编辑</small>
+          <label class="ml-auto">
+            <input type="checkbox" v-model="backup" :disabled="busy || !!question" />
+            保存前备份 .bak
+          </label>
+        </div>
+        <div class="edit-tools" v-if="tools && !question && !comparing && !folded.size">
+          <input aria-label="查找文字" placeholder="查找" v-model="needle" @keydown.enter="find" />
+          <input aria-label="替换文字" placeholder="替换为" v-model="replacement" />
+          <button @click="find">查找下一处</button>
+          <button v-if="page" :disabled="busy || changed || !needle" @click="findAcross">
+            跨块查找
+          </button>
+          <button :disabled="busy || !online || !canEdit" @click="replaceAll">全部替换</button>
+        </div>
+        <div v-if="comparing" class="difference">
+          <p>
+            从第 {{ diff.line }} 行开始 · 原文 {{ diff.removed.length }} 行 · 新内容
+            {{ diff.added.length }} 行
+          </p>
+          <pre class="text-rose-300">{{ diff.removed.map((s) => '− ' + s).join('\n') }}</pre>
+          <pre class="text-emerald-300">{{ diff.added.map((s) => '+ ' + s).join('\n') }}</pre>
+        </div>
+        <div v-else class="codebox" :class="{ folding: folded.size }">
+          <div
+            class="layer"
+            :style="{ transform: folded.size ? '' : 'translateY(' + (first * 22 - top) + 'px)' }"
+          >
+            <div v-for="i in indices" :key="i" class="code-row">
+              <button
+                tabindex="-1"
+                :aria-label="
+                  '第 ' + (i + 1) + ' 行' + (ends.has(i) ? (folded.has(i) ? ' 展开' : ' 折叠') : '')
+                "
+                :disabled="!color || !ends.has(i)"
+                @click="fold(i)"
+              >
+                {{ i + 1 }} {{ color && ends.has(i) ? (folded.has(i) ? '▸' : '▾') : '' }}
+              </button>
+              <pre
+                v-if="color"
+                :style="{ transform: folded.size ? '' : 'translateX(' + -left + 'px)' }"
+              ><span v-for="(t,k) in tokens(lines[i])" :key="k" :class="t.kind">{{t.text}}</span>{{folded.has(i)?' …':''}}</pre>
+            </div>
+          </div>
+          <textarea
+            v-show="!folded.size"
+            ref="input"
+            aria-label="远程文本"
+            v-model="body"
+            :readonly="busy || !online || !!question || !canEdit"
+            spellcheck="false"
+            wrap="off"
+            :class="{ paint: color }"
+            @scroll="sync"
+          />
+        </div>
+      </template>
+      <p v-if="!online">连接已断开，可复制草稿。重新连接后请重新打开文件。</p>
+      <p role="status" v-if="message || busy">{{ busy ? '正在处理…' : message }}</p>
+      <div class="actions" v-if="question">
+        <p class="grow">
+          {{ question === 'save' ? '重新校验内容并替换远程文件？' : '关闭后将丢失未保存的内容。' }}
+        </p>
+        <button class="ghost" @click="question = undefined">取消</button>
+        <button v-if="question === 'save'" class="primary" @click="update(true)">确认保存</button>
+        <button v-else class="primary" @click="emit('close')">放弃修改</button>
+      </div>
+      <div class="actions" v-else>
+        <p class="grow">UTF-8 · {{ page ? '分块模式' : '最多 1 MiB' }}</p>
+        <button class="ghost" :disabled="busy" @click="close">关闭</button>
+        <button
+          class="primary"
+          :disabled="busy || !changed || !ready || !online || !canEdit"
+          @click="question = 'save'"
+        >
+          保存到服务器
+        </button>
+      </div>
+    </div>
+  </div>
+</template>
+<style scoped>
+.work-note {
+  font-size: 12px;
+  color: light-dark(#edc686, #835915);
+  overflow-wrap: anywhere;
+  margin: 5px 0;
+}
+
+.text-editor {
+  width: min(920px, 94%);
+}
+.text-editor {
+  max-height: 94vh;
+  overflow: auto;
+  gap: 12px;
+}
+.text-editor .codebox,
+.text-editor .difference {
+  min-height: 100px;
+}
+.edit-tools label {
+  flex-direction: row;
+  align-items: center;
+}
+.edit-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 7px 0;
+  color: light-dark(#9ee6da, #14654d);
+  font-size: 13px;
+}
+.edit-tools input:not([type='checkbox']) {
+  flex: 1;
+  min-width: 0;
+}
+.edit-tools input[type='checkbox'] {
+  width: 14px;
+  vertical-align: middle;
+  accent-color: var(--mint);
+}
+.edit-tools button {
+  white-space: nowrap;
+}
+.codebox,
+.difference {
+  position: relative;
+  height: 48vh;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: light-dark(#0b121c, #ffffff);
+}
+.difference,
+.folding {
+  overflow: auto;
+}
+.difference {
+  padding: 14px;
+}
+.difference pre {
+  margin: 10px 0;
+  white-space: pre-wrap;
+}
+.layer {
+  padding: 10px 0;
+  pointer-events: none;
+}
+.code-row {
+  position: relative;
+  height: 22px;
+  display: flex;
+}
+.code-row button {
+  flex: none;
+  width: 68px;
+  font:
+    12px/22px Consolas,
+    monospace;
+  color: light-dark(#8fb1c9, #33485d);
+  background: light-dark(#101b28, #f4f7fa);
+  justify-content: end;
+  padding-right: 8px;
+  pointer-events: auto;
+  z-index: 1;
+}
+.code-row button:not(:disabled) {
+  color: var(--mint);
+}
+.code-row pre,
+.codebox textarea {
+  padding: 0;
+  margin: 0;
+  white-space: pre;
+  tab-size: 4;
+  font:
+    14px/22px Consolas,
+    monospace;
+  font-variant-ligatures: none;
+}
+.codebox textarea {
+  position: absolute;
+  inset: 0 0 0 68px;
+  height: 100%;
+  width: calc(100% - 68px);
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  resize: none;
+  padding: 10px;
+  color: light-dark(#c9d9eb, #225b83);
+  caret-color: light-dark(#a0fff1, #225b83);
+}
+.codebox textarea.paint {
+  color: transparent;
+}
+.codebox textarea::selection {
+  background: #5891c26e;
+}
+.code-row pre {
+  padding-left: 10px;
+  color: light-dark(#c9d9eb, #225b83);
+}
+.keyword {
+  color: light-dark(#c8a4ff, #225b83);
+}
+.comment {
+  color: light-dark(#7895a3, #526579);
+}
+.string {
+  color: light-dark(#9bd3ac, #14654d);
+}
+.numeric {
+  color: light-dark(#ffbc8a, #835915);
+}
+</style>
