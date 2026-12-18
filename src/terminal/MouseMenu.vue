@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText } from '../i18n'
 import { onMounted, ref } from 'vue'
 import { Copy, ClipboardPaste, TextSelect, Eraser, Search } from 'lucide-vue-next'
 const props = defineProps<{ x: number; y: number; selected: boolean; online: boolean }>()
@@ -14,31 +15,31 @@ onMounted(() => {
 <template>
   <dialog
     ref="box"
-    aria-label="终端右键菜单"
+    :aria-label="uiText('终端右键菜单')"
     @click.self="emit('close')"
     @contextmenu.prevent="emit('close')"
     @cancel.prevent="emit('close')"
   >
     <button :disabled="!selected" @click="emit('copy')">
       <Copy />
-      复制选区
+      {{ uiText('复制选区') }}
     </button>
     <button :disabled="!online" @click="emit('paste')">
       <ClipboardPaste />
-      粘贴
+      {{ uiText('粘贴') }}
     </button>
     <button @click="emit('select')">
       <TextSelect />
-      全选终端
+      {{ uiText('全选终端') }}
     </button>
     <button @click="emit('search')">
       <Search />
-      查找内容
+      {{ uiText('查找内容') }}
     </button>
     <hr />
     <button @click="emit('clear')">
       <Eraser />
-      清屏
+      {{ uiText('清屏') }}
     </button>
   </dialog>
 </template>

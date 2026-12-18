@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
 import { ref, computed, onMounted } from 'vue'
 import {
   X,
@@ -78,11 +79,16 @@ function choose(index: number) {
 }
 </script>
 <template>
-  <dialog ref="dialog" class="ops-center veil" aria-label="运维中心" @cancel.prevent="close">
+  <dialog
+    ref="dialog"
+    class="ops-center veil"
+    :aria-label="uiText('运维中心')"
+    @cancel.prevent="close"
+  >
     <div class="op-nav">
       <strong>
         <PanelsTopLeft :size="19" />
-        运维中心
+        {{ uiText('运维中心') }}
       </strong>
       <button
         v-for="(v, i) in pages"
@@ -92,17 +98,17 @@ function choose(index: number) {
         @click="choose(i)"
       >
         <component :is="v.icon" :size="16" />
-        {{ v.title }}
+        {{ uiMessage(v.title) }}
       </button>
     </div>
     <section class="op-detail">
       <header class="op-row">
-        <h2 class="grow">{{ view.title }}</h2>
-        <button class="icon" aria-label="关闭运维中心" :disabled="locked" @click="close">
+        <h2 class="grow">{{ uiMessage(view.title) }}</h2>
+        <button class="icon" :aria-label="uiText('关闭运维中心')" :disabled="locked" @click="close">
           <X />
         </button>
       </header>
-      <p v-if="err" role="alert">{{ err }}</p>
+      <p v-if="err" role="alert">{{ uiMessage(err) }}</p>
       <component
         v-else
         :is="view.component"

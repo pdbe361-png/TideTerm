@@ -1,0 +1,254 @@
+[
+  {
+    "source": [
+      "",
+      " · 本批无法保存待执行项，仅保留在当前窗口。请检查会话与文件。"
+    ],
+    "target": [
+      "",
+      " · Pending items could not be saved for this batch. They remain in this window. Check the sessions and files."
+    ]
+  },
+  {
+    "source": [
+      "已恢复 ",
+      " 条会话、更新 ",
+      " 条会话资料。界面偏好重启后生效。"
+    ],
+    "target": [
+      "Restored ",
+      " sessions, update ",
+      " session details. Interface preferences take effect after restart."
+    ]
+  },
+  {
+    "source": [
+      "有 ",
+      " 个目标的历史读取失败，请检查存储状态。"
+    ],
+    "target": [
+      "",
+      " targets' history could not be read. Check storage status."
+    ]
+  },
+  {
+    "source": [
+      "",
+      " 条删除失败，已保留选中状态，请重新核对。"
+    ],
+    "target": [
+      "",
+      " deletions failed. Selection retained for review."
+    ]
+  },
+  {
+    "source": [
+      "队列最多容纳 ",
+      " 项，请清理记录或分批传输"
+    ],
+    "target": [
+      "Queue holds at most ",
+      " items. Clear records or split the transfer."
+    ]
+  },
+  {
+    "source": [
+      "已保存并校验 · 原内容备份为 ",
+      ".bak"
+    ],
+    "target": [
+      "Saved and verified · Original content backed up to ",
+      ".bak"
+    ]
+  },
+  {
+    "source": [
+      "",
+      " · 系统通知不可用，已在窗口内提醒"
+    ],
+    "target": [
+      "",
+      " · Windows notification unavailable, in-app notification shown"
+    ]
+  },
+  {
+    "source": [
+      "唤起快捷键与「",
+      "」冲突，请调整组合。"
+    ],
+    "target": [
+      "Wake shortcut conflicts with “",
+      "”. Choose another combination."
+    ]
+  },
+  {
+    "source": [
+      "",
+      " 已用于“",
+      "”，请先解除原绑定。"
+    ],
+    "target": [
+      "",
+      " is used for “",
+      "”. Remove the original binding first."
+    ]
+  },
+  {
+    "source": [
+      "定位到第 ",
+      " 行 · 字节 ",
+      ""
+    ],
+    "target": [
+      "Located at line ",
+      " · Byte ",
+      ""
+    ]
+  },
+  {
+    "source": [
+      "正在自动重连 · 第 ",
+      " 次"
+    ],
+    "target": [
+      "Automatically reconnecting · Attempt ",
+      " times"
+    ]
+  },
+  {
+    "source": [
+      "已创建备份 · ",
+      " 个会话"
+    ],
+    "target": [
+      "Backup created · ",
+      " sessions"
+    ]
+  },
+  {
+    "source": [
+      "",
+      " 秒后重连 · 第 ",
+      " 次"
+    ],
+    "target": [
+      "",
+      " seconds until reconnect · Attempt ",
+      " times"
+    ]
+  },
+  {
+    "source": [
+      "已定位会话，已清除",
+      "筛选"
+    ],
+    "target": [
+      "Session located, cleared",
+      "filters"
+    ]
+  },
+  {
+    "source": [
+      "已移入回收站 ",
+      " 条会话"
+    ],
+    "target": [
+      "Moved to recycle bin ",
+      " sessions"
+    ]
+  },
+  {
+    "source": [
+      "已复制 ",
+      " 个主机地址"
+    ],
+    "target": [
+      "Copied ",
+      " host addresses"
+    ]
+  },
+  {
+    "source": [
+      " · 临时文件 ",
+      ""
+    ],
+    "target": [
+      " · Temporary file ",
+      ""
+    ]
+  },
+  {
+    "source": [
+      "已更新 ",
+      " 个会话"
+    ],
+    "target": [
+      "Updated ",
+      " sessions"
+    ]
+  },
+  {
+    "source": [
+      "",
+      "请求成功 · ",
+      " ",
+      ""
+    ],
+    "target": [
+      "",
+      "Request succeeded · ",
+      " ",
+      ""
+    ]
+  },
+  {
+    "source": [
+      "已更新 ",
+      " 条会话"
+    ],
+    "target": [
+      "Updated ",
+      " sessions"
+    ]
+  },
+  {
+    "source": [
+      "已暂停 · ",
+      ""
+    ],
+    "target": [
+      "Paused · ",
+      ""
+    ]
+  },
+  {
+    "source": [
+      "已替换 ",
+      " 处"
+    ],
+    "target": [
+      "Replaced ",
+      " occurrences"
+    ]
+  },
+  {
+    "source": [
+      " 临时文件 ",
+      ""
+    ],
+    "target": [
+      " Temporary file ",
+      ""
+    ]
+  },
+  {
+    "source": [
+      "退出码 ",
+      ""
+    ],
+    "target": [
+      "Exit code ",
+      ""
+    ]
+  }
+]

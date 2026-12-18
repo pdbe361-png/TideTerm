@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
 import { ref } from 'vue'
 import { environments, inherited, type Preset } from './catalog'
 import { uid, useSessions } from './store'
@@ -31,68 +32,81 @@ async function update(remove?: string) {
 <template>
   <div class="templates">
     <div class="heading">
-      <button @click="emit('back')">返回会话</button>
-      <h3>模板与分组默认值</h3>
+      <button @click="emit('back')">{{ uiText('返回会话') }}</button>
+      <h3>{{ uiText('模板与分组默认值') }}</h3>
     </div>
     <p>
-      新建会话按最近的上级分组填入，手动修改优先。已有会话可在批量修改中预览应用环境、标签和负责人。
+      {{
+        uiText(
+          '新建会话按最近的上级分组填入，手动修改优先。已有会话可在批量修改中预览应用环境、标签和负责人。',
+        )
+      }}
     </p>
     <form @submit.prevent="update()">
       <label>
-        模板名称
-        <input required maxlength="60" v-model.trim="draft.name" placeholder="例　应用服务器" />
+        {{ uiText('模板名称') }}
+        <input
+          required
+          maxlength="60"
+          v-model.trim="draft.name"
+          :placeholder="uiText('例　应用服务器')"
+        />
       </label>
       <label>
-        默认分组路径
-        <input maxlength="160" v-model.trim="draft.group" placeholder="留空仅作为手选模板" />
+        {{ uiText('默认分组路径') }}
+        <input
+          maxlength="160"
+          v-model.trim="draft.group"
+          :placeholder="uiText('留空仅作为手选模板')"
+        />
       </label>
       <label>
-        默认用户名
+        {{ uiText('默认用户名') }}
         <input v-model.trim="draft.user" maxlength="128" />
       </label>
       <label>
-        默认端口
+        {{ uiText('默认端口') }}
         <input v-model.number="draft.port" type="number" min="1" max="65535" required />
       </label>
       <label>
-        默认环境
+        {{ uiText('默认环境') }}
         <select v-model="draft.env">
-          <option value="">不指定</option>
-          <option v-for="e of environments" :key="e">{{ e }}</option>
+          <option value="">{{ uiText('不指定') }}</option>
+          <option v-for="e of environments" :key="e">{{ uiMessage(e) }}</option>
         </select>
       </label>
       <label>
-        默认标签
+        {{ uiText('默认标签') }}
         <input v-model.trim="draft.tags" maxlength="160" />
       </label>
       <label>
-        默认负责人
+        {{ uiText('默认负责人') }}
         <input v-model.trim="draft.owner" maxlength="80" />
       </label>
       <div class="actions">
-        <button class="ghost" type="button" @click="draft = fresh()">重置</button>
-        <button class="primary">保存模板</button>
+        <button class="ghost" type="button" @click="draft = fresh()">{{ uiText('重置') }}</button>
+        <button class="primary">{{ uiText('保存模板') }}</button>
       </div>
     </form>
-    <p role="status">{{ msg }}</p>
+    <p role="status">{{ uiMessage(msg) }}</p>
     <div class="preset" v-for="t in sessions.presets" :key="t.id">
       <span class="grow">
-        {{ t.name }} · {{ t.group || '手选' }} · {{ t.env || '未标记' }}
+        {{ t.name }} · {{ t.group || uiText('手选') }} · {{ uiMessage(t.env) || uiText('未标记') }}
         <small>
-          　匹配
+          　{{ uiText('匹配') }}
           {{
             sessions.profiles.filter((p) => inherited(sessions.presets, p.group)?.id === t.id)
               .length
           }}
-          条
+          {{ uiText('条') }}
         </small>
       </span>
-      <button @click="draft = { ...t }">编辑模板</button>
+      <button @click="draft = { ...t }">{{ uiText('编辑模板') }}</button>
       <template v-if="confirm === t.id">
-        <button @click="confirm = ''">取消</button>
-        <button @click="update(t.id)">确认删除模板</button>
+        <button @click="confirm = ''">{{ uiText('取消') }}</button>
+        <button @click="update(t.id)">{{ uiText('确认删除模板') }}</button>
       </template>
-      <button v-else @click="confirm = t.id">删除模板</button>
+      <button v-else @click="confirm = t.id">{{ uiText('删除模板') }}</button>
     </div>
   </div>
 </template>

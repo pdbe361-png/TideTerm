@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
 import { ref } from 'vue'
 import { Download, FileUp } from 'lucide-vue-next'
 import { invoke } from '@tauri-apps/api/core'
@@ -73,7 +74,10 @@ async function request(fn: () => Promise<void>) {
 }
 function save() {
   void request(async () => {
-    if (encrypted.value && ([...exportPassword.value].length < 8 || exportPassword.value !== confirmPassword.value)) {
+    if (
+      encrypted.value &&
+      ([...exportPassword.value].length < 8 || exportPassword.value !== confirmPassword.value)
+    ) {
       error.value = '请输入至少 8 个字符的口令，确认口令须一致。'
       return
     }
@@ -119,7 +123,9 @@ function restore(apply: boolean) {
     note.value =
       '已恢复 ' +
       result.profiles +
-      ' 个会话、更新 ' + result.updatedProfiles + ' 个会话资料、' +
+      ' 个会话、更新 ' +
+      result.updatedProfiles +
+      ' 个会话资料、' +
       result.items +
       ' 条运维配置、' +
       result.snippets +
@@ -134,69 +140,129 @@ function restore(apply: boolean) {
 }
 </script>
 <template>
-  <p>配置含服务器地址、用户名、分组、项目和界面偏好。可使用独立口令加密备份。凭据、私钥路径、信任指纹、终端正文与启动选项从导出数据中排除，恢复的插件默认停用。</p>
+  <p>
+    {{
+      uiText(
+        '配置含服务器地址、用户名、分组、项目和界面偏好。可使用独立口令加密备份。凭据、私钥路径、信任指纹、终端正文与启动选项从导出数据中排除，恢复的插件默认停用。',
+      )
+    }}
+  </p>
   <template v-if="!preview">
     <div class="backup-block">
-      <h3>导出配置 · {{ s.profiles.length }} 个会话</h3>
-      <label class="check"><input v-model="encrypted" type="checkbox" :disabled="busy" />使用口令加密备份（完整设置、可跨设备恢复）</label>
+      <h3>{{ uiText('导出配置 ·') }} {{ s.profiles.length }} {{ uiText('个会话') }}</h3>
+      <label class="check">
+        <input v-model="encrypted" type="checkbox" :disabled="busy" />
+        {{ uiText('使用口令加密备份（完整设置、可跨设备恢复）') }}
+      </label>
       <div v-if="encrypted" class="backup-secrets">
-        <label>备份口令 <input v-model="exportPassword" aria-label="备份口令" type="password" autocomplete="new-password" maxlength="256" :disabled="busy" /></label>
-        <label>确认口令 <input v-model="confirmPassword" aria-label="确认备份口令" type="password" autocomplete="new-password" maxlength="256" :disabled="busy" /></label>
-        <small>至少 8 个字符，请妥善保存口令。</small>
+        <label>
+          {{ uiText('备份口令') }}
+          <input
+            v-model="exportPassword"
+            :aria-label="uiText('备份口令')"
+            type="password"
+            autocomplete="new-password"
+            maxlength="256"
+            :disabled="busy"
+          />
+        </label>
+        <label>
+          {{ uiText('确认口令') }}
+          <input
+            v-model="confirmPassword"
+            :aria-label="uiText('确认备份口令')"
+            type="password"
+            autocomplete="new-password"
+            maxlength="256"
+            :disabled="busy"
+          />
+        </label>
+        <small>{{ uiText('至少 8 个字符，请妥善保存口令。') }}</small>
       </div>
-      <label v-else class="check"><input v-model="extended" type="checkbox" :disabled="busy" />包含完整终端和工作区偏好（新版 JSON 格式）</label>
+      <label v-else class="check">
+        <input v-model="extended" type="checkbox" :disabled="busy" />
+        {{ uiText('包含完整终端和工作区偏好（新版 JSON 格式）') }}
+      </label>
       <label class="check">
         <input v-model="exportCode" type="checkbox" :disabled="busy" />
-        同时导出快捷命令和部署脚本（正文可能有敏感信息）
+        {{ uiText('同时导出快捷命令和部署脚本（正文可能有敏感信息）') }}
       </label>
       <button class="ghost" :disabled="busy" @click="save">
         <Download :size="15" />
-        另存为备份
+        {{ uiText('另存为备份') }}
       </button>
     </div>
     <div class="backup-block">
-      <h3>从备份恢复</h3>
-      <input type="file" :disabled="busy" aria-label="选择配置备份" accept=".json,.tidebackup" @change="pick" />
-      <label v-if="encryptedFile" class="backup-secrets">解密口令 <input v-model="importPassword" aria-label="解密备份口令" type="password" autocomplete="off" maxlength="256" :disabled="busy" /></label>
-      <label class="check"><input v-model="replaceExisting" type="checkbox" :disabled="busy" />恢复已有会话的名称、分组、收藏、备注和界面偏好</label>
+      <h3>{{ uiText('从备份恢复') }}</h3>
+      <input
+        type="file"
+        :disabled="busy"
+        :aria-label="uiText('选择配置备份')"
+        accept=".json,.tidebackup"
+        @change="pick"
+      />
+      <label v-if="encryptedFile" class="backup-secrets">
+        {{ uiText('解密口令') }}
+        <input
+          v-model="importPassword"
+          :aria-label="uiText('解密备份口令')"
+          type="password"
+          autocomplete="off"
+          maxlength="256"
+          :disabled="busy"
+        />
+      </label>
+      <label class="check">
+        <input v-model="replaceExisting" type="checkbox" :disabled="busy" />
+        {{ uiText('恢复已有会话的名称、分组、收藏、备注和界面偏好') }}
+      </label>
       <label class="check">
         <input type="checkbox" v-model="importCode" :disabled="busy" />
-        允许恢复可信来源的快捷命令和部署脚本
+        {{ uiText('允许恢复可信来源的快捷命令和部署脚本') }}
       </label>
       <button class="ghost" :disabled="busy || !file" @click="restore(false)">
         <FileUp :size="15" />
-        预览恢复
+        {{ uiText('预览恢复') }}
       </button>
     </div>
   </template>
   <template v-else>
     <h3>
-      {{ file?.name }} · 新增 {{ preview.profiles }} 个会话 · {{ preview.items }} 条运维配置 ·
-      {{ preview.snippets }} 条快捷命令 · 更新 {{ preview.updatedProfiles }} 个会话资料
+      {{ file?.name }} {{ uiText('· 新增') }} {{ preview.profiles }} {{ uiText('个会话 ·') }}
+      {{ preview.items }} {{ uiText('条运维配置 ·') }} {{ preview.snippets }}
+      {{ uiText('条快捷命令 · 更新') }} {{ preview.updatedProfiles }} {{ uiText('个会话资料') }}
     </h3>
     <p>
-      跳过 {{ preview.skipped }} 条。按记录 ID 核对登录身份。{{
-        preview.settings ? '将补充界面偏好。' : ''
-      }}备份包含 {{ preview.code }} 条命令或脚本。恢复后不执行、不连接，密钥路径和密码需重新绑定。
+      {{ uiText('跳过') }} {{ preview.skipped }} {{ uiText('条。按记录 ID 核对登录身份。')
+      }}{{ preview.settings ? uiText('将补充界面偏好。') : '' }}{{ uiText('备份包含') }}
+      {{ preview.code }}
+      {{ uiText('条命令或脚本。恢复后不执行、不连接，密钥路径和密码需重新绑定。') }}
     </p>
     <div class="op-list">
       <div class="op-item" v-for="(name, i) in preview.targets" :key="i">{{ name }}</div>
     </div>
     <div class="op-actions">
-      <button class="ghost" :disabled="busy" @click="reset">取消</button>
+      <button class="ghost" :disabled="busy" @click="reset">{{ uiText('取消') }}</button>
       <button
         class="primary"
         :disabled="
-          busy || !(preview.settings || preview.profiles || preview.updatedProfiles || preview.items || preview.snippets)
+          busy ||
+          !(
+            preview.settings ||
+            preview.profiles ||
+            preview.updatedProfiles ||
+            preview.items ||
+            preview.snippets
+          )
         "
         @click="restore(true)"
       >
-        确认恢复
+        {{ uiText('确认恢复') }}
       </button>
     </div>
   </template>
-  <p role="alert" v-if="error">{{ error }}</p>
-  <p role="status" v-if="note">{{ note }}</p>
+  <p role="alert" v-if="error">{{ uiMessage(error) }}</p>
+  <p role="status" v-if="note">{{ uiMessage(note) }}</p>
 </template>
 <style scoped>
 .backup-block {
@@ -212,7 +278,21 @@ h3 {
   font-size: 14px;
   font-weight: 600;
 }
-.backup-secrets { display: grid; gap: 9px; }
-.backup-secrets label { display: flex; gap: 10px; align-items: center; }
-.backup-secrets input { min-width: 180px; padding: 7px 9px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.backup-secrets {
+  display: grid;
+  gap: 9px;
+}
+.backup-secrets label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.backup-secrets input {
+  min-width: 180px;
+  padding: 7px 9px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
 </style>

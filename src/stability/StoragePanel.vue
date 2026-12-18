@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
 import { ref, onMounted } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 type Report = {
@@ -10,7 +11,13 @@ type Report = {
   settings: boolean
   targets: string[]
 }
-type Info = { keys: string[]; automatic: string[]; automaticEnabled: boolean; report?: Report; isolated: boolean }
+type Info = {
+  keys: string[]
+  automatic: string[]
+  automaticEnabled: boolean
+  report?: Report
+  isolated: boolean
+}
 const emit = defineEmits<{ restored: [] }>()
 const keys = ref<string[]>([]),
   automatic = ref<string[]>([]),
@@ -29,17 +36,32 @@ async function run(op: string) {
   message.value = ''
   try {
     const auto = key.value.startsWith('auto:')
-    const r = await invoke<Info>('config_snapshots', { op, key: auto ? key.value.slice(5) : key.value, stamp, automatic: auto, replaceExisting: replaceExisting.value })
+    const r = await invoke<Info>('config_snapshots', {
+      op,
+      key: auto ? key.value.slice(5) : key.value,
+      stamp,
+      automatic: auto,
+      replaceExisting: replaceExisting.value,
+    })
     keys.value = r.keys
     automatic.value = r.automatic
     automaticEnabled.value = r.automaticEnabled
     isolated.value = r.isolated
-    if (op === 'create' || !(auto ? r.automatic.includes(key.value.slice(5)) : r.keys.includes(key.value))) key.value = r.keys[0] || (r.automatic[0] && 'auto:' + r.automatic[0]) || ''
+    if (
+      op === 'create' ||
+      !(auto ? r.automatic.includes(key.value.slice(5)) : r.keys.includes(key.value))
+    )
+      key.value = r.keys[0] || (r.automatic[0] && 'auto:' + r.automatic[0]) || ''
     if (op === 'preview') preview.value = r.report
     if (op === 'check') message.value = '当前数据库检查通过'
     if (op === 'create') message.value = '已创建加密快照'
     if (op === 'apply') {
-      message.value = '已恢复 ' + r.report?.profiles + ' 条会话、更新 ' + r.report?.updatedProfiles + ' 条会话资料。界面偏好重启后生效。'
+      message.value =
+        '已恢复 ' +
+        r.report?.profiles +
+        ' 条会话、更新 ' +
+        r.report?.updatedProfiles +
+        ' 条会话资料。界面偏好重启后生效。'
       emit('restored')
     }
   } catch {
@@ -59,51 +81,68 @@ onMounted(() => void run('list'))
 </script>
 <template>
   <details :open="isolated" class="safety">
-    <summary>数据库与配置快照</summary>
+    <summary>{{ uiText('数据库与配置快照') }}</summary>
     <p v-if="isolated" role="alert">
-      原库暂不可用，已切换到独立的 recovery 目录。恢复仅写入当前隔离库，不会覆盖原文件。
+      {{
+        uiText('原库暂不可用，已切换到独立的 recovery 目录。恢复仅写入当前隔离库，不会覆盖原文件。')
+      }}
     </p>
     <p>
-      本机 Windows 账户加密，保留最近 5 份手动快照和 7 份自动快照。版本升级或每日首次运行时创建自动配置快照。包含完整界面设置，会话资料、项目及布局，排除凭据、脚本、历史和终端输出。
+      {{
+        uiText(
+          '本机 Windows 账户加密，保留最近 5 份手动快照和 7 份自动快照。版本升级或每日首次运行时创建自动配置快照。包含完整界面设置，会话资料、项目及布局，排除凭据、脚本、历史和终端输出。',
+        )
+      }}
     </p>
     <nav>
-      <button :disabled="busy" @click="run('check')">检查数据库</button>
-      <button :disabled="busy" @click="run('create')">创建配置快照</button>
-      <button :disabled="busy || isolated" @click="run(automaticEnabled ? 'auto-off' : 'auto-on')">{{ automaticEnabled ? '关闭自动快照' : '开启自动快照' }}</button>
+      <button :disabled="busy" @click="run('check')">{{ uiText('检查数据库') }}</button>
+      <button :disabled="busy" @click="run('create')">{{ uiText('创建配置快照') }}</button>
+      <button :disabled="busy || isolated" @click="run(automaticEnabled ? 'auto-off' : 'auto-on')">
+        {{ automaticEnabled ? uiText('关闭自动快照') : uiText('开启自动快照') }}
+      </button>
       <select
         v-model="key"
-        aria-label="选择配置快照"
+        :aria-label="uiText('选择配置快照')"
         :disabled="busy || (!keys.length && !automatic.length)"
         @change="resetPreview"
       >
-        <option v-if="!keys.length && !automatic.length" value="">尚无快照</option>
+        <option v-if="!keys.length && !automatic.length" value="">{{ uiText('尚无快照') }}</option>
         <option v-for="k in keys" :key="k" :value="k">
-          手动 · {{ new Date(Number(k.slice(0, 13))).toLocaleString() }} · {{ k.slice(-5) }}
+          {{ uiText('手动 ·') }} {{ new Date(Number(k.slice(0, 13))).toLocaleString() }} ·
+          {{ k.slice(-5) }}
         </option>
-        <option v-for="k in automatic" :key="'auto:'+k" :value="'auto:'+k">
-          自动 · {{ new Date(Number(k.slice(0,13))).toLocaleString() }} · {{ k.slice(-5) }}
+        <option v-for="k in automatic" :key="'auto:' + k" :value="'auto:' + k">
+          {{ uiText('自动 ·') }} {{ new Date(Number(k.slice(0, 13))).toLocaleString() }} ·
+          {{ k.slice(-5) }}
         </option>
       </select>
-      <button :disabled="busy || !key" @click="run('preview')">预览恢复</button>
+      <button :disabled="busy || !key" @click="run('preview')">{{ uiText('预览恢复') }}</button>
     </nav>
-    <label class="check"><input v-model="replaceExisting" type="checkbox" :disabled="busy" @change="resetPreview" />恢复已有会话显示资料与界面设置</label>
+    <label class="check">
+      <input v-model="replaceExisting" type="checkbox" :disabled="busy" @change="resetPreview" />
+      {{ uiText('恢复已有会话显示资料与界面设置') }}
+    </label>
     <div v-if="preview" class="preview">
       <p>
-        将新增 {{ preview.profiles }} 条会话、更新 {{ preview.updatedProfiles }} 条会话资料、{{ preview.items }} 条管理项{{
-          preview.settings ? '及基本偏好' : ''
-        }}，跳过 {{ preview.skipped }} 项。登录身份与凭据绑定保留。
+        {{ uiText('将新增') }} {{ preview.profiles }} {{ uiText('条会话、更新') }}
+        {{ preview.updatedProfiles }} {{ uiText('条会话资料、') }}{{ preview.items }}
+        {{ uiText('条管理项') }}{{ preview.settings ? uiText('及基本偏好') : ''
+        }}{{ uiText('，跳过') }} {{ preview.skipped }} {{ uiText('项。登录身份与凭据绑定保留。') }}
       </p>
       <p v-if="preview.targets.length">{{ preview.targets.join('、') }}</p>
       <button
         class="primary"
-        :disabled="busy || !(preview.profiles || preview.updatedProfiles || preview.items || preview.settings)"
+        :disabled="
+          busy ||
+          !(preview.profiles || preview.updatedProfiles || preview.items || preview.settings)
+        "
         @click="run('apply')"
       >
-        确认恢复
+        {{ uiText('确认恢复') }}
       </button>
-      <button class="ghost" @click="preview = undefined">取消恢复</button>
+      <button class="ghost" @click="preview = undefined">{{ uiText('取消恢复') }}</button>
     </div>
-    <p role="status">{{ busy ? '处理中…' : message }}</p>
+    <p role="status">{{ busy ? uiText('处理中…') : uiMessage(message) }}</p>
   </details>
 </template>
 <style scoped>

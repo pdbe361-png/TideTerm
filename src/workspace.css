@@ -44,6 +44,9 @@
   background: var(--sub);
   cursor: pointer;
 }
+html[lang='en-US'] .shell-select select {
+  width: 148px;
+}
 .shell-select select:hover,
 .shell-select select:focus {
   border-color: var(--line);

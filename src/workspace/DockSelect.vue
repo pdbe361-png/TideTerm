@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiMessage, uiText } from '../i18n'
 import type { DockSide, PanelName } from './model'
 import { panelLabels } from './layout'
 defineProps<{ panel: PanelName; side: DockSide }>()
@@ -10,15 +11,15 @@ function change(event: Event) {
 <template>
   <select
     class="dock-select"
-    :aria-label="panelLabels[panel] + '停靠位置'"
-    title="设置面板的停靠位置"
+    :aria-label="uiMessage(panelLabels[panel] + '停靠位置')"
+    :title="uiText('设置面板的停靠位置')"
     :value="side"
     @change="change"
   >
-    <option v-if="panel !== 'files'" value="dialog">弹窗</option>
-    <option value="left">左侧</option>
-    <option value="right">右侧</option>
-    <option value="bottom">底部</option>
+    <option v-if="panel !== 'files'" value="dialog">{{ uiText('弹窗') }}</option>
+    <option value="left">{{ uiText('左侧') }}</option>
+    <option value="right">{{ uiText('右侧') }}</option>
+    <option value="bottom">{{ uiText('底部') }}</option>
   </select>
 </template>
 <style scoped>

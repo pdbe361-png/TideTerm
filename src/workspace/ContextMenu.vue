@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiMessage } from '../i18n'
 import { nextTick, onMounted, onBeforeUnmount, ref } from 'vue'
 export type MenuEntry = { id: string; label: string; disabled?: boolean; danger?: boolean }
 const props = defineProps<{
@@ -91,7 +92,7 @@ onBeforeUnmount(() => {
       ref="root"
       class="workspace-menu"
       role="menu"
-      :aria-label="label"
+      :aria-label="uiMessage(label)"
       :style="{ left: left + 'px', top: top + 'px', visibility: placed ? 'visible' : 'hidden' }"
       @keydown="key"
       @contextmenu.prevent
@@ -105,7 +106,7 @@ onBeforeUnmount(() => {
         :class="{ danger: item.danger }"
         @click="emit('select', item.id)"
       >
-        {{ item.label }}
+        {{ uiMessage(item.label) }}
       </button>
     </div>
   </Teleport>

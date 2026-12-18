@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
+import { displayTabName } from '../sessions/navigation'
+import { displayHintHelp } from './catalog'
 import { computed, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { InputTiming } from '../stability/inputTiming'
 import { isLocked } from '../stability/security'
@@ -728,15 +731,15 @@ defineExpose({
       <small>#{{ index }}</small>
       <Environment v-if="tab.target.type === 'ssh'" :profile="tab.target.profile" />
       <i class="dot" :class="tab.phase"></i>
-      <span class="truncate">{{ tab.name }}</span>
+      <span class="truncate">{{ displayTabName(tab) }}</span>
       <span class="grow"></span>
       <small>{{ tab.cols }} × {{ tab.rows }}</small>
     </button>
     <div v-if="tab.masked" class="privacy-mask">
       <EyeOff :size="30" />
-      <strong>终端内容已遮罩</strong>
-      <span>SSH 连接与输出接收继续运行。</span>
-      <button class="ghost" @click="revealTerminal">显示终端</button>
+      <strong>{{ uiText('终端内容已遮罩') }}</strong>
+      <span>{{ uiText('SSH 连接与输出接收继续运行。') }}</span>
+      <button class="ghost" @click="revealTerminal">{{ uiText('显示终端') }}</button>
     </div>
     <div
       ref="host"
@@ -747,7 +750,7 @@ defineExpose({
       @paste.capture="onPaste"
       class="terminal-host"
       :inert="hidden"
-      :aria-label="tab.name"
+      :aria-label="displayTabName(tab)"
     />
     <span v-if="previewText" class="ghost-hint echo-preview" :style="ghostStyle" aria-hidden="true">
       {{ previewText }}
@@ -759,7 +762,7 @@ defineExpose({
       v-if="preferences.suggestList && list.length"
       class="live-hints"
       :class="{ compact: compactList }"
-      aria-label="命令候选"
+      :aria-label="uiText('命令候选')"
       role="listbox"
       :style="listStyle"
       @mousedown.prevent
@@ -771,7 +774,7 @@ defineExpose({
         role="option"
         tabindex="-1"
         :aria-selected="choice === i"
-        :title="item.text + ' · ' + item.help"
+        :title="item.text + ' · ' + displayHintHelp(item)"
         @mousedown.left.prevent="accept(i)"
       >
         <code>
@@ -784,32 +787,40 @@ defineExpose({
             {{ part }}
           </bdi>
         </code>
-        <span class="truncate">{{ item.help || item.category }}</span>
+        <span class="truncate">{{ displayHintHelp(item) }}</span>
         <small>
-          {{ item.star ? '★ ' : '' }}{{ item.source }}{{ item.count ? ' · ' + item.count : '' }}
+          {{ item.star ? '★ ' : '' }}{{ uiMessage(item.source)
+          }}{{ item.count ? ' · ' + item.count : '' }}
         </small>
       </button>
       <div v-if="argumentHelp" class="parameter-help">
-        <strong>{{ argumentHelp.label }}</strong>
-        <span>{{ argumentHelp.detail }}</span>
+        <strong>{{ uiMessage(argumentHelp.label) }}</strong>
+        <span>{{ uiMessage(argumentHelp.detail) }}</span>
       </div>
       <div>
-        {{ list.length }} 项 · {{ expanded ? '↑ ↓ 选择' : 'Ctrl+Space 选择' }}　
-        {{ tabAccept ? 'Tab 填入' : preferences.hintTab === 'shell' ? 'Tab 由 Shell 补全' : '' }}　
+        {{ list.length }} {{ uiText('项 ·') }}
+        {{ expanded ? uiText('↑ ↓ 选择') : uiText('Ctrl+Space 选择') }}　
+        {{
+          tabAccept
+            ? uiText('Tab 填入')
+            : preferences.hintTab === 'shell'
+              ? uiText('Tab 由 Shell 补全')
+              : ''
+        }}　
         <span v-if="ghost && preferences.hintRight !== 'shell'">
-          → {{ preferences.hintRight === 'all' ? '续写' : '逐词' }}　
+          → {{ preferences.hintRight === 'all' ? uiText('续写') : uiText('逐词') }}　
         </span>
-        Esc 收起
+        {{ uiText('Esc 收起') }}
       </div>
     </div>
     <div
       v-else-if="argumentHelp && preferences.suggestList"
       class="parameter-help parameter-only"
       :style="listStyle"
-      aria-label="参数用途"
+      :aria-label="uiText('参数用途')"
     >
-      <strong>{{ argumentHelp.label }}</strong>
-      <span>{{ argumentHelp.detail }}</span>
+      <strong>{{ uiMessage(argumentHelp.label) }}</strong>
+      <span>{{ uiMessage(argumentHelp.detail) }}</span>
     </div>
     <CommandBlocks
       v-if="showBlocks"
@@ -823,34 +834,43 @@ defineExpose({
       @close="askShell = false"
       ref="integration"
       class="panel integrate"
-      aria-label="启用 Shell 集成"
+      :aria-label="uiText('启用 Shell 集成')"
     >
-      <h2>启用 Shell 集成</h2>
+      <h2>{{ uiText('启用 Shell 集成') }}</h2>
       <p>
-        仅在 {{ tab.name }} 的 Bash 4.4
-        或更高版本空白提示符下使用。请确认当前不在密码输入、编辑器、交互程序或命令执行中。
+        {{ uiText('仅在') }} {{ displayTabName(tab) }}
+        {{
+          uiText(
+            '的 Bash 4.4 或更高版本空白提示符下使用。请确认当前不在密码输入、编辑器、交互程序或命令执行中。',
+          )
+        }}
       </p>
       <p>
-        将发送并执行以下一行来标记命令边界，修改当前 Shell
-        的提示符和钩子，退出后失效。不会编辑启动文件，Shell 自己可能记录本行。支持 OSC 133 的 Shell
-        可自动识别。
+        {{
+          uiText(
+            '将发送并执行以下一行来标记命令边界，修改当前 Shell 的提示符和钩子，退出后失效。不会编辑启动文件，Shell 自己可能记录本行。支持 OSC 133 的 Shell 可自动识别。',
+          )
+        }}
       </p>
       <p v-if="tab.target.type === 'local'">
-        本机 Bash 将使用 TideTerm&gt; 提示符，便于在 Windows 画面刷新后核对命令起点。
+        {{ uiText('本机 Bash 将使用 TideTerm> 提示符，便于在 Windows 画面刷新后核对命令起点。') }}
       </p>
       <pre class="detail">{{ setupLine }}</pre>
       <p>
-        普通 SSH
-        提示符已支持自动补全。此处可额外启用命令块和退出码，历史保存另行开启。不要在含敏感数据的会话中开启记录。
+        {{
+          uiText(
+            '普通 SSH 提示符已支持自动补全。此处可额外启用命令块和退出码，历史保存另行开启。不要在含敏感数据的会话中开启记录。',
+          )
+        }}
       </p>
       <div class="actions">
-        <button class="ghost" @click="integration?.close()">取消</button>
+        <button class="ghost" @click="integration?.close()">{{ uiText('取消') }}</button>
         <button
           class="primary"
           :disabled="tab.phase !== 'online' || tab.shellReady"
           @click="setupBash"
         >
-          仅在本次 Bash 启用
+          {{ uiText('仅在本次 Bash 启用') }}
         </button>
       </div>
     </dialog>
@@ -859,14 +879,14 @@ defineExpose({
       ref="checkUrl"
       @close="url = ''"
       class="panel integrate"
-      aria-label="打开网址"
+      :aria-label="uiText('打开网址')"
     >
-      <h2>在系统浏览器中打开网址</h2>
-      <p>网址来自终端输出，请确认域名和路径可信。</p>
+      <h2>{{ uiText('在系统浏览器中打开网址') }}</h2>
+      <p>{{ uiText('网址来自终端输出，请确认域名和路径可信。') }}</p>
       <pre class="detail">{{ url }}</pre>
       <div class="actions">
-        <button class="ghost" @click="checkUrl?.close()">取消</button>
-        <button class="primary" @click="openBrowser">打开网址</button>
+        <button class="ghost" @click="checkUrl?.close()">{{ uiText('取消') }}</button>
+        <button class="primary" @click="openBrowser">{{ uiText('打开网址') }}</button>
       </div>
     </dialog>
     <MouseMenu
@@ -891,12 +911,12 @@ defineExpose({
         <h2>
           {{
             question.kind === 'host'
-              ? '核验服务器指纹'
+              ? uiText('核验服务器指纹')
               : question.kind === 'interactive'
-                ? '键盘交互认证'
+                ? uiText('键盘交互认证')
                 : question.kind === 'agent'
-                  ? '选择 SSH Agent 公钥'
-                  : '身份验证'
+                  ? uiText('选择 SSH Agent 公钥')
+                  : uiText('身份验证')
           }}
         </h2>
         <div class="endpoint">
@@ -906,51 +926,53 @@ defineExpose({
           }}
         </div>
         <p v-if="question.kind === 'host'">
-          首次连接这台服务器。请通过可信渠道核对以下指纹，再保存并连接。
+          {{ uiText('首次连接这台服务器。请通过可信渠道核对以下指纹，再保存并连接。') }}
         </p>
         <pre v-if="question.detail" class="detail">{{ question.detail }}</pre>
         <Environment v-if="tab.target.type === 'ssh'" :profile="tab.target.profile" />
         <label v-for="([title, echo], i) in question.fields" :key="i">
-          {{ title }}
+          {{ question.kind === 'interactive' ? title : uiText(title) }}
           <input
             v-model="values[i]"
             :type="echo ? 'text' : 'password'"
-            :aria-label="title"
+            :aria-label="question.kind === 'interactive' ? title : uiText(title)"
             autocomplete="off"
           />
         </label>
         <div class="actions">
-          <button type="button" class="ghost" @click="reply(false)">取消</button>
+          <button type="button" class="ghost" @click="reply(false)">{{ uiText('取消') }}</button>
           <button class="primary" type="submit">
-            {{ question.kind === 'host' ? '信任并保存' : '登录' }}
+            {{ question.kind === 'host' ? uiText('信任并保存') : uiText('登录') }}
           </button>
         </div>
       </form>
     </div>
     <div class="empty" v-else-if="tab.phase === 'offline' && !expected">
-      <b>连接已结束</b>
-      <span>{{ tab.reason }}</span>
-      <button class="primary" @click="emit('reconnect')">重试连接</button>
-      <small>也可按 Enter 重连</small>
+      <b>{{ uiText('连接已结束') }}</b>
+      <span>{{ uiMessage(tab.reason) }}</span>
+      <button class="primary" @click="emit('reconnect')">{{ uiText('重试连接') }}</button>
+      <small>{{ uiText('也可按 Enter 重连') }}</small>
     </div>
     <dialog
       v-if="riskLine"
       ref="riskBox"
       class="panel risk-dialog"
-      aria-label="生产环境风险操作确认"
+      :aria-label="uiText('生产环境风险操作确认')"
       @cancel.prevent="answerRisk(false)"
     >
-      <h2>确认生产环境风险命令</h2>
+      <h2>{{ uiText('确认生产环境风险命令') }}</h2>
       <div v-if="tab.target.type === 'ssh'" class="endpoint">
-        {{ tab.name }} · {{ tab.target.profile.user }}@{{ tab.target.profile.host }}:{{
+        {{ displayTabName(tab) }} · {{ tab.target.profile.user }}@{{ tab.target.profile.host }}:{{
           tab.target.profile.port
         }}
       </div>
       <pre class="detail">{{ riskLine }}</pre>
-      <p>该命令可能影响文件、服务或系统状态。确认后向当前命令行发送回车。</p>
+      <p>{{ uiText('该命令可能影响文件、服务或系统状态。确认后向当前命令行发送回车。') }}</p>
       <div class="actions">
-        <button ref="riskCancel" class="ghost" @click="answerRisk(false)">取消</button>
-        <button class="primary" @click="answerRisk(true)">确认执行风险命令</button>
+        <button ref="riskCancel" class="ghost" @click="answerRisk(false)">
+          {{ uiText('取消') }}
+        </button>
+        <button class="primary" @click="answerRisk(true)">{{ uiText('确认执行风险命令') }}</button>
       </div>
     </dialog>
   </div>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { tabPreviewInfo } from './tabs'
 import type { Tab } from './store'
@@ -35,29 +36,29 @@ onMounted(async () => {
         <b>{{ info.name }}</b>
       </div>
       <div class="preview-details">
-        <span>连接</span>
-        <strong>{{ info.type }} · {{ info.status }}</strong>
+        <span>{{ uiText('连接') }}</span>
+        <strong>{{ uiMessage(info.type) }} · {{ uiMessage(info.status) }}</strong>
         <template v-if="info.latency">
-          <span>SSH 心跳</span>
-          <strong>{{ info.latency }}</strong>
+          <span>{{ uiText('SSH 心跳') }}</span>
+          <strong>{{ uiMessage(info.latency) }}</strong>
         </template>
         <template v-if="info.dimensions">
-          <span>终端尺寸</span>
+          <span>{{ uiText('终端尺寸') }}</span>
           <strong>{{ info.dimensions }}</strong>
         </template>
         <template v-if="info.environment">
-          <span>环境</span>
-          <strong>{{ info.environment }}</strong>
+          <span>{{ uiText('环境') }}</span>
+          <strong>{{ uiMessage(info.environment) }}</strong>
         </template>
       </div>
       <div
         class="preview-flags"
         v-if="info.protected || info.pinned || info.transfer || info.unread"
       >
-        <span v-if="info.protected">已保护</span>
-        <span v-if="info.pinned">已固定</span>
-        <span v-if="info.transfer">文件传输中</span>
-        <span v-if="info.unread">有新输出</span>
+        <span v-if="info.protected">{{ uiText('已保护') }}</span>
+        <span v-if="info.pinned">{{ uiText('已固定') }}</span>
+        <span v-if="info.transfer">{{ uiText('文件传输中') }}</span>
+        <span v-if="info.unread">{{ uiText('有新输出') }}</span>
       </div>
     </div>
   </Teleport>

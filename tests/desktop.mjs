@@ -31,6 +31,7 @@ export async function desktop(
     lockedStart = false,
     args = [],
     dataDirectory,
+    startupTimeout = 8500,
   } = {},
 ) {
   const sock = createServer()
@@ -57,6 +58,7 @@ export async function desktop(
   })
   let browser, page
   let stopping = false
+  let failed = false
   app.on('exit', (code, signal) => {
     if (!stopping) console.error('Unexpected desktop exit', code, signal)
   })
@@ -75,7 +77,9 @@ export async function desktop(
     page = ctx.pages()[0] ?? (await ctx.waitForEvent('page'))
     page.setDefaultTimeout(8500)
     page.on('pageerror', (e) => errors.push(e.message))
-    await page.waitForSelector(lockedStart ? '.app-lock[open]' : '.shell')
+    await page.waitForSelector(lockedStart ? '.app-lock[open]' : '.shell', {
+      timeout: startupTimeout,
+    })
     assert.ok(
       existsSync(join(dataDirectory ?? root, 'tideterm.db')),
       'Desktop tests require an isolated debug build',
@@ -92,6 +96,9 @@ export async function desktop(
       stopping = true
     })
     assert.deepEqual(errors, [])
+  } catch (error) {
+    failed = true
+    throw error
   } finally {
     if (page) {
       mkdirSync('test-results', { recursive: true })
@@ -101,7 +108,7 @@ export async function desktop(
     }
     stopping = true
     try {
-      if (graceful && app.exitCode === null) {
+      if (graceful && !failed && app.exitCode === null) {
         requestNativeClose(app)
         const guard = page.locator('.window-guard')
         if (
@@ -111,7 +118,7 @@ export async function desktop(
           )
         ) {
           try {
-            await guard.getByRole('button', { name: '确认退出' }).click()
+            await guard.getByRole('button', { name: /^(确认退出|Confirm exit)$/ }).click()
           } catch (error) {
             // WebView2 can disappear after the native window accepts the click
             // but before Playwright gets its reply. Still require a clean exit below.

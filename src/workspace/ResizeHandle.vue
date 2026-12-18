@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiMessage, uiText } from '../i18n'
 import { computed, onBeforeUnmount } from 'vue'
 import { clamp } from './layout'
 const props = defineProps<{
@@ -78,12 +79,12 @@ onBeforeUnmount(cancel)
     :class="edge"
     role="separator"
     tabindex="0"
-    :aria-label="label"
+    :aria-label="uiMessage(label)"
     :aria-orientation="vertical ? 'horizontal' : 'vertical'"
     :aria-valuemin="min"
     :aria-valuemax="max"
     :aria-valuenow="value"
-    title="拖动或使用方向键调整尺寸"
+    :title="uiText('拖动或使用方向键调整尺寸')"
     @pointerdown="down"
     @pointermove="move"
     @pointerup="up"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText, uiMessage, uiAction } from '../i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { computed, nextTick, ref, watch } from 'vue'
 import { startDrag, endDrag, breadcrumbs, acceptable } from './paths'
@@ -206,21 +207,26 @@ function selectAction(id: string) {
   <section class="directory" :class="{ local }">
     <div v-if="dual" class="side-heading">
       <component :is="local ? Monitor : Server" :size="15" />
-      <b>{{ local ? '本地文件' : '远程文件' }}</b>
-      <small>{{ state.listing.items.length }} 项</small>
+      <b>{{ local ? uiText('本地文件') : uiText('远程文件') }}</b>
+      <small>{{ state.listing.items.length }} {{ uiText('项') }}</small>
       <span class="grow"></span>
       <button
         v-if="local"
         class="icon"
-        aria-label="选择本地目录"
-        title="选择本地目录"
+        :aria-label="uiText('选择本地目录')"
+        :title="uiText('选择本地目录')"
         :disabled="state.busy"
         @click="choose"
       >
         <FolderOpen />
       </button>
     </div>
-    <nav v-if="crumbs.length" ref="trail" class="breadcrumbs" :aria-label="side + '路径面包屑'">
+    <nav
+      v-if="crumbs.length"
+      ref="trail"
+      class="breadcrumbs"
+      :aria-label="uiAction(side, '路径面包屑')"
+    >
       <template v-for="(part, i) in crumbs" :key="part.path">
         <span v-if="i" aria-hidden="true" class="crumb-separator">›</span>
         <button
@@ -228,7 +234,7 @@ function selectAction(id: string) {
           :disabled="state.busy || i === crumbs.length - 1"
           :title="part.path"
           :aria-current="i === crumbs.length - 1 ? 'location' : undefined"
-          :aria-label="side + '转到 ' + part.label"
+          :aria-label="uiAction(side, '转到 ') + part.label"
           @click="navigate(part.path)"
         >
           {{ part.label }}
@@ -238,7 +244,7 @@ function selectAction(id: string) {
     <div class="path-bar">
       <button
         class="icon"
-        :aria-label="local ? '本地上级目录' : '上级目录'"
+        :aria-label="local ? uiText('本地上级目录') : uiText('上级目录')"
         :disabled="state.busy || !state.listing.parent"
         @click="load(state.listing.parent!)"
       >
@@ -246,14 +252,14 @@ function selectAction(id: string) {
       </button>
       <input
         v-model="state.path"
-        :placeholder="local ? '输入本地目录后回车' : '远程目录'"
-        :aria-label="local ? '本地目录' : '远程目录'"
+        :placeholder="local ? uiText('输入本地目录后回车') : uiText('远程目录')"
+        :aria-label="local ? uiText('本地目录') : uiText('远程目录')"
         :disabled="state.busy"
         @keydown.enter="load(state.path)"
       />
       <button
         class="icon"
-        :aria-label="local ? '刷新本地目录' : '刷新目录'"
+        :aria-label="local ? uiText('刷新本地目录') : uiText('刷新目录')"
         :disabled="state.busy || !state.listing.path"
         @click="load(state.listing.path)"
       >
@@ -261,18 +267,26 @@ function selectAction(id: string) {
       </button>
     </div>
     <div class="sort-tools">
-      <input v-model="query" :aria-label="side + '文件筛选'" placeholder="筛选名称" />
-      <select v-model="order" :aria-label="side + '排序'">
-        <option value="name">名称 ↑</option>
-        <option value="desc">名称 ↓</option>
-        <option value="size">大小 ↓</option>
+      <input
+        v-model="query"
+        :aria-label="uiAction(side, '文件筛选')"
+        :placeholder="uiText('筛选名称')"
+      />
+      <select v-model="order" :aria-label="uiAction(side, '排序')">
+        <option value="name">{{ uiText('名称 ↑') }}</option>
+        <option value="desc">{{ uiText('名称 ↓') }}</option>
+        <option value="size">{{ uiText('大小 ↓') }}</option>
       </select>
-      <label title="显示点号开头的文件">
-        <input type="checkbox" v-model="hidden" :aria-label="'显示' + side + '隐藏文件'" />
-        隐藏项
+      <label :title="uiText('显示点号开头的文件')">
+        <input
+          type="checkbox"
+          v-model="hidden"
+          :aria-label="uiAction('显示', uiAction(side, '隐藏文件'))"
+        />
+        {{ uiText('隐藏项') }}
       </label>
     </div>
-    <div v-if="state.error" role="alert">{{ state.error }}</div>
+    <div v-if="state.error" role="alert">{{ uiMessage(state.error) }}</div>
     <div class="selection" v-if="dual && state.listing.path">
       <label>
         <input
@@ -280,15 +294,15 @@ function selectAction(id: string) {
           :checked="all"
           :indeterminate="!all && !!state.checked.length"
           :disabled="state.busy || !choices.length"
-          :aria-label="'全选' + side + '文件'"
+          :aria-label="uiAction('全选', uiAction(side, '文件'))"
           @change="state.checked = all ? [] : choices.slice()"
         />
-        已选 {{ state.checked.length }}
+        {{ uiText('已选') }} {{ state.checked.length }}
       </label>
       <button :disabled="!state.checked.length || state.busy" @click="emit('batch')">
         <Upload v-if="local" :size="13" />
         <Download v-else :size="13" />
-        {{ local ? '上传所选' : '下载所选' }}
+        {{ local ? uiText('上传所选') : uiText('下载所选') }}
       </button>
     </div>
     <div class="entries" @contextmenu.prevent="openMenu($event)">
@@ -302,7 +316,7 @@ function selectAction(id: string) {
         <input
           v-if="dual"
           type="checkbox"
-          :aria-label="'选择' + side + ' ' + item.name"
+          :aria-label="uiAction('选择', side) + ' ' + item.name"
           v-model="state.checked"
           :value="item.name"
           :disabled="item.special || state.busy"
@@ -325,26 +339,26 @@ function selectAction(id: string) {
         <button
           v-if="!local && !item.special"
           class="icon tiny"
-          :aria-label="'操作 ' + item.name"
-          title="属性与操作"
+          :aria-label="uiText('操作 ') + item.name"
+          :title="uiText('属性与操作')"
           :disabled="state.busy || running"
           @click="emit('actions', item.name)"
         >
           <Ellipsis />
         </button>
-        <small v-if="item.special">不支持</small>
+        <small v-if="item.special">{{ uiText('不支持') }}</small>
         <template v-else-if="!item.dir">
           <small
             v-if="item.name.includes('.tideterm-') && item.name.endsWith('.part')"
             class="text-amber-300"
           >
-            临时
+            {{ uiText('临时') }}
           </small>
           <button
             v-if="!local"
             class="icon tiny"
-            title="编辑文本"
-            :aria-label="'编辑 ' + item.name"
+            :title="uiText('编辑文本')"
+            :aria-label="uiText('编辑 ') + item.name"
             :disabled="running || state.busy"
             @click="emit('edit', item.name)"
           >
@@ -353,8 +367,8 @@ function selectAction(id: string) {
           <small>{{ fmt(item.size) }}</small>
           <button
             class="icon tiny"
-            :title="local ? '上传文件' : '下载文件'"
-            :aria-label="(local ? '上传 ' : '下载 ') + item.name"
+            :title="local ? uiText('上传文件') : uiText('下载文件')"
+            :aria-label="(local ? uiText('上传 ') : uiText('下载 ')) + item.name"
             :disabled="state.busy"
             @click="emit('file', item)"
           >
@@ -366,11 +380,11 @@ function selectAction(id: string) {
       <div class="blank" v-if="!state.busy && !shown.length">
         <template v-if="local && !state.listing.path">
           <Monitor :size="25" />
-          <span>选择本地目录，或在上方输入路径</span>
-          <button class="ghost" @click="choose">打开本地目录</button>
+          <span>{{ uiText('选择本地目录，或在上方输入路径') }}</span>
+          <button class="ghost" @click="choose">{{ uiText('打开本地目录') }}</button>
         </template>
         <span v-else-if="state.listing.path">
-          {{ state.listing.items.length ? '没有符合条件的文件' : '目录为空' }}
+          {{ state.listing.items.length ? uiText('没有符合条件的文件') : uiText('目录为空') }}
         </span>
       </div>
     </div>
@@ -378,7 +392,7 @@ function selectAction(id: string) {
       v-if="menu"
       :x="menu.x"
       :y="menu.y"
-      :label="side + '文件右键菜单'"
+      :label="uiAction(side, '文件右键菜单')"
       :items="menuItems"
       @select="selectAction"
       @close="menu = undefined"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
 import { computed, ref, onMounted } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import type { Id } from '../ipc'
@@ -73,28 +74,37 @@ function open() {
 </script>
 <template>
   <button class="restore" @click="open">
-    续传记录{{ entries.length ? ' · ' + entries.length : '' }}
+    {{ uiText('续传记录') }}{{ entries.length ? ' · ' + entries.length : '' }}
   </button>
-  <dialog ref="box" class="panel file-modal" aria-label="核对中断传输">
-    <h2 tabindex="-1" autofocus>核对中断传输</h2>
+  <dialog ref="box" class="panel file-modal" :aria-label="uiText('核对中断传输')">
+    <h2 tabindex="-1" autofocus>{{ uiText('核对中断传输') }}</h2>
     <p class="target">{{ label }}</p>
     <p>
-      继续前将重新校验来源和已传部分。同名覆盖会再次询问。记录保留 7 天。移除记录将保留临时文件。
+      {{
+        uiText(
+          '继续前将重新校验来源和已传部分。同名覆盖会再次询问。记录保留 7 天。移除记录将保留临时文件。',
+        )
+      }}
     </p>
-    <p v-if="error" class="warn">{{ error }}</p>
-    <p v-else-if="busy">读取中…</p>
-    <p v-if="data.invalid" class="warn">{{ data.invalid }} 条记录无法验证，已跳过。</p>
-    <p v-if="!busy && !entries.length && !error" class="my-4 muted">当前会话没有待恢复的传输。</p>
+    <p v-if="error" class="warn">{{ uiMessage(error) }}</p>
+    <p v-else-if="busy">{{ uiText('读取中…') }}</p>
+    <p v-if="data.invalid" class="warn">
+      {{ data.invalid }} {{ uiText('条记录无法验证，已跳过。') }}
+    </p>
+    <p v-if="!busy && !entries.length && !error" class="my-4 muted">
+      {{ uiText('当前会话没有待恢复的传输。') }}
+    </p>
     <article v-for="row in entries" :key="row.key">
       <b>
-        {{ row.job.relay ? '跨服务器' : row.job.upload ? '上传' : '下载' }} ·
-        {{ row.job.resume ? fmt(row.job.resume.bytes) : '待执行' }} /
+        {{
+          row.job.relay ? uiText('跨服务器') : row.job.upload ? uiText('上传') : uiText('下载')
+        }}
+        · {{ row.job.resume ? fmt(row.job.resume.bytes) : uiText('待执行') }} /
         {{ fmt(row.job.resume?.source.size ?? row.job.size ?? 0) }}
       </b>
       <span v-if="row.job.batch">
-        · 批次 {{ row.job.batch.group.slice(0, 6) }} · {{ row.job.batch.index + 1 }}/{{
-          row.job.batch.count
-        }}
+        {{ uiText('· 批次') }} {{ row.job.batch.group.slice(0, 6) }} ·
+        {{ row.job.batch.index + 1 }}/{{ row.job.batch.count }}
       </span>
       <div class="path">
         {{ row.job.relay || !row.job.upload ? row.job.remote : row.job.local }} →
@@ -106,30 +116,32 @@ function open() {
               : row.job.local
         }}
       </div>
-      <p class="warn" v-if="!row.ready">请先登录原目标会话后重新打开核对窗口。</p>
+      <p class="warn" v-if="!row.ready">{{ uiText('请先登录原目标会话后重新打开核对窗口。') }}</p>
       <div class="actions">
         <button
           v-if="row.job.batch && row.job.batch.count > 1 && batch(row)[0] === row"
           :disabled="busy || !row.ready || !!queue.current || !!queue.conflict"
           @click="resume(row, true)"
         >
-          恢复本批 {{ batch(row).length }} 项
+          {{ uiText('恢复本批') }} {{ batch(row).length }} {{ uiText('项') }}
         </button>
-        <button class="ghost" :disabled="busy" @click="load(row.key)">移除记录</button>
+        <button class="ghost" :disabled="busy" @click="load(row.key)">
+          {{ uiText('移除记录') }}
+        </button>
         <button
           class="primary"
           :disabled="!row.ready || busy || !!queue.current || !!queue.conflict"
           @click="resume(row)"
         >
-          {{ row.job.resume ? '核对并续传' : '核对并执行' }}
+          {{ row.job.resume ? uiText('核对并续传') : uiText('核对并执行') }}
         </button>
       </div>
     </article>
     <div class="actions">
       <button v-if="entries.length > 1" class="ghost" :disabled="busy" @click="clearRecords">
-        移除以上记录
+        {{ uiText('移除以上记录') }}
       </button>
-      <button class="ghost" @click="box?.close()">关闭</button>
+      <button class="ghost" @click="box?.close()">{{ uiText('关闭') }}</button>
     </div>
   </dialog>
 </template>

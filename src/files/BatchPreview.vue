@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
 import { computed, onMounted, ref } from 'vue'
 import { ArrowUpFromLine, ArrowDownToLine, Folder } from 'lucide-vue-next'
 import { fmt } from './browser'
@@ -28,21 +29,22 @@ onMounted(() => dialog.value?.showModal())
   <dialog
     ref="dialog"
     class="panel plan"
-    aria-label="批量传输预览"
+    :aria-label="uiText('批量传输预览')"
     @cancel.prevent="emit('cancel')"
   >
     <h2>
       <component :is="plan.upload ? ArrowUpFromLine : ArrowDownToLine" :size="18" />
-      {{ plan.upload ? '上传' : '下载' }}预览
+      {{ plan.upload ? uiText('上传') : uiText('下载') }}{{ uiText('预览') }}
     </h2>
     <div class="endpoint">{{ endpoint }}</div>
     <div class="break-all">
-      {{ plan.upload ? '远程目录' : '本地目录' }} · {{ plan.destination }}
+      {{ plan.upload ? uiText('远程目录') : uiText('本地目录') }} · {{ plan.destination }}
     </div>
-    <p v-if="plan.error" role="alert">{{ plan.error }}</p>
+    <p v-if="plan.error" role="alert">{{ uiMessage(plan.error) }}</p>
     <template v-else-if="plan.jobs">
       <strong>
-        {{ totals.files }} 个文件 · {{ totals.dirs }} 个目录 · {{ fmt(totals.bytes) }}
+        {{ totals.files }} {{ uiText('个文件 ·') }} {{ totals.dirs }} {{ uiText('个目录 ·') }}
+        {{ fmt(totals.bytes) }}
       </strong>
       <div class="manifest">
         <div v-for="j in plan.jobs" :key="j.remote">
@@ -55,17 +57,17 @@ onMounted(() => dialog.value?.showModal())
           <small v-if="!j.dir">{{ fmt(j.size || 0) }}</small>
         </div>
       </div>
-      <p>同名文件会逐项询问。取消预览不会创建目录或写入文件。</p>
+      <p>{{ uiText('同名文件会逐项询问。取消预览不会创建目录或写入文件。') }}</p>
     </template>
-    <p v-else>正在核对路径和统计大小…</p>
+    <p v-else>{{ uiText('正在核对路径和统计大小…') }}</p>
     <div class="actions">
-      <button autofocus class="ghost" @click="emit('cancel')">取消</button>
+      <button autofocus class="ghost" @click="emit('cancel')">{{ uiText('取消') }}</button>
       <button
         class="primary"
         :disabled="!plan.jobs?.length || !!plan.error"
         @click="emit('confirm')"
       >
-        确认加入队列
+        {{ uiText('确认加入队列') }}
       </button>
     </div>
   </dialog>

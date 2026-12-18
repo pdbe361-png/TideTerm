@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
 import { ref, watch, inject } from 'vue'
 import { Sparkles } from 'lucide-vue-next'
 import { useSessions } from '../sessions/store'
@@ -36,51 +37,54 @@ watch(
 </script>
 <template>
   <div class="op-row">
-    <span class="counter">本机离线</span>
-    <p class="grow">根据中英文故障样本推荐排查方向</p>
+    <span class="counter">{{ uiText('本机离线') }}</span>
+    <p class="grow">{{ uiText('根据中英文故障样本推荐排查方向') }}</p>
     <label class="check">
       <input type="checkbox" v-model="enabled" />
-      仅本次启用
+      {{ uiText('仅本次启用') }}
     </label>
   </div>
   <template v-if="!enabled">
     <div class="empty-ops">
       <Sparkles :size="28" />
-      <b>本地故障分类</b>
-      <p>使用 TF-IDF 和最近邻分类，覆盖 7 类常见报错。无需 API 密钥。</p>
-      <p>仅分析你指定的文字。不会连接云端、执行命令或保存内容。</p>
+      <b>{{ uiText('本地故障分类') }}</b>
+      <p>{{ uiText('使用 TF-IDF 和最近邻分类，覆盖 7 类常见报错。无需 API 密钥。') }}</p>
+      <p>{{ uiText('仅分析你指定的文字。不会连接云端、执行命令或保存内容。') }}</p>
     </div>
   </template>
   <template v-else>
     <textarea
       v-model="text"
-      aria-label="错误信息"
+      :aria-label="uiText('错误信息')"
       rows="5"
       spellcheck="false"
       maxlength="16384"
-      placeholder="输入待分析的错误信息，请先去除密码、私钥和令牌"
+      :placeholder="uiText('输入待分析的错误信息，请先去除密码、私钥和令牌')"
     ></textarea>
     <div class="op-row">
-      <button class="ghost" @click="selection">读取终端选区</button>
-      <button @click="clear">清空</button>
-      <small class="grow">共 16,384 字符，前 200 行，每行取前 2,048 字符</small>
+      <button class="ghost" @click="selection">{{ uiText('读取终端选区') }}</button>
+      <button @click="clear">{{ uiText('清空') }}</button>
+      <small class="grow">{{ uiText('共 16,384 字符，前 200 行，每行取前 2,048 字符') }}</small>
       <button class="primary" :disabled="!text.trim()" @click="findings = diagnose(text)">
-        本地分析
+        {{ uiText('本地分析') }}
       </button>
     </div>
-    <p v-if="notice && !text">{{ notice }}</p>
+    <p v-if="notice && !text">{{ uiMessage(notice) }}</p>
     <template v-if="findings">
       <p v-if="!findings.length" role="status">
-        没有足够相似的样本，无法判断。可以补充原始报错行。
+        {{ uiText('没有足够相似的样本，无法判断。可以补充原始报错行。') }}
       </p>
       <template v-else>
-        <p>以下为相似样本，分值表示文本相似度。请结合实际环境核实原因。</p>
+        <p>{{ uiText('以下为相似样本，分值表示文本相似度。请结合实际环境核实原因。') }}</p>
         <div class="op-list">
           <div class="op-item" v-for="f in findings" :key="f.title">
             <div class="grow">
-              <b>{{ f.title }}</b>
-              <p>{{ f.advice }}</p>
-              <small>第 {{ f.line }} 行 · 参考样本 {{ f.example }}</small>
+              <b>{{ uiMessage(f.title) }}</b>
+              <p>{{ uiMessage(f.advice) }}</p>
+              <small>
+                {{ uiText('第') }} {{ f.line }} {{ uiText('行 · 参考样本') }}
+                {{ uiMessage(f.example) }}
+              </small>
             </div>
             <span class="counter">{{ Math.round(f.score * 100) }}%</span>
           </div>

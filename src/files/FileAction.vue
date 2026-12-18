@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { uiText, uiMessage, uiAction } from '../i18n'
+import { displayTabName } from '../sessions/navigation'
 import { ref, computed, onMounted } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import type { Job } from './queue'
@@ -22,7 +24,8 @@ const sessions = useSessions(),
   to = ref('')
 const peers = computed(() =>
   sessions.tabs.filter(
-    (t) => t.target.type === 'ssh' && !t.target.readOnly && t.phase === 'online' && t.tabId !== id.tabId,
+    (t) =>
+      t.target.type === 'ssh' && !t.target.readOnly && t.phase === 'online' && t.tabId !== id.tabId,
   ),
 )
 const peer = computed(() => peers.value.find((t) => t.connectionId === to.value))
@@ -211,65 +214,76 @@ onMounted(() => {
   <dialog
     ref="box"
     class="panel file-modal"
-    aria-label="远程文件操作"
+    :aria-label="uiText('远程文件操作')"
     @cancel.prevent="!busy && emit('close')"
   >
-    <h2>{{ review ? '核对远程操作' : create ? '新建远程项目' : '属性与操作' }}</h2>
+    <h2>
+      {{ review ? uiText('核对远程操作') : create ? uiText('新建远程项目') : uiText('属性与操作') }}
+    </h2>
     <p class="target">
       <Environment v-if="tab.target.type === 'ssh'" :profile="tab.target.profile" />
-      {{ tab.name }} · {{ tabAddress(tab) }}
+      {{ displayTabName(tab) }} · {{ uiMessage(tabAddress(tab)) }}
     </p>
     <p class="path">{{ path }}</p>
     <div v-if="meta" class="props-grid">
-      <span>{{ meta.dir ? '目录' : fmt(meta.size) }}</span>
-      <span>属主 UID {{ meta.uid ?? '未知' }}</span>
-      <span>组 GID {{ meta.gid ?? '未知' }}</span>
-      <span>权限 {{ meta.mode?.toString(8) ?? '未知' }}</span>
+      <span>{{ meta.dir ? uiText('目录') : fmt(meta.size) }}</span>
+      <span>{{ uiText('属主 UID') }} {{ meta.uid ?? uiText('未知') }}</span>
+      <span>{{ uiText('组 GID') }} {{ meta.gid ?? uiText('未知') }}</span>
+      <span>{{ uiText('权限') }} {{ meta.mode?.toString(8) ?? uiText('未知') }}</span>
       <small>{{ meta.mtime ? new Date(meta.mtime * 1000).toLocaleString() : '' }}</small>
-      <button @click="copy">复制完整路径</button>
+      <button @click="copy">{{ uiText('复制完整路径') }}</button>
     </div>
     <template v-if="isReadOnly(tab.target)">
-      <p>当前为只读连接，允许查看文件属性。</p>
-      <div class="actions"><button class="ghost" @click="emit('close')">关闭</button></div>
+      <p>{{ uiText('当前为只读连接，允许查看文件属性。') }}</p>
+      <div class="actions">
+        <button class="ghost" @click="emit('close')">{{ uiText('关闭') }}</button>
+      </div>
     </template>
     <template v-else-if="review">
-      <h3>{{ labels[op] }}</h3>
+      <h3>{{ uiMessage(labels[op]) }}</h3>
       <p class="target" v-if="op === 'relay'">
-        目标 · {{ peer ? peer.name + ' · ' + tabAddress(peer) : '连接已断开，请返回重新选择' }}
+        {{ uiText('目标 ·') }}
+        {{
+          peer
+            ? displayTabName(peer) + ' · ' + uiMessage(tabAddress(peer))
+            : uiText('连接已断开，请返回重新选择')
+        }}
       </p>
       <section v-if="op === 'relay' && meta?.dir" class="my-2">
         <p>
-          目录预览 · 共 {{ items.length }} 项，计划传输
-          {{ planned.length }} 项。同名文件留空跳过，填写新名称可另存。
+          {{ uiText('目录预览 · 共') }} {{ items.length }} {{ uiText('项，计划传输') }}
+          {{ planned.length }} {{ uiText('项。同名文件留空跳过，填写新名称可另存。') }}
         </p>
         <div class="max-h-44 overflow-auto">
           <div v-for="item in items" :key="item.job.remote" class="py-1 break-all">
             {{ item.job.remote }}
             <span v-if="!item.job.dir">{{ fmt(item.job.size || 0) }}</span>
             <label v-if="item.conflict">
-              同名 · 另存为
+              {{ uiText('同名 · 另存为') }}
               <input
-                aria-label="同名另存为"
+                :aria-label="uiText('同名另存为')"
                 maxlength="255"
                 v-model="item.rename"
-                placeholder="跳过"
+                :placeholder="uiText('跳过')"
               />
             </label>
           </div>
         </div>
-        <p class="warn" v-if="!namesOk">请使用不同的文件名，不可包含路径。</p>
+        <p class="warn" v-if="!namesOk">{{ uiText('请使用不同的文件名，不可包含路径。') }}</p>
       </section>
       <p class="path" v-if="named">{{ dest }}</p>
-      <p v-else-if="op === 'mode'">新权限 {{ mode }}</p>
-      <p v-else class="warn">此操作无法撤销。仅可删除普通文件或空目录。</p>
+      <p v-else-if="op === 'mode'">{{ uiText('新权限') }} {{ mode }}</p>
+      <p v-else class="warn">{{ uiText('此操作无法撤销。仅可删除普通文件或空目录。') }}</p>
       <div class="actions">
-        <button autofocus class="ghost" :disabled="busy" @click="review = false">返回</button>
+        <button autofocus class="ghost" :disabled="busy" @click="review = false">
+          {{ uiText('返回') }}
+        </button>
         <button
           :disabled="busy || !valid || (op === 'relay' && !namesOk)"
           class="primary"
           @click="run()"
         >
-          确认{{ labels[op] }}
+          {{ uiAction('确认', labels[op]) }}
         </button>
       </div>
     </template>
@@ -285,28 +299,40 @@ onMounted(() => {
             @click="pick(String(k))"
             :disabled="busy"
           >
-            {{ label }}
+            {{ uiMessage(label) }}
           </button>
         </template>
       </nav>
       <div v-if="op === 'relay'">
-        <select aria-label="目标服务器" v-model="to" class="w-full p-2 mb-2 rounded bg-slate-900">
+        <select
+          :aria-label="uiText('目标服务器')"
+          v-model="to"
+          class="w-full p-2 mb-2 rounded bg-slate-900"
+        >
           <option value="">
-            {{ peers.length ? '选择已连接的目标服务器' : '请先登录另一个 SSH 会话' }}
+            {{
+              peers.length ? uiText('选择已连接的目标服务器') : uiText('请先登录另一个 SSH 会话')
+            }}
           </option>
           <option v-for="t in peers" :key="t.connectionId" :value="t.connectionId">
-            {{ t.name }} · {{ tabAddress(t) }}
+            {{ displayTabName(t) }} · {{ uiMessage(tabAddress(t)) }}
           </option>
         </select>
-        <p class="mb-2">通过本机内存中转，合并已有目录，文件不覆盖。传输期间请保持两个连接。</p>
+        <p class="mb-2">
+          {{ uiText('通过本机内存中转，合并已有目录，文件不覆盖。传输期间请保持两个连接。') }}
+        </p>
       </div>
       <label v-if="named">
-        {{ ['move', 'copy', 'relay', 'gzip', 'gunzip'].includes(op) ? '目标绝对路径' : '名称' }}
-        <input v-model="target" aria-label="操作目标" maxlength="2048" />
+        {{
+          ['move', 'copy', 'relay', 'gzip', 'gunzip'].includes(op)
+            ? uiText('目标绝对路径')
+            : uiText('名称')
+        }}
+        <input v-model="target" :aria-label="uiText('操作目标')" maxlength="2048" />
       </label>
       <template v-if="op === 'mode'">
         <label>
-          权限数字
+          {{ uiText('权限数字') }}
           <input v-model="mode" maxlength="3" inputmode="numeric" />
         </label>
         <div v-for="(name, i) in bits" :key="name" class="bits">
@@ -322,11 +348,11 @@ onMounted(() => {
           </label>
         </div>
       </template>
-      <p role="alert" v-if="error">{{ error }}</p>
+      <p role="alert" v-if="error">{{ uiMessage(error) }}</p>
       <div class="actions">
-        <button class="ghost" :disabled="busy" @click="emit('close')">取消</button>
+        <button class="ghost" :disabled="busy" @click="emit('close')">{{ uiText('取消') }}</button>
         <button class="primary" :disabled="busy || !valid" @click="preview">
-          {{ busy ? '正在核对…' : '预览操作' }}
+          {{ busy ? uiText('正在核对…') : uiText('预览操作') }}
         </button>
       </div>
     </template>

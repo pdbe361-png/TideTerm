@@ -1,7 +1,8 @@
 //! A local application lock. The persisted verifier is salted; each process
 //! remembers its unlocked revision and observes shared lock revisions.
-use crate::{audit, secure, session::Result, storage::Storage};
+use crate::{audit, hello, protection, secure, session::Result, storage::Storage};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::{
     sync::Mutex,
     time::{Duration, Instant},
@@ -14,10 +15,29 @@ struct Policy {
     revision: i64,
     idle: u16,
     verifier: Option<([u8; secure::SALT_BYTES], [u8; 32])>,
+    hello_binding: Option<Vec<u8>>,
 }
+const HELLO_SCOPE: &str = "application-hello";
+
+fn fingerprint(salt: &[u8], verifier: &[u8]) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    hash.update(salt);
+    hash.update(verifier);
+    hash.finalize().into()
+}
+
 impl Policy {
     fn enabled(&self) -> bool {
         self.verifier.is_some()
+    }
+
+    fn hello_bound(&self) -> bool {
+        let (Some((salt, verifier)), Some(binding)) = (self.verifier, &self.hello_binding) else {
+            return false;
+        };
+        let expected = fingerprint(&salt, &verifier);
+        protection::open(HELLO_SCOPE, binding)
+            .is_ok_and(|actual| bool::from(actual.as_slice().ct_eq(&expected[..])))
     }
 }
 
@@ -29,6 +49,7 @@ pub struct Status {
     idle_minutes: u16,
     revision: i64,
     retry_seconds: u64,
+    hello_enabled: bool,
 }
 
 struct Inner {
@@ -56,6 +77,7 @@ impl Inner {
             idle_minutes: self.policy.idle,
             revision: self.policy.revision,
             retry_seconds: self.retry_seconds(),
+            hello_enabled: self.policy.hello_binding.is_some(),
         }
     }
 }
@@ -70,16 +92,20 @@ pub async fn init(db: &sqlx::SqlitePool) -> sqlx::Result<()> {
     sqlx::query("INSERT OR IGNORE INTO application_lock VALUES(1,0,15,NULL,NULL)")
         .execute(db)
         .await?;
+    // Separate table keeps the application_lock schema readable by 1.0.2.
+    sqlx::query("CREATE TABLE IF NOT EXISTS application_hello(id INTEGER PRIMARY KEY CHECK(id=1),fingerprint BLOB NOT NULL,binding BLOB NOT NULL)")
+        .execute(db).await?;
     Ok(())
 }
 
 async fn read(store: &Storage) -> Result<Policy> {
-    let (revision, idle, salt, verifier): (i64, u16, Option<Vec<u8>>, Option<Vec<u8>>) =
-        sqlx::query_as("SELECT revision,idle,salt,verifier FROM application_lock WHERE id=1")
+    type LockRecord = (i64, u16, Option<Vec<u8>>, Option<Vec<u8>>, Option<Vec<u8>>, Option<Vec<u8>>);
+    let (revision, idle, salt, verifier, hello_fingerprint, hello_binding): LockRecord =
+        sqlx::query_as("SELECT l.revision,l.idle,l.salt,l.verifier,h.fingerprint,h.binding FROM application_lock l LEFT JOIN application_hello h ON h.id=l.id WHERE l.id=1")
             .fetch_one(&store.db)
             .await
             .map_err(|_| "storage")?;
-    let verifier = match (salt, verifier) {
+    let verifier: Option<([u8; secure::SALT_BYTES], [u8; 32])> = match (salt, verifier) {
         (None, None) => None,
         (Some(salt), Some(hash)) => Some((
             salt.try_into().map_err(|_| "storage")?,
@@ -90,10 +116,19 @@ async fn read(store: &Storage) -> Result<Policy> {
     if idle > 240 || revision < 0 {
         return Err("storage".into());
     }
+    let hello_binding = verifier.and_then(|(salt, hash)| {
+        let expected = fingerprint(&salt, &hash);
+        hello_binding.filter(|binding| {
+            !binding.is_empty()
+                && binding.len() <= 4096
+                && hello_fingerprint.as_deref() == Some(&expected[..])
+        })
+    });
     Ok(Policy {
         revision,
         idle,
         verifier,
+        hello_binding,
     })
 }
 
@@ -224,6 +259,35 @@ pub async fn security_unlock(
 }
 
 #[tauri::command]
+pub async fn security_unlock_hello(
+    app: tauri::AppHandle,
+    s: State<'_, Storage>,
+    state: State<'_, Security>,
+    english: Option<bool>,
+) -> Result<Status> {
+    let _auth = state.auth.lock().await;
+    let policy = read(&s).await?;
+    state.sync(policy.clone())?;
+    if !policy.enabled() || !state.locked() || policy.hello_binding.is_none() {
+        return Err("hello_disabled".into());
+    }
+    if !policy.hello_bound() {
+        return Err("hello_binding".into());
+    }
+    hello::verify(&app, english.unwrap_or(false), false).await?;
+    // A successful native verification belongs only to the checked policy.
+    let updated = read(&s).await?;
+    state.sync(updated.clone())?;
+    if updated.revision != policy.revision || !updated.hello_bound() {
+        return Err("stale".into());
+    }
+    let status = state.unlock_revision(policy.revision)?;
+    audit::record(&s, audit::Event::Unlocked, None).await;
+    publish(&app, status);
+    Ok(status)
+}
+
+#[tauri::command]
 pub async fn security_configure(
     app: tauri::AppHandle,
     s: State<'_, Storage>,
@@ -232,6 +296,8 @@ pub async fn security_configure(
     password: Option<String>,
     enabled: bool,
     idle_minutes: u16,
+    hello: Option<bool>,
+    english: Option<bool>,
 ) -> Result<Status> {
     if idle_minutes > 240 {
         return Err("invalid".into());
@@ -254,14 +320,40 @@ pub async fn security_configure(
     } else {
         Some(policy.verifier.ok_or("password")?)
     };
+    let mut hello_record = None;
+    if let Some((salt, hash)) = verifier {
+        let same_verifier = policy.verifier == verifier;
+        let requested = hello.unwrap_or(same_verifier && policy.hello_binding.is_some());
+        if requested {
+            let fingerprint = fingerprint(&salt, &hash);
+            let binding = if same_verifier
+                && policy.hello_binding.is_some()
+                && (hello.is_none() || policy.hello_bound())
+            {
+                policy.hello_binding.clone().ok_or("hello_binding")?
+            } else {
+                hello::verify(&app, english.unwrap_or(false), true).await?;
+                protection::seal(HELLO_SCOPE, &fingerprint).map_err(|_| "hello_binding")?
+            };
+            hello_record = Some((fingerprint, binding));
+        }
+    }
     let (salt, hash) = verifier.map_or((None, None), |(salt, hash)| {
         (Some(salt.to_vec()), Some(hash.to_vec()))
     });
+    let mut transaction = s.db.begin().await.map_err(|_| "storage")?;
     let changed=sqlx::query("UPDATE application_lock SET revision=revision+1,idle=?,salt=?,verifier=? WHERE id=1 AND revision=?")
-        .bind(idle_minutes).bind(salt).bind(hash).bind(policy.revision).execute(&s.db).await.map_err(|_|"storage")?.rows_affected();
+        .bind(idle_minutes).bind(salt).bind(hash).bind(policy.revision).execute(&mut *transaction).await.map_err(|_|"storage")?.rows_affected();
     if changed != 1 {
         return Err("stale".into());
     }
+    if let Some((fingerprint, binding)) = hello_record {
+        sqlx::query("INSERT INTO application_hello(id,fingerprint,binding) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET fingerprint=excluded.fingerprint,binding=excluded.binding")
+            .bind(fingerprint.to_vec()).bind(binding).execute(&mut *transaction).await.map_err(|_|"storage")?;
+    } else {
+        sqlx::query("DELETE FROM application_hello WHERE id=1").execute(&mut *transaction).await.map_err(|_|"storage")?;
+    }
+    transaction.commit().await.map_err(|_| "storage")?;
     let updated = read(&s).await?;
     let revision = updated.revision;
     state.sync(updated)?;
@@ -283,6 +375,9 @@ pub fn allowed_while_locked(command: &str) -> bool {
         command,
         "security_status"
             | "security_unlock"
+            | "security_unlock_hello"
+            | "security_hello_availability"
+            | "ui_language"
             | "security_lock"
             | "ack"
             | "active_tasks"

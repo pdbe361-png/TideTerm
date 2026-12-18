@@ -1,5 +1,6 @@
 import { defaultsForKeys, readKeys, type KeyMap } from './shortcuts'
 import type { ITheme } from '@xterm/xterm'
+import { readLanguage, type UiLanguage } from '../i18n'
 
 const tide = {
   background: '#0c1016',
@@ -160,12 +161,14 @@ export function validWakeShortcut(value: unknown): value is string {
   )
 }
 export type Preferences = {
+  uiLanguage: UiLanguage
   theme: keyof typeof palettes
   uiTheme: 'dark' | 'light' | 'system'
   clipboardExpiry: number
   trayEnabled: boolean
   wakeShortcut: string
   checkUpdatesOnStart: boolean
+  rememberWindowPlacement: boolean
   customTheme: boolean
   customColors: Partial<Record<ColorField, string>>
   opacity: number
@@ -212,12 +215,14 @@ export type Preferences = {
 }
 export function defaults(): Preferences {
   return {
+    uiLanguage: 'zh-CN',
     theme: 'tide',
     uiTheme: 'dark',
     clipboardExpiry: 0,
     trayEnabled: false,
     wakeShortcut: '',
     checkUpdatesOnStart: false,
+    rememberWindowPlacement: true,
     customTheme: false,
     customColors: {},
     opacity: 100,
@@ -268,12 +273,15 @@ export function parsePreferences(raw: string | null): Preferences {
   if (!raw) return next
   const v = JSON.parse(raw)
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw Error('preferences')
+  next.uiLanguage = readLanguage(v.uiLanguage)
   if (typeof v.theme === 'string' && Object.hasOwn(palettes, v.theme)) next.theme = v.theme
   if (['dark', 'light', 'system'].includes(v.uiTheme)) next.uiTheme = v.uiTheme
   if ([0, 30, 60, 120, 300].includes(v.clipboardExpiry)) next.clipboardExpiry = v.clipboardExpiry
   if (typeof v.trayEnabled === 'boolean') next.trayEnabled = v.trayEnabled
   if (validWakeShortcut(v.wakeShortcut)) next.wakeShortcut = v.wakeShortcut
   if (typeof v.checkUpdatesOnStart === 'boolean') next.checkUpdatesOnStart = v.checkUpdatesOnStart
+  if (typeof v.rememberWindowPlacement === 'boolean')
+    next.rememberWindowPlacement = v.rememberWindowPlacement
   if (fonts.includes(v.font)) next.font = v.font
   if (typeof v.customTheme === 'boolean') next.customTheme = v.customTheme
   if (v.customColors && typeof v.customColors === 'object' && !Array.isArray(v.customColors)) {

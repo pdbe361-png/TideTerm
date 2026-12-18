@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
 import { ref, computed, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { Pencil, Trash2, Plus, X, Star, GripVertical } from 'lucide-vue-next'
@@ -193,18 +194,23 @@ function back() {
   <div :class="docked ? 'snippet-docked' : 'veil'" @keydown.esc.stop="back">
     <form class="panel library" :class="{ docked }" @submit.prevent="!template && save()">
       <div class="flex justify-between items-center">
-        <h2>{{ edit ? '编辑快捷命令' : remove ? '删除快捷命令' : '快捷命令' }}</h2>
+        <h2>
+          {{ edit ? uiText('编辑快捷命令') : remove ? uiText('删除快捷命令') : uiText('快捷命令') }}
+        </h2>
         <DockSelect v-if="!docked" panel="snippets" side="dialog" @change="emit('dock', $event)" />
-        <button type="button" class="icon" title="关闭快捷命令" @click="back"><X /></button>
+        <button type="button" class="icon" :title="uiText('关闭快捷命令')" @click="back">
+          <X />
+        </button>
       </div>
       <template v-if="template">
         <p>
-          填写「{{ template.name }}」的参数。仅支持字母、数字、中文和 . _ : / - ，请勿填写密码。
+          {{ uiText('填写「') }}{{ template.name
+          }}{{ uiText('」的参数。仅支持字母、数字、中文和 . _ : / - ，请勿填写密码。') }}
         </p>
         <label v-for="[key, val] in values" :key="key">
           {{ key }}
           <input
-            :aria-label="'参数 ' + key"
+            :aria-label="uiText('参数 ') + key"
             :value="val"
             maxlength="160"
             autocomplete="off"
@@ -213,37 +219,42 @@ function back() {
         </label>
         <pre class="detail">{{ rendered }}</pre>
         <div class="actions">
-          <button type="button" @click="back">取消</button>
+          <button type="button" @click="back">{{ uiText('取消') }}</button>
           <button type="button" class="ghost" :disabled="!valid" @click="submitTemplate(false)">
-            仅填入
+            {{ uiText('仅填入') }}
           </button>
           <button type="button" class="primary" :disabled="!valid" @click="submitTemplate(true)">
-            核对并发送
+            {{ uiText('核对并发送') }}
           </button>
         </div>
       </template>
       <template v-else-if="edit">
         <label>
-          名称
-          <input v-model="edit.name" required maxlength="80" placeholder="例如 查看当前目录" />
+          {{ uiText('名称') }}
+          <input
+            v-model="edit.name"
+            required
+            maxlength="80"
+            :placeholder="uiText('例如 查看当前目录')"
+          />
         </label>
         <label>
-          分类
+          {{ uiText('分类') }}
           <input
             v-model="edit.category"
-            aria-label="快捷命令分类"
+            :aria-label="uiText('快捷命令分类')"
             maxlength="40"
-            placeholder="例如 日常运维"
+            :placeholder="uiText('例如 日常运维')"
           />
         </label>
         <label class="flex items-center gap-2">
           <input type="checkbox" v-model="edit.star" />
-          收藏此命令
+          {{ uiText('收藏此命令') }}
         </label>
         <label>
-          命令内容
+          {{ uiText('命令内容') }}
           <textarea
-            aria-label="命令内容"
+            :aria-label="uiText('命令内容')"
             rows="5"
             required
             maxlength="8192"
@@ -252,22 +263,25 @@ function back() {
           />
         </label>
         <p>
-          用 ${服务名}
-          标记参数，重复参数只填一次。快捷命令保存在本机数据库中。请勿写入密码、密钥或令牌。
+          {{
+            uiText(
+              '用 ${服务名} 标记参数，重复参数只填一次。快捷命令保存在本机数据库中。请勿写入密码、密钥或令牌。',
+            )
+          }}
         </p>
       </template>
-      <p v-else-if="remove">确定删除「{{ remove.name }}」？</p>
+      <p v-else-if="remove">{{ uiText('确定删除「') }}{{ remove.name }}」？</p>
       <template v-else>
         <div class="flex gap-3">
-          <input v-model="q" placeholder="搜索快捷命令" @keydown.enter.prevent />
+          <input v-model="q" :placeholder="uiText('搜索快捷命令')" @keydown.enter.prevent />
           <button class="primary" type="button" @click="newItem">
             <Plus :size="15" />
-            新建命令
+            {{ uiText('新建命令') }}
           </button>
         </div>
         <div class="library-filters">
-          <select aria-label="快捷命令分类筛选" v-model="category" :disabled="busy">
-            <option value="">全部分类</option>
+          <select :aria-label="uiText('快捷命令分类筛选')" v-model="category" :disabled="busy">
+            <option value="">{{ uiText('全部分类') }}</option>
             <option v-for="name in categories" :key="name" :value="name">{{ name }}</option>
           </select>
           <button
@@ -276,10 +290,10 @@ function back() {
             :aria-pressed="starred"
             @click="starred = !starred"
           >
-            仅收藏
+            {{ uiText('仅收藏') }}
           </button>
           <span class="grow" />
-          <small>同类收藏状态内可拖动排序</small>
+          <small>{{ uiText('同类收藏状态内可拖动排序') }}</small>
         </div>
         <div class="listing">
           <div
@@ -297,8 +311,8 @@ function back() {
             <button
               type="button"
               class="icon grip"
-              :aria-label="'排序 ' + i.name"
-              title="拖动排序，或聚焦后按上、下方向键"
+              :aria-label="uiText('排序 ') + i.name"
+              :title="uiText('拖动排序，或聚焦后按上、下方向键')"
               :draggable="!busy"
               @dragstart="beginDrag($event, i)"
               @dragend="endDrag"
@@ -311,7 +325,7 @@ function back() {
               type="button"
               class="icon"
               :class="{ star: i.star }"
-              :aria-label="(i.star ? '取消收藏 ' : '收藏 ') + i.name"
+              :aria-label="(i.star ? uiText('取消收藏 ') : uiText('收藏 ')) + i.name"
               :disabled="busy"
               @click="toggleStar(i)"
             >
@@ -326,7 +340,7 @@ function back() {
               type="button"
               class="icon"
               :disabled="busy"
-              title="修改快捷命令"
+              :title="uiText('修改快捷命令')"
               @click="edit = { ...i }"
             >
               <Pencil />
@@ -335,20 +349,22 @@ function back() {
               type="button"
               class="icon"
               :disabled="busy"
-              title="删除快捷命令"
+              :title="uiText('删除快捷命令')"
               @click="remove = i"
             >
               <Trash2 />
             </button>
           </div>
-          <p v-if="!filtered.length" class="py-6 text-center">暂无匹配的快捷命令</p>
+          <p v-if="!filtered.length" class="py-6 text-center">{{ uiText('暂无匹配的快捷命令') }}</p>
         </div>
-        <p>选择命令后填入命令栏，核对后再发送。</p>
+        <p>{{ uiText('选择命令后填入命令栏，核对后再发送。') }}</p>
       </template>
-      <p v-if="err">{{ err }}</p>
+      <p v-if="err">{{ uiMessage(err) }}</p>
       <div class="actions" v-if="edit || remove">
-        <button type="button" @click="back" class="ghost">取消</button>
-        <button class="primary" :disabled="busy">{{ remove ? '确认删除' : '保存命令' }}</button>
+        <button type="button" @click="back" class="ghost">{{ uiText('取消') }}</button>
+        <button class="primary" :disabled="busy">
+          {{ remove ? uiText('确认删除') : uiText('保存命令') }}
+        </button>
       </div>
     </form>
   </div>

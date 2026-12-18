@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
+import { displayTabName } from '../sessions/navigation'
 import { onMounted, ref } from 'vue'
 import { X } from 'lucide-vue-next'
 import { journal, keyFor } from './journal'
@@ -44,38 +46,57 @@ function close() {
 }
 </script>
 <template>
-  <dialog ref="box" class="panel command-blocks" aria-label="命令块" @cancel.prevent="close">
+  <dialog
+    ref="box"
+    class="panel command-blocks"
+    :aria-label="uiText('命令块')"
+    @cancel.prevent="close"
+  >
     <div class="flex gap-3 items-center">
-      <h2>命令块</h2>
-      <span class="truncate grow">{{ tab.name }}</span>
-      <button class="icon" aria-label="关闭命令块" @click="close"><X /></button>
+      <h2>{{ uiText('命令块') }}</h2>
+      <span class="truncate grow">{{ displayTabName(tab) }}</span>
+      <button class="icon" :aria-label="uiText('关闭命令块')" @click="close"><X /></button>
     </div>
-    <p>只在当前连接保留最近 50 条，每条最多 2,000 行、60,000 字符。原终端内容不变。</p>
-    <p v-if="running" class="live">运行中 · {{ running }}</p>
-    <p v-if="!blocks.length && !running">暂无结果。请先启用 Shell 集成并在正常提示符下执行命令。</p>
+    <p>
+      {{ uiText('只在当前连接保留最近 50 条，每条最多 2,000 行、60,000 字符。原终端内容不变。') }}
+    </p>
+    <p v-if="running" class="live">{{ uiText('运行中 ·') }} {{ running }}</p>
+    <p v-if="!blocks.length && !running">
+      {{ uiText('暂无结果。请先启用 Shell 集成并在正常提示符下执行命令。') }}
+    </p>
     <details v-for="item in blocks" :key="item.id">
       <summary>
-        <span>{{ item.status }} · {{ item.duration }} ms</span>
+        <span>{{ uiMessage(item.status) }} · {{ item.duration }} ms</span>
         <code>{{ item.command }}</code>
       </summary>
-      <small v-if="item.truncated">输出较长或超出回滚范围，以下仅显示末尾部分。</small>
-      <pre>{{ item.body || '（无输出）' }}</pre>
+      <small v-if="item.truncated">
+        {{ uiText('输出较长或超出回滚范围，以下仅显示末尾部分。') }}
+      </small>
+      <pre>{{ item.body || uiText('（无输出）') }}</pre>
       <div class="flex gap-4">
-        <button @click="copy(item.command)">复制命令</button>
-        <button @click="copy(item.body)">复制输出</button>
-        <button @click="copy(item.command + '\n' + item.body)">复制整块</button>
-        <button class="ml-auto" :disabled="!item.body" @click="selected = item">保存输出</button>
+        <button @click="copy(item.command)">{{ uiText('复制命令') }}</button>
+        <button @click="copy(item.body)">{{ uiText('复制输出') }}</button>
+        <button @click="copy(item.command + '\n' + item.body)">{{ uiText('复制整块') }}</button>
+        <button class="ml-auto" :disabled="!item.body" @click="selected = item">
+          {{ uiText('保存输出') }}
+        </button>
       </div>
     </details>
     <div v-if="selected" class="confirm">
-      由当前 Windows 用户加密保存命令和输出，最多 20 份，每份上限 256 KiB。请先确认不含敏感数据。
+      {{
+        uiText(
+          '由当前 Windows 用户加密保存命令和输出，最多 20 份，每份上限 256 KiB。请先确认不含敏感数据。',
+        )
+      }}
       <pre>{{ selected.command }}</pre>
       <div class="actions">
-        <button @click="close">取消</button>
-        <button class="primary" :disabled="busy" @click="archive">确认保存输出</button>
+        <button @click="close">{{ uiText('取消') }}</button>
+        <button class="primary" :disabled="busy" @click="archive">
+          {{ uiText('确认保存输出') }}
+        </button>
       </div>
     </div>
-    <p role="status" v-else>{{ result }}</p>
+    <p role="status" v-else>{{ uiMessage(result) }}</p>
   </dialog>
 </template>
 <style scoped>

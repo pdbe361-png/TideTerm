@@ -210,7 +210,7 @@ async fn login_agent(
             .collect::<Vec<_>>()
             .join("\n");
         dialog
-            .ask("agent", detail, vec![("密钥序号".into(), true)])
+            .ask("agent", detail, vec![(crate::locale::text("密钥序号", "Key number").into(), true)])
             .await?
             .first()
             .and_then(|v| v.trim().parse::<usize>().ok())
@@ -296,9 +296,9 @@ async fn login(
         mode => {
             let is_key = mode == "key";
             let title = if is_key {
-                "私钥口令（未加密可留空）"
+                crate::locale::text("私钥口令（未加密可留空）", "Private key passphrase (leave blank if unencrypted)")
             } else {
-                "密码"
+                crate::locale::text("密码", "Password")
             };
             let secret = if let Some(value) = store.vault(p, SecretOp::Read).await? {
                 value
@@ -588,7 +588,7 @@ pub async fn connect(
             store.clone(),
             dialog.clone(),
             stream,
-            "跳板机",
+            crate::locale::text("跳板机", "Jump host"),
         )
         .await?;
         stream.phase("connecting")?;
@@ -606,9 +606,9 @@ pub async fn connect(
             }
         })?;
         gateway = Some(hop);
-        authenticate(ch.into_stream(), &p, store, dialog, stream, "目标主机").await?
+        authenticate(ch.into_stream(), &p, store, dialog, stream, crate::locale::text("目标主机", "Target host")).await?
     } else {
-        authenticate(dial(&p).await?, &p, store, dialog, stream, "服务器").await?
+        authenticate(dial(&p).await?, &p, store, dialog, stream, crate::locale::text("服务器", "Server")).await?
     };
     stream.phase("shell")?;
     let ch = timeout(Duration::from_secs(20), async {

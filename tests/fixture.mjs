@@ -34,9 +34,11 @@ export async function login(
   save = false,
   name = '',
   remember = false,
+  group = '',
 ) {
   await page.getByRole('button', { name: '新建 SSH 连接' }).click()
   if (name) await page.getByPlaceholder('默认使用主机地址').fill(name)
+  if (group) await page.getByPlaceholder('未分组', { exact: true }).fill(group)
   await page.getByPlaceholder('IP 或域名').fill('127.0.0.1')
   await page.locator('input[type=number]').fill(String(env.port))
   await page.getByPlaceholder('登录用户').fill('test')

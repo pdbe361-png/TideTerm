@@ -31,12 +31,12 @@ mod desktop {
             ..Default::default()
         };
         fill(&mut data.szTip, "TideTerm");
-        fill(&mut data.szInfoTitle, "TideTerm · 命令已结束");
+        fill(&mut data.szInfoTitle, crate::locale::text("TideTerm · 命令已结束", "TideTerm · Command finished"));
         fill(
             &mut data.szInfo,
             &exit_code
-                .map(|n| format!("退出码 {n}"))
-                .unwrap_or_else(|| "请在终端查看结果".to_owned()),
+                .map(|n| format!("{}{n}", crate::locale::text("退出码 ", "Exit code ")))
+                .unwrap_or_else(|| crate::locale::text("请在终端查看结果", "Check the result in the terminal").to_owned()),
         );
         data
     }

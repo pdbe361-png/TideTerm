@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
 import { computed, ref, watch } from 'vue'
 import {
   ArrowDownToLine,
@@ -32,23 +33,27 @@ watch(
 )
 </script>
 <template>
-  <section v-if="q.rows.length" class="queue" aria-label="文件传输队列">
+  <section v-if="q.rows.length" class="queue" :aria-label="uiText('文件传输队列')">
     <div class="queue-head">
       <button :aria-expanded="expanded" @click="expanded = !expanded">
         <ListOrdered :size="15" />
-        队列 {{ q.completed }} / {{ q.rows.length }}
+        {{ uiText('队列') }} {{ q.completed }} / {{ q.rows.length }}
         <component :is="expanded ? ChevronDown : ChevronUp" :size="12" />
       </button>
       <span class="grow"></span>
       <button
         v-if="q.pending || q.current || q.state.paused"
         @click="q.toggle"
-        :title="q.state.paused ? '继续未开始的任务' : '当前任务完成后暂停'"
+        :title="q.state.paused ? uiText('继续未开始的任务') : uiText('当前任务完成后暂停')"
       >
-        {{ q.state.paused ? '继续队列' : '暂停队列' }}
+        {{ q.state.paused ? uiText('继续队列') : uiText('暂停队列') }}
       </button>
-      <button v-if="ended" title="移除已结束任务及其续传记录，保留临时文件" @click="q.clear">
-        清记录
+      <button
+        v-if="ended"
+        :title="uiText('移除已结束任务及其续传记录，保留临时文件')"
+        @click="q.clear"
+      >
+        {{ uiText('清记录') }}
       </button>
     </div>
     <div v-if="q.current" class="current">
@@ -56,9 +61,9 @@ watch(
         <span>{{ fmt(q.current.done) }} / {{ fmt(q.current.total) }}</span>
         <span class="grow"></span>
         <button v-if="!q.current.job.dir" class="mr-3" @click="q.cancel(q.current, true)">
-          暂停传输
+          {{ uiText('暂停传输') }}
         </button>
-        <button @click="q.cancel(q.current)">取消传输</button>
+        <button @click="q.cancel(q.current)">{{ uiText('取消传输') }}</button>
       </div>
       <progress :value="q.current.done" :max="q.current.total || 1" />
     </div>
@@ -81,29 +86,33 @@ watch(
         >
           {{ t.job.remote.split('/').pop() }}{{ t.job.relay ? ' → ' + t.job.relay.label : '' }}
         </span>
-        <small :title="t.error">{{ labels[t.status] }}</small>
+        <small :title="uiMessage(t.error)">{{ uiMessage(labels[t.status]) }}</small>
         <template v-if="t.status === 'done' && t.job.upload">
-          <button @click="emit('copy', t.job.remote)" aria-label="复制上传路径">复制路径</button>
-          <button @click="emit('reveal', t.job.remote)" aria-label="打开上传目录">所在目录</button>
+          <button @click="emit('copy', t.job.remote)" :aria-label="uiText('复制上传路径')">
+            {{ uiText('复制路径') }}
+          </button>
+          <button @click="emit('reveal', t.job.remote)" :aria-label="uiText('打开上传目录')">
+            {{ uiText('所在目录') }}
+          </button>
         </template>
-        <button v-if="t.status === 'waiting'" @click="q.cancel(t)">取消排队</button>
+        <button v-if="t.status === 'waiting'" @click="q.cancel(t)">{{ uiText('取消排队') }}</button>
         <button
           v-if="t.checkpoint && ['paused', 'failed', 'cancelled'].includes(t.status)"
           @click="q.retry(t, true)"
-          title="核对已传内容后继续"
+          :title="uiText('核对已传内容后继续')"
         >
-          续传
+          {{ uiText('续传') }}
         </button>
-        <button v-if="t.status === 'paused'" @click="q.cancel(t)">取消</button>
+        <button v-if="t.status === 'paused'" @click="q.cancel(t)">{{ uiText('取消') }}</button>
         <button
           v-if="t.status === 'failed' || t.status === 'cancelled'"
           @click="q.retry(t)"
-          title="从头传输，保留原有临时文件"
+          :title="uiText('从头传输，保留原有临时文件')"
         >
-          重试
+          {{ uiText('重试') }}
         </button>
         <div class="detail-msg" v-if="t.error">
-          {{ t.error }}
+          {{ uiMessage(t.error) }}
           <span v-if="t.part" :title="t.part">· {{ t.part }}</span>
         </div>
       </div>

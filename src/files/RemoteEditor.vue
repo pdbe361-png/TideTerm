@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
 import { tokens, foldEnds, difference } from './editor'
 import { onMounted, onBeforeUnmount, ref, computed, watch, nextTick } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
@@ -19,7 +20,9 @@ const question = ref<'save' | 'drop'>()
 const online = computed(() =>
   s.tabs.some((t) => t.connectionId === props.doc.connectionId && t.phase === 'online'),
 )
-const readOnly = computed(() => s.tabs.some((t) => t.connectionId === props.doc.connectionId && isReadOnly(t.target)))
+const readOnly = computed(() =>
+  s.tabs.some((t) => t.connectionId === props.doc.connectionId && isReadOnly(t.target)),
+)
 const changed = computed(() => body.value !== baseline.value)
 const backup = ref(false),
   tools = ref(false),
@@ -98,7 +101,10 @@ const jump = ref(0),
   draft = ref(false),
   staleDraft = ref(false)
 const canEdit = computed(
-  () => !readOnly.value && !staleDraft.value && (page.value?.total ?? 0) <= (enable.value ? 128 : 16) * 1024 * 1024,
+  () =>
+    !readOnly.value &&
+    !staleDraft.value &&
+    (page.value?.total ?? 0) <= (enable.value ? 128 : 16) * 1024 * 1024,
 )
 async function recover(action: string) {
   try {
@@ -303,32 +309,34 @@ onMounted(async () => {
     >
       <header class="flex items-center gap-2">
         <FilePenLine :size="18" />
-        <h2 class="grow">远程编辑 {{ changed ? '· 未保存' : '' }}</h2>
-        <button class="icon" title="关闭编辑器" :disabled="busy" @click="close"><X /></button>
+        <h2 class="grow">{{ uiText('远程编辑') }} {{ changed ? uiText('· 未保存') : '' }}</h2>
+        <button class="icon" :title="uiText('关闭编辑器')" :disabled="busy" @click="close">
+          <X />
+        </button>
       </header>
       <div class="endpoint">{{ doc.label }}　{{ doc.path }}</div>
       <div v-if="large" class="edit-tools">
-        <button @click="update(false, 0)" :disabled="busy">分块打开</button>
+        <button @click="update(false, 0)" :disabled="busy">{{ uiText('分块打开') }}</button>
       </div>
       <div class="edit-tools" v-if="page">
         <button
           :disabled="!previous.length || changed || busy"
           @click="update(false, previous.at(-1))"
         >
-          上一块
+          {{ uiText('上一块') }}
         </button>
         <span>
-          字节 {{ page.offset }} – {{ page.next }} / {{ page.total }} ·
-          {{ busy ? '正在核对' : canEdit ? '按块编辑' : '只读' }}
+          {{ uiText('字节') }} {{ page.offset }} – {{ page.next }} / {{ page.total }} ·
+          {{ busy ? uiText('正在核对') : canEdit ? uiText('按块编辑') : uiText('只读') }}
         </span>
         <button
           :disabled="page.next === page.total || changed || busy"
           @click="update(false, page.next)"
         >
-          下一块
+          {{ uiText('下一块') }}
         </button>
         <input
-          aria-label="定位字节"
+          :aria-label="uiText('定位字节')"
           type="number"
           min="0"
           :max="(page.total ?? 0) - 1"
@@ -339,72 +347,88 @@ onMounted(async () => {
           @click="update(false, jump)"
           :disabled="busy || changed || !Number.isSafeInteger(jump) || jump < 0"
         >
-          跳转
+          {{ uiText('跳转') }}
         </button>
         <button
           v-if="!readOnly && !canEdit && (page.total ?? 0) <= 128 * 1024 * 1024"
           @click="enableRange"
           :disabled="busy"
         >
-          启用范围编辑
+          {{ uiText('启用范围编辑') }}
         </button>
       </div>
       <div v-if="draft" class="work-note">
-        上次编辑意外中断，本机有加密草稿。
-        <button :disabled="busy || changed" @click="recover('restore')">恢复外部草稿</button>
-        <button :disabled="busy || changed" @click="recover('discard')">丢弃外部草稿</button>
+        {{ uiText('上次编辑意外中断，本机有加密草稿。') }}
+        <button :disabled="busy || changed" @click="recover('restore')">
+          {{ uiText('恢复外部草稿') }}
+        </button>
+        <button :disabled="busy || changed" @click="recover('discard')">
+          {{ uiText('丢弃外部草稿') }}
+        </button>
       </div>
       <div class="work-note" v-if="copyPath">
-        本机临时副本 ·
+        {{ uiText('本机临时副本 ·') }}
         <code>{{ copyPath }}</code>
-        。在记事本中保存并关闭，再载入草稿。关闭本编辑器时将清理副本。
+        {{ uiText('。在记事本中保存并关闭，再载入草稿。关闭本编辑器时将清理副本。') }}
       </div>
       <template v-if="ready">
         <div class="edit-tools">
           <button
             v-if="!page && !copyPath && !draft"
             :disabled="busy || !!question || changed || !online"
-            title="在临时目录创建明文副本并用系统记事本打开"
+            :title="uiText('在临时目录创建明文副本并用系统记事本打开')"
             @click="external('open')"
           >
-            记事本编辑副本
+            {{ uiText('记事本编辑副本') }}
           </button>
           <button
             v-else-if="copyPath"
             :disabled="busy || !!question || changed || !online"
             @click="external('pull')"
           >
-            载入外部修改
+            {{ uiText('载入外部修改') }}
           </button>
           <button
             :disabled="busy || !!question || comparing || !!folded.size"
             @click="tools = !tools"
           >
-            查找替换
+            {{ uiText('查找替换') }}
           </button>
           <button :disabled="!changed || !!question" @click="comparing = !comparing">
-            {{ comparing ? '返回编辑' : '对比改动' }}
+            {{ comparing ? uiText('返回编辑') : uiText('对比改动') }}
           </button>
-          <button v-if="folded.size" @click="folded.clear()">展开全部</button>
-          <small v-if="folded.size">折叠预览 · 展开后可编辑</small>
+          <button v-if="folded.size" @click="folded.clear()">{{ uiText('展开全部') }}</button>
+          <small v-if="folded.size">{{ uiText('折叠预览 · 展开后可编辑') }}</small>
           <label class="ml-auto">
             <input type="checkbox" v-model="backup" :disabled="busy || !!question" />
-            保存前备份 .bak
+            {{ uiText('保存前备份 .bak') }}
           </label>
         </div>
         <div class="edit-tools" v-if="tools && !question && !comparing && !folded.size">
-          <input aria-label="查找文字" placeholder="查找" v-model="needle" @keydown.enter="find" />
-          <input aria-label="替换文字" placeholder="替换为" v-model="replacement" />
-          <button @click="find">查找下一处</button>
+          <input
+            :aria-label="uiText('查找文字')"
+            :placeholder="uiText('查找')"
+            v-model="needle"
+            @keydown.enter="find"
+          />
+          <input
+            :aria-label="uiText('替换文字')"
+            :placeholder="uiText('替换为')"
+            v-model="replacement"
+          />
+          <button @click="find">{{ uiText('查找下一处') }}</button>
           <button v-if="page" :disabled="busy || changed || !needle" @click="findAcross">
-            跨块查找
+            {{ uiText('跨块查找') }}
           </button>
-          <button :disabled="busy || !online || !canEdit" @click="replaceAll">全部替换</button>
+          <button :disabled="busy || !online || !canEdit" @click="replaceAll">
+            {{ uiText('全部替换') }}
+          </button>
         </div>
         <div v-if="comparing" class="difference">
           <p>
-            从第 {{ diff.line }} 行开始 · 原文 {{ diff.removed.length }} 行 · 新内容
-            {{ diff.added.length }} 行
+            {{ uiText('从第') }} {{ diff.line }} {{ uiText('行开始 · 原文') }}
+            {{ diff.removed.length }} {{ uiText('行 · 新内容') }} {{ diff.added.length }}
+            {{ uiText('行') }}
           </p>
           <pre class="text-rose-300">{{ diff.removed.map((s) => '− ' + s).join('\n') }}</pre>
           <pre class="text-emerald-300">{{ diff.added.map((s) => '+ ' + s).join('\n') }}</pre>
@@ -418,7 +442,10 @@ onMounted(async () => {
               <button
                 tabindex="-1"
                 :aria-label="
-                  '第 ' + (i + 1) + ' 行' + (ends.has(i) ? (folded.has(i) ? ' 展开' : ' 折叠') : '')
+                  uiText('第 ') +
+                  (i + 1) +
+                  uiText(' 行') +
+                  (ends.has(i) ? (folded.has(i) ? uiText(' 展开') : uiText(' 折叠')) : '')
                 "
                 :disabled="!color || !ends.has(i)"
                 @click="fold(i)"
@@ -434,7 +461,7 @@ onMounted(async () => {
           <textarea
             v-show="!folded.size"
             ref="input"
-            aria-label="远程文本"
+            :aria-label="uiText('远程文本')"
             v-model="body"
             :readonly="busy || !online || !!question || !canEdit"
             spellcheck="false"
@@ -444,25 +471,33 @@ onMounted(async () => {
           />
         </div>
       </template>
-      <p v-if="!online">连接已断开，可复制草稿。重新连接后请重新打开文件。</p>
-      <p role="status" v-if="message || busy">{{ busy ? '正在处理…' : message }}</p>
+      <p v-if="!online">{{ uiText('连接已断开，可复制草稿。重新连接后请重新打开文件。') }}</p>
+      <p role="status" v-if="message || busy">
+        {{ busy ? uiText('正在处理…') : uiMessage(message) }}
+      </p>
       <div class="actions" v-if="question">
         <p class="grow">
-          {{ question === 'save' ? '重新校验内容并替换远程文件？' : '关闭后将丢失未保存的内容。' }}
+          {{
+            question === 'save'
+              ? uiText('重新校验内容并替换远程文件？')
+              : uiText('关闭后将丢失未保存的内容。')
+          }}
         </p>
-        <button class="ghost" @click="question = undefined">取消</button>
-        <button v-if="question === 'save'" class="primary" @click="update(true)">确认保存</button>
-        <button v-else class="primary" @click="emit('close')">放弃修改</button>
+        <button class="ghost" @click="question = undefined">{{ uiText('取消') }}</button>
+        <button v-if="question === 'save'" class="primary" @click="update(true)">
+          {{ uiText('确认保存') }}
+        </button>
+        <button v-else class="primary" @click="emit('close')">{{ uiText('放弃修改') }}</button>
       </div>
       <div class="actions" v-else>
-        <p class="grow">UTF-8 · {{ page ? '分块模式' : '最多 1 MiB' }}</p>
-        <button class="ghost" :disabled="busy" @click="close">关闭</button>
+        <p class="grow">UTF-8 · {{ page ? uiText('分块模式') : uiText('最多 1 MiB') }}</p>
+        <button class="ghost" :disabled="busy" @click="close">{{ uiText('关闭') }}</button>
         <button
           class="primary"
           :disabled="busy || !changed || !ready || !online || !canEdit"
           @click="question = 'save'"
         >
-          保存到服务器
+          {{ uiText('保存到服务器') }}
         </button>
       </div>
     </div>

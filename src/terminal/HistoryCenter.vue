@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { History, Star, X, Copy, Trash2, PenLine } from 'lucide-vue-next'
@@ -240,50 +241,54 @@ function close() {
     ref="box"
     class="journal"
     :class="{ docked }"
-    aria-label="命令历史管理"
+    :aria-label="uiText('命令历史管理')"
     @cancel.prevent="close"
     @keydown.esc.stop="docked && close()"
   >
     <header>
       <History :size="18" />
-      <b>命令历史</b>
+      <b>{{ uiText('命令历史') }}</b>
       <button class="ghost" :disabled="aggregate || busy || !scope" @click="toggleArchive">
-        {{ archive ? '返回命令' : '输出归档' }}
+        {{ archive ? uiText('返回命令') : uiText('输出归档') }}
       </button>
       <span class="grow" />
       <DockSelect v-if="!docked" panel="history" side="dialog" @change="emit('dock', $event)" />
-      <button aria-label="关闭历史管理" class="icon" @click="emit('close')"><X /></button>
+      <button :aria-label="uiText('关闭历史管理')" class="icon" @click="emit('close')">
+        <X />
+      </button>
     </header>
     <div class="filters">
-      <select aria-label="历史项目" v-model="project" :disabled="busy">
-        <option value="">全部项目</option>
+      <select :aria-label="uiText('历史项目')" v-model="project" :disabled="busy">
+        <option value="">{{ uiText('全部项目') }}</option>
         <option v-for="p in ops.projects" :key="p.id" :value="p.id">{{ p.name }}</option>
       </select>
-      <select aria-label="历史分组" v-model="group" :disabled="busy">
-        <option :value="null">全部分组</option>
-        <option value="">未分组</option>
+      <select :aria-label="uiText('历史分组')" v-model="group" :disabled="busy">
+        <option :value="null">{{ uiText('全部分组') }}</option>
+        <option value="">{{ uiText('未分组') }}</option>
         <option v-for="g in groups" :key="g">{{ g }}</option>
       </select>
-      <select aria-label="历史服务器" v-model="scope" :disabled="busy">
+      <select :aria-label="uiText('历史服务器')" v-model="scope" :disabled="busy">
         <option v-if="!archive && targets.size > 1" :value="allMatches">
-          全部匹配目标（{{ targets.size }}）
+          {{ uiText('全部匹配目标（') }}{{ targets.size }}）
         </option>
         <option v-for="[id, label] in targets" :key="id" :value="id">{{ label }}</option>
       </select>
     </div>
-    <template v-if="!scope"><p>没有匹配的会话</p></template>
+    <template v-if="!scope">
+      <p>{{ uiText('没有匹配的会话') }}</p>
+    </template>
     <template v-else-if="data || aggregate">
       <div v-if="archive && data">
-        <p>手动保存的命令输出，按目标最多保留 20 份。旧归档会被替换。</p>
+        <p>{{ uiText('手动保存的命令输出，按目标最多保留 20 份。旧归档会被替换。') }}</p>
         <pre v-if="preview">{{ preview }}</pre>
-        <button v-if="preview" @click="reset">返回列表</button>
+        <button v-if="preview" @click="reset">{{ uiText('返回列表') }}</button>
         <div v-else class="results">
           <div class="row" v-for="item in data.archives" :key="item.id">
             <button class="grow truncate" @click="read(item.id)">{{ item.text }}</button>
             <small>{{ new Date(item.last).toLocaleString() }}</small>
-            <button @click="update('forget', { id: item.id })">移除归档</button>
+            <button @click="update('forget', { id: item.id })">{{ uiText('移除归档') }}</button>
           </div>
-          <p v-if="!data.archives.length">暂无输出归档</p>
+          <p v-if="!data.archives.length">{{ uiText('暂无输出归档') }}</p>
         </div>
       </div>
       <template v-else>
@@ -295,42 +300,50 @@ function close() {
               :disabled="busy"
               @change="update(data.enabled ? 'disable' : 'enable')"
             />
-            在此目标保存命令历史
+            {{ uiText('在此目标保存命令历史') }}
           </label>
           <select
-            aria-label="历史保留期限"
+            :aria-label="uiText('历史保留期限')"
             :value="data.days"
             :disabled="busy"
             @change="changePeriod"
           >
-            <option :value="0">不按天过期</option>
+            <option :value="0">{{ uiText('不按天过期') }}</option>
             <option v-for="days in [7, 30, 90]" :key="days" :value="days">
-              保留 {{ days }} 天
+              {{ uiText('保留') }} {{ days }} {{ uiText('天') }}
             </option>
           </select>
         </div>
         <p v-if="data">
-          默认关闭。开启后符合条件的单行命令会由 Windows 当前用户加密保存，最多 500
-          条。请勿输入凭据。关闭后保留旧记录，仅收藏项参与提示。
+          {{
+            uiText(
+              '默认关闭。开启后符合条件的单行命令会由 Windows 当前用户加密保存，最多 500 条。请勿输入凭据。关闭后保留旧记录，仅收藏项参与提示。',
+            )
+          }}
         </p>
-        <p v-else>已匹配 {{ targets.size }} 个目标。仅当前连接的命令可直接填入命令栏。</p>
-        <p v-if="aggregate && busy">正在读取匹配目标的历史…</p>
+        <p v-else>
+          {{ uiText('已匹配') }} {{ targets.size }}
+          {{ uiText('个目标。仅当前连接的命令可直接填入命令栏。') }}
+        </p>
+        <p v-if="aggregate && busy">{{ uiText('正在读取匹配目标的历史…') }}</p>
         <div class="filterbar">
-          <input placeholder="搜索命令、备注或分类" v-model="text" class="grow" />
-          <select v-model="category" aria-label="历史分类">
-            <option value="">全部分类</option>
+          <input :placeholder="uiText('搜索命令、备注或分类')" v-model="text" class="grow" />
+          <select v-model="category" :aria-label="uiText('历史分类')">
+            <option value="">{{ uiText('全部分类') }}</option>
             <option v-for="c in categories" :key="c">{{ c }}</option>
           </select>
-          <button :class="{ on: savedOnly }" @click="savedOnly = !savedOnly">仅收藏</button>
+          <button :class="{ on: savedOnly }" @click="savedOnly = !savedOnly">
+            {{ uiText('仅收藏') }}
+          </button>
           <button @click="frequency = !frequency">
-            {{ frequency ? '按最近排序' : '按频率排序' }}
+            {{ frequency ? uiText('按最近排序') : uiText('按频率排序') }}
           </button>
         </div>
         <div class="results" v-if="!editing">
           <div class="row" v-for="i in visibleRows" :key="JSON.stringify([i.owner, i.text])">
             <button
               class="icon"
-              :aria-label="i.star ? '取消收藏命令' : '收藏命令'"
+              :aria-label="i.star ? uiText('取消收藏命令') : uiText('收藏命令')"
               :class="{ star: i.star }"
               :disabled="busy"
               @click="save(i, !i.star)"
@@ -345,24 +358,29 @@ function close() {
               <small>{{ [i.category, i.help].filter(Boolean).join(' · ') }}</small>
             </div>
             <small>
-              {{ i.count }} 次
+              {{ i.count }} {{ uiText('次') }}
               <br />
               {{ new Date(i.last).toLocaleString() }}
             </small>
-            <button class="icon" aria-label="备注分类" :disabled="busy" @click="editing = { ...i }">
+            <button
+              class="icon"
+              :aria-label="uiText('备注分类')"
+              :disabled="busy"
+              @click="editing = { ...i }"
+            >
               <PenLine />
             </button>
-            <button class="icon" aria-label="复制历史" @click="copy(i)"><Copy /></button>
+            <button class="icon" :aria-label="uiText('复制历史')" @click="copy(i)"><Copy /></button>
             <button
-              title="仅填入当前连接的命令栏"
+              :title="uiText('仅填入当前连接的命令栏')"
               :disabled="i.owner !== active || busy"
               @click="fill(i)"
             >
-              填入
+              {{ uiText('填入') }}
             </button>
             <button
               class="icon"
-              aria-label="删除历史"
+              :aria-label="uiText('删除历史')"
               :disabled="busy"
               @click="update('remove', { command: i.text }, i.owner)"
             >
@@ -370,58 +388,73 @@ function close() {
             </button>
           </div>
           <p v-if="!matching.length && !busy">
-            暂无匹配的历史。打开记录后，在命令栏发送命令，或在已识别提示符的终端中输入。
+            {{
+              uiText('暂无匹配的历史。打开记录后，在命令栏发送命令，或在已识别提示符的终端中输入。')
+            }}
           </p>
         </div>
         <div v-if="!editing && pageCount > 1" class="pages">
-          <button :disabled="page === 1" @click="page--">上一页</button>
+          <button :disabled="page === 1" @click="page--">{{ uiText('上一页') }}</button>
           <span>{{ page }} / {{ pageCount }}</span>
-          <button :disabled="page === pageCount" @click="page++">下一页</button>
+          <button :disabled="page === pageCount" @click="page++">{{ uiText('下一页') }}</button>
         </div>
         <form v-if="editing" @submit.prevent="save(editing)">
           <code>{{ editing.text }}</code>
           <label>
-            分类
+            {{ uiText('分类') }}
             <input v-model="editing.category" maxlength="40" />
           </label>
           <label>
-            备注
+            {{ uiText('备注') }}
             <input v-model="editing.help" maxlength="160" />
           </label>
-          <button type="button" class="ghost" @click="reset">取消</button>
-          <button class="primary">保存备注</button>
+          <button type="button" class="ghost" @click="reset">{{ uiText('取消') }}</button>
+          <button class="primary">{{ uiText('保存备注') }}</button>
         </form>
       </template>
       <div class="foot">
-        <span v-if="error" role="alert">{{ error }}</span>
-        <span v-else>{{ archive ? data?.archives.length : matching.length }} 条</span>
+        <span v-if="error" role="alert">{{ uiMessage(error) }}</span>
+        <span v-else>
+          {{ archive ? data?.archives.length : matching.length }} {{ uiText('条') }}
+        </span>
         <span class="grow" />
         <template v-if="confirm === 'retention'">
           <b>
             {{
               retention
-                ? '立即清除超过 ' + retention + ' 天的非收藏历史，后续按此期限清理？'
-                : '关闭自动过期？'
+                ? uiText('立即清除超过 ') +
+                  retention +
+                  uiText(' 天的非收藏历史，后续按此期限清理？')
+                : uiText('关闭自动过期？')
             }}
           </b>
-          <button @click="reset">取消</button>
-          <button @click="update('retention', { days: retention })">确认期限</button>
+          <button @click="reset">{{ uiText('取消') }}</button>
+          <button @click="update('retention', { days: retention })">
+            {{ uiText('确认期限') }}
+          </button>
         </template>
         <template v-else-if="confirm">
-          <b v-if="confirm === 'clearAll'">清空全部目标历史、收藏和输出归档？无法撤销。</b>
-          <b v-else>清空当前目标的{{ confirm === 'purge' ? '输出归档' : '历史记录' }}？</b>
-          <button @click="reset">取消</button>
-          <button @click="update(confirm)">确认清空</button>
+          <b v-if="confirm === 'clearAll'">
+            {{ uiText('清空全部目标历史、收藏和输出归档？无法撤销。') }}
+          </b>
+          <b v-else>
+            {{ uiText('清空当前目标的')
+            }}{{ confirm === 'purge' ? uiText('输出归档') : uiText('历史记录') }}？
+          </b>
+          <button @click="reset">{{ uiText('取消') }}</button>
+          <button @click="update(confirm)">{{ uiText('确认清空') }}</button>
         </template>
         <template v-else-if="data">
-          <button :disabled="busy" @click="confirm = 'clearAll'">清理全部目标</button>
+          <button :disabled="busy" @click="confirm = 'clearAll'">
+            {{ uiText('清理全部目标') }}
+          </button>
           <button :disabled="busy" @click="confirm = archive ? 'purge' : 'clear'">
-            {{ archive ? '清空归档' : '清空当前目标历史' }}
+            {{ archive ? uiText('清空归档') : uiText('清空当前目标历史') }}
           </button>
         </template>
       </div>
     </template>
-    <p v-else>{{ error || '读取中…' }}</p>
+    <p v-else>{{ uiMessage(error) || uiText('读取中…') }}</p>
   </component>
 </template>
 <style scoped>

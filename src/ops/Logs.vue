@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText, uiMessage, uiAction } from '../i18n'
 import { inject, ref, computed, watch } from 'vue'
 import { Search, ChartColumn } from 'lucide-vue-next'
 import { captureKey, type Sample, analyze, levels } from './analysis'
@@ -52,58 +53,66 @@ watch(
 <template>
   <div class="op-row">
     <p class="grow">
-      本机分析 · {{ s.active?.dormant ? '请先连接终端' : s.active?.name || '请选择终端' }}
-      {{ sample ? ' · ' + sample.scope : '' }}{{ sample?.limited ? ' · 仅显示最近内容' : '' }}
+      {{ uiText('本机分析 ·') }}
+      {{ s.active?.dormant ? uiText('请先连接终端') : s.active?.name || uiText('请选择终端') }}
+      {{ sample ? ' · ' + uiMessage(sample.scope) : ''
+      }}{{ sample?.limited ? uiText(' · 仅显示最近内容') : '' }}
     </p>
-    <small v-if="rules.length">插件规则 {{ Math.min(128, rules.length) }} 条</small>
-    <button v-if="sample" class="ghost" @click="sample = undefined">清除快照</button>
+    <small v-if="rules.length">
+      {{ uiText('插件规则') }} {{ Math.min(128, rules.length) }} {{ uiText('条') }}
+    </small>
+    <button v-if="sample" class="ghost" @click="sample = undefined">
+      {{ uiText('清除快照') }}
+    </button>
     <button class="primary" :disabled="!s.active || s.active.dormant" @click="refresh">
       <ChartColumn :size="16" />
-      读取终端
+      {{ uiText('读取终端') }}
     </button>
   </div>
   <div v-if="!sample" class="empty-ops">
     <Search :size="25" />
-    <b>按级别和关键词查看日志</b>
-    <p>优先读取选区，否则读取最近 5,000 行，最多 512 K 个字符。</p>
-    <p>分析内容只保留到离开此页，不写入诊断日志。</p>
+    <b>{{ uiText('按级别和关键词查看日志') }}</b>
+    <p>{{ uiText('优先读取选区，否则读取最近 5,000 行，最多 512 K 个字符。') }}</p>
+    <p>{{ uiText('分析内容只保留到离开此页，不写入诊断日志。') }}</p>
   </div>
   <template v-else>
     <div class="op-row stats">
       <button
         v-for="(l, i) in levels"
         :key="l"
-        :aria-label="l + '日志'"
+        :aria-label="uiAction(l, '日志')"
         :class="{ on: filter === l }"
         @click="filter = l"
       >
-        {{ l }}
+        {{ uiMessage(l) }}
         <b>{{ counts[i] }}</b>
       </button>
     </div>
     <div class="op-row">
-      <input class="grow" placeholder="搜索当前日志" v-model="q" />
+      <input class="grow" :placeholder="uiText('搜索当前日志')" v-model="q" />
       <label class="check">
         <input type="checkbox" v-model="repeats" />
-        仅看重复内容
+        {{ uiText('仅看重复内容') }}
       </label>
     </div>
     <div class="op-list log-lines">
-      <p class="hint" v-if="!filtered.length">没有符合条件的日志。</p>
+      <p class="hint" v-if="!filtered.length">{{ uiText('没有符合条件的日志。') }}</p>
       <div class="log-row" v-for="r in filtered.slice(page * 80, (page + 1) * 80)" :key="r.index">
         <small>{{ r.index }}</small>
-        <span :data-severity="r.level">{{ r.level }}</span>
+        <span :data-severity="r.level">{{ uiMessage(r.level) }}</span>
         <code>{{ r.text }}</code>
         <small v-if="r.count > 1">×{{ r.count }}</small>
       </div>
     </div>
     <div class="op-row">
       <p class="grow">
-        匹配 {{ filtered.length }} 条 · 第 {{ page + 1 }} /
-        {{ Math.max(1, Math.ceil(filtered.length / 80)) }} 页
+        {{ uiText('匹配') }} {{ filtered.length }} {{ uiText('条 · 第') }} {{ page + 1 }} /
+        {{ Math.max(1, Math.ceil(filtered.length / 80)) }} {{ uiText('页') }}
       </p>
-      <button :disabled="!page" @click="page--">上一页</button>
-      <button :disabled="(page + 1) * 80 >= filtered.length" @click="page++">下一页</button>
+      <button :disabled="!page" @click="page--">{{ uiText('上一页') }}</button>
+      <button :disabled="(page + 1) * 80 >= filtered.length" @click="page++">
+        {{ uiText('下一页') }}
+      </button>
     </div>
   </template>
 </template>

@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { uiMessage } from '../i18n'
 import { computed, onMounted, ref, watch } from 'vue'
 import { Search, X, CornerDownLeft, ArrowDownUp, LockKeyhole } from 'lucide-vue-next'
 import { useSessions } from './store'
-import { matchesTab, tabAddress, tabStatus } from './navigation'
+import { displayTabName, matchesTab, tabAddress, tabStatus } from './navigation'
+import { uiText } from '../i18n'
 
 const emit = defineEmits<{ select: [id: string]; cancel: [] }>()
 const s = useSessions()
@@ -11,12 +13,13 @@ const query = ref('')
 const cursor = ref(s.activeId)
 const rows = computed(() => {
   // Display the actual endpoint of an open connection, even if its saved profile was edited.
-  const groups = new Map(s.profiles.map((p) => [p.id, p.group || '未分组']))
+  const groups = new Map(s.profiles.map((p) => [p.id, p.group || uiText('未分组')]))
   return s.tabs.map((t, i) => {
-    const group = t.target.type === 'ssh' ? (groups.get(t.target.profile.id) ?? '临时会话') : ''
+    const group =
+      t.target.type === 'ssh' ? (groups.get(t.target.profile.id) ?? uiText('临时会话')) : ''
     return {
       id: t.tabId,
-      name: t.name,
+      name: displayTabName(t),
       number: i + 1,
       group,
       address: tabAddress(t),
@@ -65,7 +68,12 @@ function key(e: KeyboardEvent) {
 }
 </script>
 <template>
-  <dialog ref="dialog" aria-label="切换已打开的标签" class="tab-picker" @cancel.prevent="dismiss">
+  <dialog
+    ref="dialog"
+    :aria-label="uiText('切换已打开的标签')"
+    class="tab-picker"
+    @cancel.prevent="dismiss"
+  >
     <div class="prompt">
       <Search :size="19" />
       <input
@@ -74,20 +82,20 @@ function key(e: KeyboardEvent) {
         spellcheck="false"
         v-model="query"
         role="combobox"
-        aria-label="搜索已打开的标签"
+        :aria-label="uiText('搜索已打开的标签')"
         aria-expanded="true"
         aria-controls="tab-results"
         :aria-activedescendant="selected && 'option-' + selected.id"
-        placeholder="搜索标签名称、分组、用户、地址或 #序号"
+        :placeholder="uiText('搜索标签名称、分组、用户、地址或 #序号')"
         @keydown="key"
       />
-      <button class="icon" aria-label="关闭标签搜索" @click="dismiss"><X /></button>
+      <button class="icon" :aria-label="uiText('关闭标签搜索')" @click="dismiss"><X /></button>
     </div>
     <div class="caption">
-      <span>已打开的标签</span>
+      <span>{{ uiText('已打开的标签') }}</span>
       <span aria-live="polite">{{ results.length }} / {{ rows.length }}</span>
     </div>
-    <div id="tab-results" role="listbox" aria-label="匹配的标签">
+    <div id="tab-results" role="listbox" :aria-label="uiText('匹配的标签')">
       <button
         v-for="r in results"
         :key="r.id"
@@ -104,22 +112,27 @@ function key(e: KeyboardEvent) {
             {{ r.address }}{{ r.group ? '  ·  ' + r.group : '' }}
           </small>
         </div>
-        <LockKeyhole v-if="r.protected" :size="14" aria-label="已保护" class="text-amber-300" />
-        <span v-if="r.id === s.activeId" class="current">当前</span>
+        <LockKeyhole
+          v-if="r.protected"
+          :size="14"
+          :aria-label="uiText('已保护')"
+          class="text-amber-300"
+        />
+        <span v-if="r.id === s.activeId" class="current">{{ uiText('当前') }}</span>
         <i class="dot" :class="r.phase"></i>
-        <span>{{ r.status }}</span>
+        <span>{{ uiMessage(r.status) }}</span>
       </button>
     </div>
     <p v-if="!results.length" role="status">
-      {{ rows.length ? '没有匹配的标签' : '还没有打开的标签' }}
+      {{ rows.length ? uiText('没有匹配的标签') : uiText('还没有打开的标签') }}
     </p>
     <div class="hints">
       <ArrowDownUp :size="13" />
-      选择
+      {{ uiText('选择') }}
       <CornerDownLeft :size="14" />
-      切换
+      {{ uiText('切换') }}
       <span class="grow"></span>
-      仅切换标签，不会新建连接
+      {{ uiText('仅切换标签，不会新建连接') }}
     </div>
   </dialog>
 </template>

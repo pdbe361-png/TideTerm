@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
 import { ref, computed } from 'vue'
 import { Puzzle, Trash2 } from 'lucide-vue-next'
 import { useOps, type Plugin, type Item, type Rule, message } from './store'
@@ -76,40 +77,50 @@ async function update(item: Item<Plugin>, mode: 'toggle' | 'install' | 'remove')
 </script>
 <template>
   <p>
-    日志插件使用本机文字匹配，无脚本、文件访问或网络能力。内置分级优先，未分类行按首条匹配规则标记。安装后须手动启用。
+    {{
+      uiText(
+        '日志插件使用本机文字匹配，无脚本、文件访问或网络能力。内置分级优先，未分类行按首条匹配规则标记。安装后须手动启用。',
+      )
+    }}
   </p>
-  <p role="alert" v-if="err">{{ err }}</p>
+  <p role="alert" v-if="err">{{ uiMessage(err) }}</p>
   <template v-if="preview">
-    <h3>核对规则 · {{ preview.name }}</h3>
+    <h3>{{ uiText('核对规则 ·') }} {{ preview.name }}</h3>
     <div class="op-list">
       <div class="op-item" v-for="(r, i) in preview.detail.rules" :key="i">
         <b class="grow">{{ r.contains }}</b>
-        {{ r.level }}
+        {{ uiMessage(r.level) }}
       </div>
     </div>
     <div class="op-actions">
-      <button class="ghost" :disabled="busy" @click="preview = undefined">取消</button>
-      <button class="primary" :disabled="busy" @click="update(preview, 'install')">安装插件</button>
+      <button class="ghost" :disabled="busy" @click="preview = undefined">
+        {{ uiText('取消') }}
+      </button>
+      <button class="primary" :disabled="busy" @click="update(preview, 'install')">
+        {{ uiText('安装插件') }}
+      </button>
     </div>
   </template>
   <template v-else-if="removing">
-    <h3>卸载插件「{{ removing.name }}」？</h3>
+    <h3>{{ uiText('卸载插件「') }}{{ removing.name }}」？</h3>
     <div class="op-actions">
-      <button class="ghost" @click="removing = undefined">取消</button>
-      <button class="danger" :disabled="busy" @click="update(removing, 'remove')">确认卸载</button>
+      <button class="ghost" @click="removing = undefined">{{ uiText('取消') }}</button>
+      <button class="danger" :disabled="busy" @click="update(removing, 'remove')">
+        {{ uiText('确认卸载') }}
+      </button>
     </div>
   </template>
   <template v-else>
     <div class="op-row">
       <input
         type="file"
-        aria-label="选择插件文件"
+        :aria-label="uiText('选择插件文件')"
         accept=".json"
         :disabled="busy"
         @change="select"
       />
       <span class="grow"></span>
-      <span class="counter">{{ total }} / 128 条已启用</span>
+      <span class="counter">{{ total }} {{ uiText('/ 128 条已启用') }}</span>
     </div>
     <div class="op-list">
       <div class="op-item" v-for="item in ops.plugins" :key="item.id">
@@ -117,23 +128,24 @@ async function update(item: Item<Plugin>, mode: 'toggle' | 'install' | 'remove')
         <div class="grow">
           <b>{{ item.name }}</b>
           <small class="block">
-            {{ item.detail.rules.length }} 条规则 · {{ item.detail.enabled ? '已启用' : '已停用' }}
+            {{ item.detail.rules.length }} {{ uiText('条规则 ·') }}
+            {{ item.detail.enabled ? uiText('已启用') : uiText('已停用') }}
           </small>
         </div>
         <button class="ghost" :disabled="busy" @click="update(item, 'toggle')">
-          {{ item.detail.enabled ? '停用' : '启用' }}
+          {{ item.detail.enabled ? uiText('停用') : uiText('启用') }}
         </button>
         <button
           class="icon"
           :disabled="busy"
-          :aria-label="'卸载 ' + item.name"
+          :aria-label="uiText('卸载 ') + item.name"
           @click="removing = item"
         >
           <Trash2 />
         </button>
       </div>
       <p class="hint" v-if="!ops.plugins.length">
-        尚未安装插件。可照下方示例创建 UTF-8 JSON 文件，每个插件最多 32 条规则。
+        {{ uiText('尚未安装插件。可照下方示例创建 UTF-8 JSON 文件，每个插件最多 32 条规则。') }}
       </p>
     </div>
     <pre>{{

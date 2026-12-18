@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
 import { computed, reactive, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { FolderOpen, X } from 'lucide-vue-next'
@@ -65,7 +66,7 @@ function submit(open = true) {
       host: p.host.trim(),
       name: p.name.trim() || p.host.trim(),
       keyPath: p.auth === 'key' ? p.keyPath : '',
-      remember: save.value && ['password','key'].includes(p.auth) && p.remember,
+      remember: save.value && ['password', 'key'].includes(p.auth) && p.remember,
     },
     save.value,
     open,
@@ -81,32 +82,39 @@ function submit(open = true) {
       @keydown.esc="emit('cancel')"
     >
       <div class="flex items-center justify-between">
-        <h2>{{ exists ? '编辑会话' : initial ? '另存为新会话' : '新建 SSH 连接' }}</h2>
-        <button type="button" class="icon" aria-label="关闭窗口" @click="emit('cancel')">
+        <h2>
+          {{
+            exists ? uiText('编辑会话') : initial ? uiText('另存为新会话') : uiText('新建 SSH 连接')
+          }}
+        </h2>
+        <button type="button" class="icon" :aria-label="uiText('关闭窗口')" @click="emit('cancel')">
           <X />
         </button>
       </div>
       <label v-if="!initial && sessions.presets.length">
-        会话模板
-        <select v-model="choice" aria-label="会话模板">
-          <option value="">自动匹配分组</option>
-          <option value="-">不使用模板</option>
+        {{ uiText('会话模板') }}
+        <select v-model="choice" :aria-label="uiText('会话模板')">
+          <option value="">{{ uiText('自动匹配分组') }}</option>
+          <option value="-">{{ uiText('不使用模板') }}</option>
           <option v-for="t in sessions.presets" :key="t.id" :value="t.id">{{ t.name }}</option>
         </select>
-        <span v-if="selected">来源 · {{ selected.name }} {{ selected.group }}，手填值优先</span>
+        <span v-if="selected">
+          {{ uiText('来源 ·') }} {{ selected.name }} {{ selected.group
+          }}{{ uiText('，手填值优先') }}
+        </span>
       </label>
       <div class="grid grid-cols-2 gap-3">
         <label>
-          会话名称
-          <input v-model.trim="p.name" placeholder="默认使用主机地址" />
+          {{ uiText('会话名称') }}
+          <input v-model.trim="p.name" :placeholder="uiText('默认使用主机地址')" />
         </label>
         <label>
-          分组 · 用 / 分级
+          {{ uiText('分组 · 用 / 分级') }}
           <input
             v-model.trim="p.group"
             list="session-folders"
             maxlength="160"
-            placeholder="未分组"
+            :placeholder="uiText('未分组')"
           />
         </label>
       </div>
@@ -119,17 +127,17 @@ function submit(open = true) {
       </datalist>
       <div class="grid grid-cols-[1fr_90px] gap-3">
         <label>
-          主机地址
+          {{ uiText('主机地址') }}
           <input
             v-model.trim="p.host"
             required
-            placeholder="IP 或域名"
+            :placeholder="uiText('IP 或域名')"
             autocomplete="off"
             pattern="[^\s/\\@]+"
           />
         </label>
         <label>
-          端口
+          {{ uiText('端口') }}
           <input
             v-model.number="p.port"
             @input="manual.add('port')"
@@ -141,37 +149,41 @@ function submit(open = true) {
         </label>
       </div>
       <label>
-        用户名
+        {{ uiText('用户名') }}
         <input
           v-model.trim="p.user"
           @input="manual.add('user')"
           required
-          placeholder="登录用户"
+          :placeholder="uiText('登录用户')"
           autocomplete="off"
         />
       </label>
       <label>
-        认证方式
-        <select v-model="p.auth" aria-label="认证方式">
-          <option value="password">密码</option>
-          <option value="key">本地私钥</option>
-          <option value="interactive">键盘交互</option>
+        {{ uiText('认证方式') }}
+        <select v-model="p.auth" :aria-label="uiText('认证方式')">
+          <option value="password">{{ uiText('密码') }}</option>
+          <option value="key">{{ uiText('本地私钥') }}</option>
+          <option value="interactive">{{ uiText('键盘交互') }}</option>
           <option value="agent">Windows OpenSSH Agent</option>
         </select>
       </label>
-      <p v-if="p.auth === 'agent'" class="duplicate-note">使用本机已运行的 SSH Agent 中的公钥身份，连接时核验服务器并选择密钥。</p>
+      <p v-if="p.auth === 'agent'" class="duplicate-note">
+        {{ uiText('使用本机已运行的 SSH Agent 中的公钥身份，连接时核验服务器并选择密钥。') }}
+      </p>
       <label v-if="p.auth === 'key'">
-        私钥路径
+        {{ uiText('私钥路径') }}
         <div class="flex gap-2">
-          <input v-model="p.keyPath" required placeholder="选择本机密钥文件" />
+          <input v-model="p.keyPath" required :placeholder="uiText('选择本机密钥文件')" />
           <button class="icon" type="button" @click="choose"><FolderOpen /></button>
         </div>
       </label>
       <label v-if="gateways.length || p.jumpId">
-        跳板机
-        <select v-model="p.jumpId" aria-label="跳板机">
-          <option value="">直接连接</option>
-          <option v-if="missing" disabled :value="p.jumpId">原跳板不可用，请重新选择</option>
+        {{ uiText('跳板机') }}
+        <select v-model="p.jumpId" :aria-label="uiText('跳板机')">
+          <option value="">{{ uiText('直接连接') }}</option>
+          <option v-if="missing" disabled :value="p.jumpId">
+            {{ uiText('原跳板不可用，请重新选择') }}
+          </option>
           <option v-for="g in gateways" :key="g.id" :value="g.id">
             {{ g.name }} · {{ g.user }}@{{ g.host }}:{{ g.port }}
           </option>
@@ -179,66 +191,68 @@ function submit(open = true) {
       </label>
       <label v-if="initial?.blocked" class="check">
         <input type="checkbox" :checked="!p.blocked" @change="p.blocked = !p.blocked" />
-        已核实代理要求并允许按当前设置连接
+        {{ uiText('已核实代理要求并允许按当前设置连接') }}
       </label>
       <div class="flex flex-wrap gap-3">
         <label class="check">
           <input v-model="save" type="checkbox" :disabled="!!initial" />
-          保存会话
+          {{ uiText('保存会话') }}
         </label>
-        <label class="check" v-if="save && ['password','key'].includes(p.auth)">
+        <label class="check" v-if="save && ['password', 'key'].includes(p.auth)">
           <input type="checkbox" v-model="p.remember" />
-          在系统凭据库记住{{ p.auth === 'key' ? '口令' : '密码' }}
+          {{ uiText('在系统凭据库记住') }}{{ p.auth === 'key' ? uiText('口令') : uiText('密码') }}
         </label>
       </div>
       <details class="extra-fields">
-        <summary>会话资料与环境 {{ meta.env ? ' · ' + meta.env : '' }}</summary>
+        <summary>
+          {{ uiText('会话资料与环境') }} {{ meta.env ? ' · ' + uiMessage(meta.env) : '' }}
+        </summary>
         <div class="grid grid-cols-2 gap-3 mt-3">
           <label>
-            所属环境
-            <select v-model="meta.env" @change="manual.add('env')" aria-label="所属环境">
-              <option value="">未标记</option>
-              <option v-for="v of environments" :key="v">{{ v }}</option>
+            {{ uiText('所属环境') }}
+            <select v-model="meta.env" @change="manual.add('env')" :aria-label="uiText('所属环境')">
+              <option value="">{{ uiText('未标记') }}</option>
+              <option v-for="v of environments" :key="v">{{ uiMessage(v) }}</option>
             </select>
           </label>
           <label class="check">
             <input type="checkbox" v-model="meta.pin" />
-            组内置顶
+            {{ uiText('组内置顶') }}
           </label>
           <label>
-            负责人
+            {{ uiText('负责人') }}
             <input v-model.trim="meta.owner" @input="manual.add('owner')" maxlength="80" />
           </label>
           <label>
-            到期时间
+            {{ uiText('到期时间') }}
             <input type="date" v-model="meta.expires" />
           </label>
           <label class="col-span-2">
-            会话标签
+            {{ uiText('会话标签') }}
             <input
               v-model.trim="meta.tags"
               @input="manual.add('tags')"
               maxlength="160"
-              placeholder="如 Web、容器、数据库"
+              :placeholder="uiText('如 Web、容器、数据库')"
             />
           </label>
           <label class="col-span-2">
-            备注
+            {{ uiText('备注') }}
             <input
               v-model.trim="meta.note"
               maxlength="500"
-              placeholder="可搜索，请勿填写密码或密钥"
+              :placeholder="uiText('可搜索，请勿填写密码或密钥')"
             />
           </label>
         </div>
       </details>
       <p v-if="duplicate" class="duplicate-note">
-        已有相同登录目标 · {{ duplicate.group || '未分组' }} /
-        {{ duplicate.name }}，将保留独立配置。
+        {{ uiText('已有相同登录目标 ·') }} {{ duplicate.group || uiText('未分组') }} /
+        {{ duplicate.name }}{{ uiText('，将保留独立配置。') }}
       </p>
-      <p>连接时先核验服务器指纹，再根据认证方式提供凭据。</p>
+      <p>{{ uiText('连接时先核验服务器指纹，再根据认证方式提供凭据。') }}</p>
       <div class="actions">
-        <button class="ghost" type="button" @click="emit('cancel')">取消</button>
+        <button class="ghost" type="button" @click="emit('cancel')">{{ uiText('取消') }}</button>
         <button
           v-if="save"
           type="button"
@@ -246,9 +260,9 @@ function submit(open = true) {
           :disabled="!p.host || !p.user || !p.port"
           @click="submit(false)"
         >
-          仅保存
+          {{ uiText('仅保存') }}
         </button>
-        <button :disabled="p.blocked || missing" class="primary">连接</button>
+        <button :disabled="p.blocked || missing" class="primary">{{ uiText('连接') }}</button>
       </div>
     </form>
   </div>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText, uiMessage, uiAction } from '../i18n'
 import { computed, ref } from 'vue'
 import {
   actions,
@@ -45,7 +46,7 @@ function capture(e: KeyboardEvent, name: Action) {
   }
   const other = names.find((n) => n !== name && keys.value[n] === code)
   if (other) {
-    message.value = label(code) + ' 已用于“' + actions[other] + '”，请先解除原绑定。'
+    message.value = label(code) + ' 已用于“' + uiText(actions[other]) + '”，请先解除原绑定。'
     return
   }
   keys.value = { ...keys.value, [name]: code }
@@ -67,43 +68,46 @@ function cancel() {
 </script>
 <template>
   <div class="heading">
-    <b>应用快捷键</b>
-    <button @click="restore">还原快捷键</button>
+    <b>{{ uiText('应用快捷键') }}</b>
+    <button @click="restore">{{ uiText('还原快捷键') }}</button>
   </div>
   <label class="key-preset">
-    快捷键方案
-    <select aria-label="快捷键方案" :value="preset" @change="applyPreset">
-      <option value="default">TideTerm 默认</option>
-      <option value="classic">经典终端快捷键</option>
-      <option value="custom" disabled>自定义</option>
+    {{ uiText('快捷键方案') }}
+    <select :aria-label="uiText('快捷键方案')" :value="preset" @change="applyPreset">
+      <option value="default">{{ uiText('TideTerm 默认') }}</option>
+      <option value="classic">{{ uiText('经典终端快捷键') }}</option>
+      <option value="custom" disabled>{{ uiText('自定义') }}</option>
     </select>
   </label>
   <p>
-    经典终端快捷键方案包含 Alt+O 搜索标签、Alt+R 历史管理与 Insert
-    组合键复制粘贴。未另行绑定时，Ctrl+Shift+C/V 也可以使用。点击按键可再自定义。
+    {{
+      uiText(
+        '经典终端快捷键方案包含 Alt+O 搜索标签、Alt+R 历史管理与 Insert 组合键复制粘贴。未另行绑定时，Ctrl+Shift+C/V 也可以使用。点击按键可再自定义。',
+      )
+    }}
   </p>
   <div v-for="name in names" :key="name" class="binding">
-    <span>{{ actions[name] }}</span>
+    <span>{{ uiMessage(actions[name]) }}</span>
     <button
       class="key"
       :class="{ listening: listening === name }"
-      :aria-label="'录制' + actions[name]"
+      :aria-label="uiAction('录制', actions[name])"
       @click="start(name)"
       @keydown="capture($event, name)"
       @blur="cancel"
     >
-      {{ listening === name ? '请按组合键' : label(keys[name]) }}
+      {{ listening === name ? uiText('请按组合键') : label(keys[name]) }}
     </button>
     <button
       :disabled="!keys[name]"
-      :aria-label="'解除' + actions[name]"
+      :aria-label="uiAction('解除', actions[name])"
       @click="keys = { ...keys, [name]: '' }"
     >
-      解除
+      {{ uiText('解除') }}
     </button>
   </div>
-  <div v-if="message" role="alert">{{ message }}</div>
-  <p v-else>Ctrl+Tab 和 Ctrl+Shift+Tab 切换标签。Ctrl+D 等终端按键保持透传。</p>
+  <div v-if="message" role="alert">{{ uiMessage(message) }}</div>
+  <p v-else>{{ uiText('Ctrl+Tab 和 Ctrl+Shift+Tab 切换标签。Ctrl+D 等终端按键保持透传。') }}</p>
 </template>
 <style scoped>
 .heading,

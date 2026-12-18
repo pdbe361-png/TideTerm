@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
 import type { DockSide, PanelName } from './model'
 import type { Zone } from './layout'
 import { panelLabels } from './layout'
@@ -34,7 +35,7 @@ const axis = () => (props.zone === 'bottom' ? 'height' : 'width')
     :style="{ gridArea: zone }"
   >
     <div v-if="!full" class="dock-bar">
-      <div class="dock-tabs" role="tablist" aria-label="停靠面板">
+      <div class="dock-tabs" role="tablist" :aria-label="uiText('停靠面板')">
         <button
           v-for="member in members"
           :key="member"
@@ -44,16 +45,18 @@ const axis = () => (props.zone === 'bottom' ? 'height' : 'width')
           :class="{ selected: panel === member }"
           @click="emit('select', member)"
         >
-          {{ panelLabels[member] }}
+          {{ uiMessage(panelLabels[member]) }}
         </button>
       </div>
-      <small v-if="side !== zone" title="窄窗口临时停靠底部，窗口加宽后恢复">窄窗</small>
+      <small v-if="side !== zone" :title="uiText('窄窗口临时停靠底部，窗口加宽后恢复')">
+        {{ uiText('窄窗') }}
+      </small>
       <DockSelect :panel="panel" :side="side" @change="emit('dock', panel, $event)" />
     </div>
     <div class="dock-content"><slot /></div>
     <ResizeHandle
       v-if="visible && !full && zone && limit >= (zone === 'bottom' ? 110 : 220)"
-      :label="'调整' + panelLabels[panel] + '尺寸'"
+      :label="uiText('调整') + uiMessage(panelLabels[panel]) + uiText('尺寸')"
       :edge="zone === 'bottom' ? 'top' : zone === 'left' ? 'right' : 'left'"
       :value="value"
       :min="zone === 'bottom' ? 110 : 220"

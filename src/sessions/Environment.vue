@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { uiMessage } from '../i18n'
 import type { Profile } from '../ipc'
 defineProps<{ profile: Profile }>()
 </script>
 <template>
   <span v-if="profile.meta?.env" class="env-tag" :data-env="profile.meta.env">
-    {{ profile.meta.env }}
+    {{ uiMessage(profile.meta.env) }}
   </span>
 </template>
 <style>

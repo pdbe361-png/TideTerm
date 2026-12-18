@@ -150,10 +150,13 @@ impl Stream {
     async fn echo(&mut self) -> Result {
         self.phase("online")?;
         self.output(b"\x1b[1;36mTideTerm\x1b[0m  /  ").await?;
-        let intro = "中文回显  \x1b[32m●\x1b[0m  UTF-8\r\n\r\n";
+        let intro = crate::locale::text("中文回显  \x1b[32m●\x1b[0m  UTF-8\r\n\r\n", "Local echo  \x1b[32m●\x1b[0m  UTF-8\r\n\r\n");
         self.output(&intro.as_bytes()[..1]).await?;
         self.output(&intro.as_bytes()[1..]).await?;
-        self.output("这是本地回显终端，输入的内容不会执行。\r\n\r\n左侧新建 SSH 连接，右上角「本地终端」可打开 PowerShell、CMD 和 WSL。\r\n\x1b[90m按 Enter 换行，Ctrl+L 清屏，默认 Ctrl+Shift+F 查找。\x1b[0m\r\n\r\n\x1b[32m❯\x1b[0m ".as_bytes()).await?;
+        self.output(crate::locale::text(
+            "这是本地回显终端，输入的内容不会执行。\r\n\r\n左侧新建 SSH 连接，右上角「本地终端」可打开 PowerShell、CMD 和 WSL。\r\n\x1b[90m按 Enter 换行，Ctrl+L 清屏，默认 Ctrl+Shift+F 查找。\x1b[0m\r\n\r\n\x1b[32m❯\x1b[0m ",
+            "This is a local echo terminal. Input is displayed without executing.\r\n\r\nCreate an SSH session on the left, or open PowerShell, CMD, or WSL from Local terminal.\r\n\x1b[90mEnter for newline, Ctrl+L to clear, Ctrl+Shift+F to find.\x1b[0m\r\n\r\n\x1b[32m❯\x1b[0m "
+        ).as_bytes()).await?;
         while let Some(msg) = self.input.recv().await {
             match msg {
                 Input::Resize(cols, rows) => (self.sink)(Event::Size { cols, rows })?,

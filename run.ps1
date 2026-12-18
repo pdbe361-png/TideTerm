@@ -1,6 +1,22 @@
-param([ValidateSet('dev','test','build','run','package','desktop-test','phase2-test','phase3-test','phase4-test','phase5-test','phase6-test','phase6-extra-test','phase61-test','phase7-test','phase8-test','phase9-test','phase91-test','phase91r2-test','phase92-test','phase93-test','phase94-test','phase94r2-test','phase95-test','phase100-test','phase102-test','soak95-smoke','soak95-short','soak95-24','soak95-72','soak24','soak72','stress9','stress')][string]$Action='run')
+param(
+    [ValidateSet('dev','test','build','run','package','package-signed','desktop-test','phase2-test','phase3-test','phase4-test','phase5-test','phase6-test','phase6-extra-test','phase61-test','phase7-test','phase8-test','phase9-test','phase91-test','phase91r2-test','phase92-test','phase93-test','phase94-test','phase94r2-test','phase95-test','phase100-test','phase102-test','phase103-test','soak95-smoke','soak95-short','soak95-24','soak95-72','soak24','soak72','stress9','stress')][string]$Action='run',
+    [string]$SigningThumbprint = $env:TIDETERM_SIGN_THUMBPRINT,
+    [string]$TimestampUrl = $env:TIDETERM_SIGN_TIMESTAMP
+)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
+$tools = Join-Path $env:LOCALAPPDATA 'winterm-dev'
+# Optional isolated Rust GNU toolchain. Normal MSVC workstations use their existing setup.
+if ((Test-Path -LiteralPath "$tools/cargo/bin/rustc.exe") -and (Test-Path -LiteralPath "$tools/toolchains/settings.toml")) {
+    $env:RUSTUP_HOME = "$tools/toolchains"
+    $env:CARGO_HOME = "$tools/cargo"
+    $env:Path = "$tools/cargo/bin;$tools/llvm-mingw-20261215-ucrt-x86_64/bin;$env:Path"
+    $env:RUSTFLAGS = '-C link-self-contained=yes -C linker=rust-lld -C linker-flavor=ld.lld'
+    $env:CC = 'gcc'
+    $env:CXX = 'g++'
+    $env:CARGO_HTTP_PROXY = ''
+    $env:CARGO_BUILD_JOBS = '8'
+}
 function Invoke-ToolStep {
     param([string]$Program, [string[]]$Arguments)
     & $Program @Arguments
@@ -8,8 +24,34 @@ function Invoke-ToolStep {
 }
 if (!(Test-Path -LiteralPath 'node_modules/.bin/vite.cmd')) { Invoke-ToolStep npm.cmd @('ci') }
 if ($Action -eq 'dev') { Invoke-ToolStep npm.cmd @('run','desktop'); return }
-if ($Action -eq 'package') {
-    Invoke-ToolStep npm.cmd @('run','package')
+if ($Action -in @('package','package-signed')) {
+    if ($Action -eq 'package-signed') {
+        $thumbprint = ($SigningThumbprint -replace '\s','').ToUpperInvariant()
+        $timestamp = $null
+        if ($thumbprint -notmatch '^[A-F0-9]{40}$' -or
+            ![Uri]::TryCreate($TimestampUrl, [UriKind]::Absolute, [ref]$timestamp) -or
+            $timestamp.Scheme -notin @('http','https') -or $timestamp.UserInfo) {
+            throw 'Signed packaging requires a certificate thumbprint and an explicit RFC 3161 timestamp URL.'
+        }
+        $cert = Get-Item -LiteralPath "Cert:\CurrentUser\My\$thumbprint" -ErrorAction SilentlyContinue
+        $usage = if ($cert) { @($cert.EnhancedKeyUsageList | ForEach-Object { [string]$_.ObjectId }) } else { @() }
+        if (!$cert -or !$cert.HasPrivateKey -or $cert.NotBefore -gt [DateTime]::Now -or
+            $cert.NotAfter -lt [DateTime]::Now -or $usage -notcontains '1.3.6.1.5.5.7.3.3') {
+            throw 'The current Windows user must have a valid code-signing certificate with its private key available.'
+        }
+        $config = Join-Path ([IO.Path]::GetTempPath()) ("tideterm-sign-" + [Guid]::NewGuid() + ".json")
+        $override = @{ bundle = @{ windows = @{
+            certificateThumbprint = $thumbprint; digestAlgorithm = 'sha256'; timestampUrl = $timestamp.AbsoluteUri; tsp = $true
+        } } } | ConvertTo-Json -Depth 5
+        try {
+            [IO.File]::WriteAllText($config, $override)
+            Invoke-ToolStep npm.cmd @('run','package','--','--config',$config)
+        }
+        finally {
+            if (Test-Path -LiteralPath $config) { Remove-Item -LiteralPath $config -Force }
+        }
+    }
+    else { Invoke-ToolStep npm.cmd @('run','package') }
     $version = (Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json).version
     # Keep every original trial and its checksums intact.
     $edition = if ($version -in @('0.6.0','0.9.1','0.9.4')) { "$version-r2" } else { $version }
@@ -17,6 +59,15 @@ if ($Action -eq 'package') {
     $portable = New-Item -ItemType Directory -Force -Path "$($output.FullName)/TideTerm"
     $release = 'src-tauri/target/release'
     $builtSetup = "TideTerm_${version}_x64-setup.exe"
+    if ($Action -eq 'package-signed') {
+        foreach ($path in @("$release/tideterm.exe", "$release/bundle/nsis/$builtSetup")) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $path
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $thumbprint -or
+                !$signature.TimeStamperCertificate) {
+                throw 'The executable and installer must both have valid, timestamped signatures from the selected certificate.'
+            }
+        }
+    }
     $setup = "TideTerm_${edition}_x64-setup.exe"
     $zip = "TideTerm_${edition}_x64.zip"
     Copy-Item -LiteralPath "$release/tideterm.exe" -Destination "$($portable.FullName)/TideTerm.exe"
@@ -45,6 +96,7 @@ if ($Action -eq 'test') {
 }
 Invoke-ToolStep cargo @('build','--locked','--manifest-path','src-tauri/Cargo.toml','--features','custom-protocol')
 if ($Action -eq 'desktop-test') { Invoke-ToolStep npm.cmd @('run','test:desktop'); return }
+if ($Action -eq 'phase103-test') { Invoke-ToolStep npm.cmd @('run','test:phase103'); return }
 if ($Action -eq 'phase102-test') { Invoke-ToolStep npm.cmd @('run','test:phase102'); return }
 if ($Action -eq 'phase100-test') { Invoke-ToolStep npm.cmd @('run','test:phase100'); return }
 if ($Action -eq 'phase95-test') { Invoke-ToolStep npm.cmd @('run','test:phase95'); return }

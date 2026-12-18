@@ -1,16 +1,25 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { phaseName } from '../ipc'
 import { useSessions, type Tab } from './store'
+import { uiText } from '../i18n'
+
+export function displayTabName(tab: Tab) {
+  if (tab.target.type === 'echo' && tab.name === '本地回显') return uiText('本地回显')
+  const suffix = ' · 只读'
+  if (tab.target.type === 'ssh' && tab.target.readOnly && tab.name.endsWith(suffix))
+    return tab.name.slice(0, -suffix.length) + uiText(suffix)
+  return tab.name
+}
 
 export function tabAddress(tab: Tab) {
-  if (tab.target.type !== 'ssh') return tab.target.type === 'echo' ? '本地回显' : '本机终端'
+  if (tab.target.type !== 'ssh') return uiText(tab.target.type === 'echo' ? '本地回显' : '本机终端')
   const { host, port, user } = tab.target.profile
   return user + '@' + (host.includes(':') ? '[' + host + ']' : host) + ':' + port
 }
 
 export function tabStatus(t: Tab) {
-  if (t.dormant) return '尚未连接'
-  return t.phase === 'closing' ? '正在关闭' : phaseName(t.phase)
+  if (t.dormant) return uiText('尚未连接')
+  return uiText(t.phase === 'closing' ? '正在关闭' : phaseName(t.phase))
 }
 
 export function matchesTab(text: string, number: number, terms: string[]) {

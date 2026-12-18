@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from './i18n'
+import { displayTabName } from './sessions/navigation'
 import {
   defineAsyncComponent,
   provide,
@@ -72,6 +74,7 @@ import { riskyCommand } from './terminal/risk'
 import { isLocked, securityStatus, lockApplication } from './stability/security'
 import { copyText, setClipboardExpiry } from './stability/clipboard'
 import { useUiTheme } from './stability/theme'
+import { setLanguage } from './i18n'
 import { refreshTerminalViewport } from './stability/terminalViewport'
 const RemoteEditor = defineAsyncComponent(() => import('./files/RemoteEditor.vue'))
 import type { Id, LocalShell } from './ipc'
@@ -1324,6 +1327,7 @@ watch(
 void invoke<string | null>('terminal_preferences')
   .then((raw) => {
     preferences.value = parsePreferences(raw)
+    setLanguage(preferences.value.uiLanguage)
   })
   .catch(() => toast('无法读取终端偏好，使用默认值'))
   .finally(() => (settingsReady.value = true))
@@ -1334,6 +1338,7 @@ async function savePreferences(model: Preferences, size: number) {
     terminal: JSON.stringify(model),
   })
   preferences.value = model
+  setLanguage(model.uiLanguage)
   // The transaction already includes the size. Suppress the toolbar-only save.
   if (fontSize.value !== size) persistedSize = size
   fontSize.value = size
@@ -1853,7 +1858,12 @@ void Promise.all([
       height: 10000 / preferences.zoom + 'vh',
     }"
   >
-    <button v-if="fullscreen" class="leave-full" aria-label="退出全屏" @click="toggleFullscreen">
+    <button
+      v-if="fullscreen"
+      class="leave-full"
+      :aria-label="uiText('退出全屏')"
+      @click="toggleFullscreen"
+    >
       <Shrink :size="14" />
       F11
     </button>
@@ -1861,12 +1871,12 @@ void Promise.all([
       <div class="brand flex items-center gap-2.5">
         <img src="../src-tauri/icons/mark.svg" width="30" height="30" alt="" />
         TideTerm
-        <small class="text-xs font-normal text-slate-400">1.0.2</small>
+        <small class="text-xs font-normal text-slate-400">1.0.3</small>
         <button
           v-if="securityStatus?.enabled"
           class="icon ml-auto"
-          aria-label="锁定应用"
-          title="锁定应用"
+          :aria-label="uiText('锁定应用')"
+          :title="uiText('锁定应用')"
           @click="lockApplication().catch(() => toast('无法锁定应用'))"
         >
           <LockKeyhole :size="16" />
@@ -1874,28 +1884,28 @@ void Promise.all([
       </div>
       <button class="primary wide" @click="edit()">
         <Plus :size="17" />
-        新建 SSH 连接
+        {{ uiText('新建 SSH 连接') }}
       </button>
-      <button class="ops-entry" :title="'运维中心 · ' + hint('ops')" @click="center = true">
+      <button class="ops-entry" :title="uiText('运维中心 · ') + hint('ops')" @click="center = true">
         <PanelsTopLeft :size="16" />
-        运维中心
+        {{ uiText('运维中心') }}
       </button>
       <button class="ops-entry" @click="showTransfers = true">
         <ArrowRightLeft :size="16" />
-        传输中心
+        {{ uiText('传输中心') }}
       </button>
       <select
         class="project-filter"
         v-if="ops.projects.length"
-        aria-label="项目筛选"
+        :aria-label="uiText('项目筛选')"
         v-model="ops.projectId"
       >
-        <option value="">所有项目</option>
+        <option value="">{{ uiText('所有项目') }}</option>
         <option v-for="p in ops.projects" :key="p.id" :value="p.id">{{ p.name }}</option>
       </select>
       <div class="profile-filter">
         <Search :size="14" />
-        <input v-model="filter" placeholder="搜索会话、地址或分组" />
+        <input v-model="filter" :placeholder="uiText('搜索会话、地址或分组')" />
       </div>
       <div v-if="quick.pinned.length || quick.recent.length" class="quick-profiles">
         <template v-for="section in quickSections" :key="section.key">
@@ -1914,7 +1924,7 @@ void Promise.all([
               "
             >
               <component :is="section.icon" :size="13" />
-              <span>{{ section.label }}</span>
+              <span>{{ uiMessage(section.label) }}</span>
               <small>{{ quick[section.key].length }}</small>
             </summary>
             <div class="quick-list">
@@ -1925,7 +1935,7 @@ void Promise.all([
                 class="quick-profile"
                 :class="{ selected: selectedProfileIds.has(p.id) }"
                 :aria-pressed="selectedProfileIds.has(p.id)"
-                :title="p.name + ' · ' + (p.group || '未分组') + ' · 双击连接'"
+                :title="p.name + ' · ' + (p.group || uiText('未分组')) + uiText(' · 双击连接')"
                 @click="selectProfile(p, $event, section.key)"
                 @dblclick="openProfile(p, $event)"
                 @contextmenu.prevent.stop="openProfileMenu(p, $event.clientX, $event.clientY)"
@@ -1940,24 +1950,26 @@ void Promise.all([
         </template>
       </div>
       <div class="section-label">
-        我的会话
+        {{ uiText('我的会话') }}
         <button
           class="manage-sessions"
           @click="library = true"
-          aria-label="会话管理"
-          title="批量整理、查重与恢复"
+          :aria-label="uiText('会话管理')"
+          :title="uiText('批量整理、查重与恢复')"
         >
-          会话管理
+          {{ uiText('会话管理') }}
         </button>
         <span
           :class="{ 'selection-count': selectedProfileIds.size }"
           :aria-label="
-            selectedProfileIds.size ? '已选 ' + selectedProfileIds.size + ' 个会话' : undefined
+            selectedProfileIds.size
+              ? uiText('已选 ') + selectedProfileIds.size + uiText(' 个会话')
+              : undefined
           "
         >
           {{
             selectedProfileIds.size
-              ? '已选 ' + selectedProfileIds.size + ' / '
+              ? uiText('已选 ') + selectedProfileIds.size + ' / '
               : ops.project || filter
                 ? filteredProfiles.length + ' / '
                 : ''
@@ -1966,7 +1978,7 @@ void Promise.all([
       </div>
       <div class="saved" @dragover="dragOver" @drop.prevent="dropProfile" @dragend="endMove">
         <div v-if="!groups.length" class="no-saved">
-          {{ filter ? '没有匹配的会话' : '还没有保存的会话' }}
+          {{ filter ? uiText('没有匹配的会话') : uiText('还没有保存的会话') }}
         </div>
         <GroupBranch
           v-for="node in groups"
@@ -1995,7 +2007,7 @@ void Promise.all([
                 p.host +
                 ':' +
                 p.port +
-                ' · 双击连接，Ctrl/Shift 多选' +
+                uiText(' · 双击连接，Ctrl/Shift 多选') +
                 (p.meta?.note ? ' · ' + p.meta.note : '')
               "
               :aria-pressed="selectedProfileIds.has(p.id)"
@@ -2008,13 +2020,15 @@ void Promise.all([
               <Server v-else :size="13" />
               <span class="truncate">{{ p.name }}</span>
               <Environment :profile="p" />
-              <small v-if="expired(p)" style="color: #ffb190">到期</small>
+              <small v-if="expired(p)" style="color: #ffb190">{{ uiText('到期') }}</small>
             </button>
             <button
               v-if="openTabs.has(p.id)"
               class="open-badge"
-              :aria-label="'切换到 ' + p.name + ' 的已打开标签'"
-              :title="'已打开 ' + openTabs.get(p.id)!.length + ' 个标签，点击循环切换'"
+              :aria-label="uiText('切换到 ') + p.name + uiText(' 的已打开标签')"
+              :title="
+                uiText('已打开 ') + openTabs.get(p.id)!.length + uiText(' 个标签，点击循环切换')
+              "
               @click="nav.cycle(openTabs.get(p.id)!, 1)"
             >
               <PanelsTopLeft :size="12" />
@@ -2023,7 +2037,7 @@ void Promise.all([
             <div class="profile-actions">
               <button
                 class="icon tiny"
-                title="切换收藏"
+                :title="uiText('切换收藏')"
                 @click="
                   sessions.save({ ...p, favorite: !p.favorite }, p).catch(() => toast('保存失败'))
                 "
@@ -2032,8 +2046,8 @@ void Promise.all([
               </button>
               <button
                 class="icon tiny"
-                :title="p.meta?.pin ? '取消置顶' : '置顶'"
-                :aria-label="(p.meta?.pin ? '取消置顶 ' : '置顶 ') + p.name"
+                :title="p.meta?.pin ? uiText('取消置顶') : uiText('置顶')"
+                :aria-label="(p.meta?.pin ? uiText('取消置顶 ') : uiText('置顶 ')) + p.name"
                 @click="
                   sessions
                     .arrange([changed(p, p.group, { pin: !p.meta?.pin })])
@@ -2042,14 +2056,16 @@ void Promise.all([
               >
                 <Pin />
               </button>
-              <button class="icon tiny" title="编辑" @click="edit(p)"><Pencil /></button>
-              <button class="icon tiny" title="删除" @click="removing = p"><Trash2 /></button>
+              <button class="icon tiny" :title="uiText('编辑')" @click="edit(p)"><Pencil /></button>
+              <button class="icon tiny" :title="uiText('删除')" @click="removing = p">
+                <Trash2 />
+              </button>
             </div>
           </div>
         </GroupBranch>
       </div>
       <div class="section-label">
-        已打开
+        {{ uiText('已打开') }}
         <span>{{ sessions.tabs.length }}</span>
       </div>
       <div class="session-list">
@@ -2058,19 +2074,23 @@ void Promise.all([
           :key="t.tabId"
           class="session-row"
           :class="{ chosen: t.tabId === sessions.activeId }"
-          :title="tabAddress(t) + ' · ' + tabStatus(t) + (tabTitle(t) ? ' · ' + tabTitle(t) : '')"
+          :title="
+            uiMessage(
+              tabAddress(t) + ' · ' + tabStatus(t) + (tabTitle(t) ? ' · ' + tabTitle(t) : ''),
+            )
+          "
           @click="nav.select(t.tabId)"
           @contextmenu.prevent="showTabContext(t, $event.clientX, $event.clientY)"
           @keydown="tabOrderKey(t, $event, false)"
         >
           <small class="tab-number" aria-hidden="true">{{ i + 1 }}</small>
-          <span class="truncate">{{ t.name }}</span>
+          <span class="truncate">{{ displayTabName(t) }}</span>
           <i class="dot" :class="t.dormant ? 'idle' : t.phase"></i>
         </button>
       </div>
       <ResizeHandle
         edge="right"
-        label="调整侧栏尺寸"
+        :label="uiText('调整侧栏尺寸')"
         :value="sidebarWidth"
         :min="180"
         :max="sidebarLimit"
@@ -2082,7 +2102,7 @@ void Promise.all([
     </aside>
     <main class="main">
       <header class="tabs flex items-center">
-        <button class="icon" aria-label="展开或收起侧栏" @click="side = !side">
+        <button class="icon" :aria-label="uiText('展开或收起侧栏')" @click="side = !side">
           <PanelLeft />
         </button>
         <div class="strip" ref="strip" @wheel="nav.wheel" @scroll="hideTabPreview">
@@ -2105,7 +2125,10 @@ void Promise.all([
             <button
               class="tab-label"
               :aria-label="
-                t.name + ' · ' + tabStatus(t) + (tabLatency(t) ? ' · ' + tabLatency(t) : '')
+                displayTabName(t) +
+                ' · ' +
+                uiMessage(tabStatus(t)) +
+                uiMessage(tabLatency(t) ? ' · ' + tabLatency(t) : '')
               "
               :aria-describedby="
                 previewTab?.tabId === t.tabId ? 'tab-preview-' + t.tabId : undefined
@@ -2132,24 +2155,28 @@ void Promise.all([
                   <Pin
                     v-if="t.pinned"
                     :size="12"
-                    aria-label="已固定"
+                    :aria-label="uiText('已固定')"
                     class="shrink-0 text-teal-300"
                   />
                   <small aria-hidden="true" class="tab-number">{{ i + 1 }}</small>
-                  <b v-if="t.unread" class="text-amber-300" aria-label="有新输出">●</b>
-                  <span class="truncate">{{ t.name }}</span>
+                  <b v-if="t.unread" class="text-amber-300" :aria-label="uiText('有新输出')">●</b>
+                  <span class="truncate">{{ displayTabName(t) }}</span>
                 </span>
                 <small class="tab-state">
-                  <span>{{ tabStatus(t) }}</span>
-                  <span v-if="tabLatency(t)" class="tab-latency">{{ tabLatency(t) }}</span>
+                  <span>{{ uiMessage(tabStatus(t)) }}</span>
+                  <span v-if="tabLatency(t)" class="tab-latency">
+                    {{ uiMessage(tabLatency(t)) }}
+                  </span>
                 </small>
               </span>
             </button>
             <button
               class="icon tiny tab-close"
-              :aria-label="'关闭 ' + t.name"
+              :aria-label="uiText('关闭 ') + displayTabName(t)"
               :disabled="t.protected"
-              :title="t.protected ? '此标签已保护，选中后可在顶部解除保护' : '关闭标签'"
+              :title="
+                t.protected ? uiText('此标签已保护，选中后可在顶部解除保护') : uiText('关闭标签')
+              "
               @pointerdown.stop
               @dragstart.prevent.stop
               @click.stop="requestClose(t)"
@@ -2162,8 +2189,8 @@ void Promise.all([
         <button
           v-if="previous && sessions.tabs.some((t) => t.tabId === previous)"
           class="icon"
-          aria-label="切换到上一个标签"
-          title="切换到上一个标签"
+          :aria-label="uiText('切换到上一个标签')"
+          :title="uiText('切换到上一个标签')"
           @click="nav.select(previous)"
         >
           <ArrowLeftRight />
@@ -2171,8 +2198,8 @@ void Promise.all([
         <button
           v-if="sessions.closedTabs.length"
           class="icon"
-          aria-label="重开最近关闭的标签"
-          title="重开最近关闭的标签 · 保持离线"
+          :aria-label="uiText('重开最近关闭的标签')"
+          :title="uiText('重开最近关闭的标签 · 保持离线')"
           @click="sessions.reopen()"
         >
           <Undo2 />
@@ -2180,19 +2207,23 @@ void Promise.all([
         <button
           v-if="sessions.active"
           class="icon"
-          aria-label="标签管理"
-          title="标签管理 · 也可右键单击标签"
+          :aria-label="uiText('标签管理')"
+          :title="uiText('标签管理 · 也可右键单击标签')"
           @click="openTabMenu(sessions.active)"
         >
           <Ellipsis />
         </button>
         <button
           class="tab-list-button"
-          aria-label="切换标签"
+          :aria-label="uiText('切换标签')"
           :aria-keyshortcuts="
             preferences.keys.picker ? hint('picker').replace('Ctrl', 'Control') : undefined
           "
-          :title="'搜索已打开的标签  ' + hint('picker') + ' · 前后切换  Ctrl+Tab / Ctrl+Shift+Tab'"
+          :title="
+            uiText('搜索已打开的标签  ') +
+            hint('picker') +
+            uiText(' · 前后切换  Ctrl+Tab / Ctrl+Shift+Tab')
+          "
           @click="picking = true"
         >
           <ListFilter :size="16" />
@@ -2201,20 +2232,20 @@ void Promise.all([
         <select
           v-if="alternatives.length"
           class="alternate-account"
-          aria-label="切换登录账号"
-          title="用另一账号打开新标签，保留当前连接"
+          :aria-label="uiText('切换登录账号')"
+          :title="uiText('用另一账号打开新标签，保留当前连接')"
           @change="openIdentity"
         >
-          <option value="">其他账号</option>
+          <option value="">{{ uiText('其他账号') }}</option>
           <option v-for="alt in alternatives" :key="alt.id" :value="alt.id">
-            {{ alt.user }} · {{ alt.name }} {{ alt.meta?.env }}
+            {{ alt.user }} · {{ alt.name }} {{ uiMessage(alt.meta?.env) }}
           </option>
         </select>
         <button
           v-if="sourceId"
           class="icon"
-          aria-label="定位已保存会话"
-          title="在左侧会话列表中定位当前标签"
+          :aria-label="uiText('定位已保存会话')"
+          :title="uiText('在左侧会话列表中定位当前标签')"
           @click="locateSource"
         >
           <LocateFixed />
@@ -2223,9 +2254,13 @@ void Promise.all([
           v-if="sessions.active"
           class="icon"
           :class="{ on: sessions.active.protected }"
-          :aria-label="sessions.active.protected ? '解除标签保护' : '保护当前标签'"
+          :aria-label="sessions.active.protected ? uiText('解除标签保护') : uiText('保护当前标签')"
           :aria-pressed="!!sessions.active.protected"
-          :title="sessions.active.protected ? '解除当前标签的关闭保护' : '保护当前标签，防止误关'"
+          :title="
+            sessions.active.protected
+              ? uiText('解除当前标签的关闭保护')
+              : uiText('保护当前标签，防止误关')
+          "
           @click="sessions.active.protected = !sessions.active.protected"
         >
           <LockKeyhole v-if="sessions.active.protected" />
@@ -2233,8 +2268,8 @@ void Promise.all([
         </button>
         <button
           class="icon"
-          :title="'命令历史管理  ' + hint('history')"
-          aria-label="命令历史管理"
+          :title="uiText('命令历史管理  ') + hint('history')"
+          :aria-label="uiText('命令历史管理')"
           :disabled="!sessions.active || !!sessions.active?.fileManager"
           @click="openHistory"
         >
@@ -2242,21 +2277,26 @@ void Promise.all([
         </button>
         <button
           class="icon"
-          aria-label="终端设置"
-          :title="'终端设置  ' + hint('settings')"
+          :aria-label="uiText('终端设置')"
+          :title="uiText('终端设置  ') + hint('settings')"
           :disabled="!settingsReady || !ready"
           @click="showPreferences = true"
         >
           <Settings2 />
         </button>
-        <button class="icon" title="稳定性诊断" aria-label="稳定性诊断" @click="healthOpen = true">
+        <button
+          class="icon"
+          :title="uiText('稳定性诊断')"
+          :aria-label="uiText('稳定性诊断')"
+          @click="healthOpen = true"
+        >
           <Gauge />
         </button>
         <button
           v-if="desktopStatus.trayEnabled"
           class="icon"
-          aria-label="收起到托盘"
-          title="收起到系统托盘，保持会话"
+          :aria-label="uiText('收起到托盘')"
+          :title="uiText('收起到系统托盘，保持会话')"
           @click="hideToTray"
         >
           <Minimize2 />
@@ -2264,24 +2304,28 @@ void Promise.all([
         <button
           v-if="releaseAvailable"
           class="icon on"
-          :title="'可用新版本 ' + releaseAvailable"
-          :aria-label="'可用新版本 ' + releaseAvailable"
+          :title="uiText('可用新版本 ') + releaseAvailable"
+          :aria-label="uiText('可用新版本 ') + releaseAvailable"
           @click="openReleaseCenter"
         >
           <ArrowUpCircle />
         </button>
         <label class="shell-select">
           <SquareTerminal :size="16" />
-          <select aria-label="本地终端" title="启动本地终端" @change="openLocal">
-            <option value="" disabled selected>本地终端</option>
+          <select
+            :aria-label="uiText('本地终端')"
+            :title="uiText('启动本地终端')"
+            @change="openLocal"
+          >
+            <option value="" disabled selected>{{ uiText('本地终端') }}</option>
             <option v-for="(name, key) in shells" :key="key" :value="key">{{ name }}</option>
           </select>
           <ChevronDown :size="13" />
         </label>
         <button
           class="icon"
-          aria-label="新建回显标签"
-          title="新建本地回显标签"
+          :aria-label="uiText('新建回显标签')"
+          :title="uiText('新建本地回显标签')"
           @click="sessions.open()"
         >
           <Plus />
@@ -2292,27 +2336,27 @@ void Promise.all([
         <span>
           {{
             sessions.active.target.type === 'echo' && !sessions.active.dormant
-              ? '本地回显'
-              : tabStatus(sessions.active)
+              ? uiText('本地回显')
+              : uiMessage(tabStatus(sessions.active))
           }}
         </span>
         <small
           v-if="sessions.active.phase === 'offline'"
           class="muted retry-hint"
-          title="在终端中按 Enter 尝试连接"
+          :title="uiText('在终端中按 Enter 尝试连接')"
         >
-          Enter 重连
+          {{ uiText('Enter 重连') }}
         </small>
         <span v-if="sessions.active.target.type === 'local'" class="muted">
-          本机 · {{ sessions.active.name }}
+          {{ uiText('本机 ·') }} {{ displayTabName(sessions.active) }}
         </span>
         <span
           v-if="sessions.active.target.type === 'ssh'"
           class="muted truncate"
-          :title="tabAddress(sessions.active)"
+          :title="uiMessage(tabAddress(sessions.active))"
         >
-          {{ tabAddress(sessions.active)
-          }}{{ sessions.active.target.profile.jumpId ? ' · 经跳板机' : '' }}
+          {{ uiMessage(tabAddress(sessions.active))
+          }}{{ sessions.active.target.profile.jumpId ? uiText(' · 经跳板机') : '' }}
         </span>
         <Environment
           v-if="sessions.active.target.type === 'ssh'"
@@ -2321,13 +2365,13 @@ void Promise.all([
         <strong
           v-if="isReadOnly(sessions.active.target)"
           class="text-amber-300"
-          title="当前 SSH 连接仅允许浏览与下载"
+          :title="uiText('当前 SSH 连接仅允许浏览与下载')"
         >
-          只读保护
+          {{ uiText('只读保护') }}
         </strong>
-        <span class="muted">{{ sessions.active.reason }}</span>
+        <span class="muted">{{ uiMessage(sessions.active.reason) }}</span>
         <span v-if="sessions.active.recovery" class="muted recovery-status" role="status">
-          {{ recoveryLabel(sessions.active.recovery, now) }}
+          {{ uiMessage(recoveryLabel(sessions.active.recovery, now)) }}
         </span>
         <button
           v-if="
@@ -2335,8 +2379,8 @@ void Promise.all([
             ['scheduled', 'waiting-network'].includes(sessions.active.recovery?.state || '')
           "
           class="icon"
-          title="暂停此标签的自动重连"
-          aria-label="暂停自动重连"
+          :title="uiText('暂停此标签的自动重连')"
+          :aria-label="uiText('暂停自动重连')"
           @click="reconnectQueue.pause(sessions.activeId)"
         >
           <Pause />
@@ -2348,8 +2392,8 @@ void Promise.all([
             preferences.autoReconnect
           "
           class="icon"
-          title="恢复此标签的自动重连"
-          aria-label="恢复自动重连"
+          :title="uiText('恢复此标签的自动重连')"
+          :aria-label="uiText('恢复自动重连')"
           @click="reconnectQueue.resume(sessions.activeId)"
         >
           <Play />
@@ -2359,8 +2403,8 @@ void Promise.all([
           v-if="toolVisible('integration') && sessions.active.target.type !== 'echo'"
           class="icon"
           :class="{ on: sessions.active.shellReady }"
-          title="可选 Shell 集成 · 命令块与退出码"
-          aria-label="Shell 集成"
+          :title="uiText('可选 Shell 集成 · 命令块与退出码')"
+          :aria-label="uiText('Shell 集成')"
           :disabled="sessions.active.phase !== 'online'"
           @click="current()?.integration()"
         >
@@ -2369,8 +2413,8 @@ void Promise.all([
         <button
           v-if="toolVisible('blocks') && (sessions.active.shellReady || sessions.active.lastResult)"
           class="icon"
-          title="命令块"
-          aria-label="查看命令块"
+          :title="uiText('命令块')"
+          :aria-label="uiText('查看命令块')"
           @click="current()?.showBlocks()"
         >
           <ListTree />
@@ -2380,11 +2424,11 @@ void Promise.all([
           class="icon"
           :disabled="sessions.active.phase !== 'online'"
           :class="{ on: sessions.active.forward }"
-          aria-label="SSH 隧道"
+          :aria-label="uiText('SSH 隧道')"
           :title="
             sessions.active.forward
-              ? '本地端口 ' + sessions.active.forward.local + ' 正在监听'
-              : 'SSH 隧道 · 本地端口转发'
+              ? uiText('本地端口 ') + sessions.active.forward.local + uiText(' 正在监听')
+              : uiText('SSH 隧道 · 本地端口转发')
           "
           @click="tunnelId = sessions.active.connectionId"
         >
@@ -2395,8 +2439,8 @@ void Promise.all([
           :disabled="sessions.active.phase !== 'online'"
           class="icon"
           :class="{ on: monitorId === sessions.active.connectionId }"
-          aria-label="系统监控"
-          title="Linux 系统监控 · 每 3 秒读取 CPU、内存、磁盘和网络"
+          :aria-label="uiText('系统监控')"
+          :title="uiText('Linux 系统监控 · 每 3 秒读取 CPU、内存、磁盘和网络')"
           @click="
             monitorId =
               monitorId === sessions.active.connectionId ? '' : sessions.active.connectionId
@@ -2408,8 +2452,8 @@ void Promise.all([
           v-if="toolVisible('highlight')"
           class="icon"
           :class="{ on: sessions.active.highlight }"
-          title="日志高亮 · 错误、警告、成功"
-          aria-label="日志高亮"
+          :title="uiText('日志高亮 · 错误、警告、成功')"
+          :aria-label="uiText('日志高亮')"
           :aria-pressed="!!sessions.active.highlight"
           @click="sessions.active.highlight = !sessions.active.highlight"
         >
@@ -2419,9 +2463,9 @@ void Promise.all([
           v-if="toolVisible('privacy') && !sessions.active.dormant"
           class="icon"
           :class="{ on: sessions.active.masked }"
-          :aria-label="sessions.active.masked ? '显示终端内容' : '遮罩终端内容'"
+          :aria-label="sessions.active.masked ? uiText('显示终端内容') : uiText('遮罩终端内容')"
           :aria-pressed="!!sessions.active.masked"
-          :title="sessions.active.masked ? '显示终端内容' : '遮罩终端内容'"
+          :title="sessions.active.masked ? uiText('显示终端内容') : uiText('遮罩终端内容')"
           @click="sessions.active.masked = !sessions.active.masked"
         >
           <Eye v-if="sessions.active.masked" />
@@ -2431,8 +2475,8 @@ void Promise.all([
           v-if="toolVisible('composer')"
           class="icon"
           :class="{ on: composing }"
-          :title="'命令栏 · 同步输入  ' + hint('compose')"
-          aria-label="命令栏"
+          :title="uiText('命令栏 · 同步输入  ') + hint('compose')"
+          :aria-label="uiText('命令栏')"
           @click="composing = !composing"
         >
           <Keyboard />
@@ -2441,8 +2485,8 @@ void Promise.all([
           v-if="toolVisible('quickCommands')"
           class="icon"
           :class="{ on: snippetsDocked || snippetsDialog }"
-          aria-label="快捷命令面板"
-          title="独立打开快捷命令"
+          :aria-label="uiText('快捷命令面板')"
+          :title="uiText('独立打开快捷命令')"
           @click="openSnippets"
         >
           <Bookmark />
@@ -2451,8 +2495,8 @@ void Promise.all([
           v-if="toolVisible('vertical')"
           class="icon"
           :class="{ on: split && axis === 'vertical' }"
-          title="垂直分屏 · 左右布局"
-          aria-label="垂直分屏"
+          :title="uiText('垂直分屏 · 左右布局')"
+          :aria-label="uiText('垂直分屏')"
           @click="arrange('vertical')"
         >
           <Columns2 />
@@ -2461,8 +2505,8 @@ void Promise.all([
           v-if="toolVisible('horizontal')"
           class="icon"
           :class="{ on: split && axis === 'horizontal' }"
-          title="水平分屏 · 上下布局"
-          aria-label="水平分屏"
+          :title="uiText('水平分屏 · 上下布局')"
+          :aria-label="uiText('水平分屏')"
           @click="arrange('horizontal')"
         >
           <Rows2 />
@@ -2470,8 +2514,8 @@ void Promise.all([
         <button
           v-if="toolVisible('customSplit')"
           class="icon"
-          title="选择 2 至 4 个标签"
-          aria-label="自定义分屏"
+          :title="uiText('选择 2 至 4 个标签')"
+          :aria-label="uiText('自定义分屏')"
           @click="customSplit = true"
         >
           <PanelsLeftBottom />
@@ -2479,8 +2523,8 @@ void Promise.all([
         <button
           v-if="toolVisible('grid')"
           class="icon"
-          title="四宫格 · 不足四项时补充本地回显"
-          aria-label="四宫格"
+          :title="uiText('四宫格 · 不足四项时补充本地回显')"
+          :aria-label="uiText('四宫格')"
           @click="view.grid"
         >
           <LayoutGrid />
@@ -2490,8 +2534,8 @@ void Promise.all([
           class="icon"
           :class="{ on: linked }"
           :aria-pressed="linked"
-          title="按滚动位置同步，输入保持独立"
-          aria-label="同步滚动"
+          :title="uiText('按滚动位置同步，输入保持独立')"
+          :aria-label="uiText('同步滚动')"
           @click="linked = !linked"
         >
           <Link2 />
@@ -2499,8 +2543,8 @@ void Promise.all([
         <button
           v-if="toolVisible('fullscreen')"
           class="icon"
-          title="全屏 F11"
-          aria-label="全屏"
+          :title="uiText('全屏 F11')"
+          :aria-label="uiText('全屏')"
           @click="toggleFullscreen"
         >
           <Fullscreen />
@@ -2508,14 +2552,20 @@ void Promise.all([
         <button
           v-if="split"
           class="icon"
-          :title="zoomed ? '还原分屏' : '放大当前分屏'"
-          :aria-label="zoomed ? '还原分屏' : '放大当前分屏'"
+          :title="zoomed ? uiText('还原分屏') : uiText('放大当前分屏')"
+          :aria-label="zoomed ? uiText('还原分屏') : uiText('放大当前分屏')"
           @click="zoomPane"
         >
           <Shrink v-if="zoomed" />
           <Expand v-else />
         </button>
-        <button v-if="split" class="icon" title="退出分屏" aria-label="退出分屏" @click="exit">
+        <button
+          v-if="split"
+          class="icon"
+          :title="uiText('退出分屏')"
+          :aria-label="uiText('退出分屏')"
+          @click="exit"
+        >
           <Maximize2 />
         </button>
         <span class="rule"></span>
@@ -2523,8 +2573,8 @@ void Promise.all([
           v-if="toolVisible('files') && sessions.active.target.type === 'ssh'"
           :disabled="sessions.active.phase !== 'online'"
           class="icon"
-          title="远程文件"
-          aria-label="远程文件"
+          :title="uiText('远程文件')"
+          :aria-label="uiText('远程文件')"
           @click="toggleFiles(sessions.active)"
         >
           <FolderOpen />
@@ -2532,8 +2582,8 @@ void Promise.all([
         <button
           v-if="toolVisible('reconnect')"
           class="icon"
-          title="重新连接"
-          aria-label="重新连接"
+          :title="uiText('重新连接')"
+          :aria-label="uiText('重新连接')"
           :disabled="sessions.active.phase === 'closing'"
           @click="reconnect(sessions.active)"
         >
@@ -2542,8 +2592,8 @@ void Promise.all([
         <button
           v-if="toolVisible('search')"
           class="icon"
-          aria-label="查找内容"
-          :title="'查找内容  ' + hint('search')"
+          :aria-label="uiText('查找内容')"
+          :title="uiText('查找内容  ') + hint('search')"
           @click="toggleSearch"
         >
           <Search />
@@ -2551,8 +2601,8 @@ void Promise.all([
         <button
           v-if="toolVisible('clear')"
           class="icon"
-          aria-label="清除滚动历史"
-          title="清除滚动历史"
+          :aria-label="uiText('清除滚动历史')"
+          :title="uiText('清除滚动历史')"
           @click="current()?.clear()"
         >
           <Eraser />
@@ -2561,18 +2611,23 @@ void Promise.all([
         <button
           v-if="toolVisible('font')"
           class="icon"
-          aria-label="缩小字号"
+          :aria-label="uiText('缩小字号')"
           @click="fontSize = Math.max(11, fontSize - 1)"
         >
           <Minus />
         </button>
-        <button v-if="toolVisible('font')" class="size" title="重置字号" @click="fontSize = 15">
+        <button
+          v-if="toolVisible('font')"
+          class="size"
+          :title="uiText('重置字号')"
+          @click="fontSize = 15"
+        >
           {{ fontSize }}
         </button>
         <button
           v-if="toolVisible('font')"
           class="icon"
-          aria-label="放大字号"
+          :aria-label="uiText('放大字号')"
           @click="fontSize = Math.min(26, fontSize + 1)"
         >
           <Plus />
@@ -2619,17 +2674,17 @@ void Promise.all([
             @pointerdown.capture="sessions.activeId = tab.tabId"
           >
             <Monitor :size="24" />
-            <b>{{ tab.name }}</b>
+            <b>{{ displayTabName(tab) }}</b>
             <Environment v-if="tab.target.type === 'ssh'" :profile="tab.target.profile" />
             <span v-if="tab.target.type === 'ssh'">
               {{ tab.target.profile.user }}@{{ tab.target.profile.host }}:{{
                 tab.target.profile.port
               }}
             </span>
-            <small>已恢复布局 · 尚未连接</small>
-            <small>按 Enter 尝试连接</small>
+            <small>{{ uiText('已恢复布局 · 尚未连接') }}</small>
+            <small>{{ uiText('按 Enter 尝试连接') }}</small>
             <button class="primary" @click="reconnect(tab)">
-              {{ tab.target.type === 'ssh' ? '连接会话' : '启动终端' }}
+              {{ tab.target.type === 'ssh' ? uiText('连接会话') : uiText('启动终端') }}
             </button>
           </div>
           <Pane
@@ -2680,7 +2735,7 @@ void Promise.all([
             v-if="divided"
             class="divider"
             role="separator"
-            aria-label="调整分屏比例"
+            :aria-label="uiText('调整分屏比例')"
             :aria-orientation="axis"
             tabindex="0"
             @pointerdown="($event.currentTarget as HTMLElement).setPointerCapture($event.pointerId)"
@@ -2696,7 +2751,7 @@ void Promise.all([
             class="cross-divider"
             :class="{ partial: slots.length === 3 }"
             role="separator"
-            aria-label="调整副分屏比例"
+            :aria-label="uiText('调整副分屏比例')"
             :aria-orientation="axis === 'vertical' ? 'horizontal' : 'vertical'"
             tabindex="0"
             @pointerdown="($event.currentTarget as HTMLElement).setPointerCapture($event.pointerId)"
@@ -2712,14 +2767,14 @@ void Promise.all([
               <h2>
                 {{
                   /[\r\n]/.test(paste.text)
-                    ? '确认多行粘贴'
+                    ? uiText('确认多行粘贴')
                     : /[\x00-\x1f\x7f]/.test(paste.text)
-                      ? '确认控制字符粘贴'
-                      : '确认生产环境粘贴'
+                      ? uiText('确认控制字符粘贴')
+                      : uiText('确认生产环境粘贴')
                 }}
               </h2>
               <div class="endpoint">
-                目标 · {{ paste.name }}
+                {{ uiText('目标 ·') }} {{ paste.name }}
                 <Environment
                   v-if="sessions.active?.target.type === 'ssh'"
                   :profile="sessions.active.target.profile"
@@ -2732,11 +2787,16 @@ void Promise.all([
               </div>
               <pre class="detail"
                 >{{ paste.text.slice(0, 4096)
-                }}{{ paste.text.length > 4096 ? '…（预览已截断）' : '' }}</pre>
-              <p>共 {{ paste.text.length }} 个字符。换行或控制字符可能立即执行命令。</p>
+                }}{{ paste.text.length > 4096 ? uiText('…（预览已截断）') : '' }}</pre>
+              <p>
+                {{ uiText('共') }} {{ paste.text.length }}
+                {{ uiText('个字符。换行或控制字符可能立即执行命令。') }}
+              </p>
               <div class="actions">
-                <button ref="cancelPaste" class="ghost" @click="approve(false)">取消</button>
-                <button class="primary" @click="approve(true)">确认粘贴</button>
+                <button ref="cancelPaste" class="ghost" @click="approve(false)">
+                  {{ uiText('取消') }}
+                </button>
+                <button class="primary" @click="approve(true)">{{ uiText('确认粘贴') }}</button>
               </div>
             </div>
           </div>
@@ -2745,15 +2805,15 @@ void Promise.all([
             <b>TideTerm</b>
             <button class="primary" @click="sessions.open()">
               <Plus :size="16" />
-              打开本地回显
+              {{ uiText('打开本地回显') }}
             </button>
           </div>
           <div v-if="searching" class="search-box">
             <input
               ref="findBox"
               v-model="query"
-              placeholder="查找终端内容"
-              aria-label="查找终端内容"
+              :placeholder="uiText('查找终端内容')"
+              :aria-label="uiText('查找终端内容')"
               maxlength="512"
               @keydown.enter="!$event.isComposing && find($event.shiftKey)"
             />
@@ -2766,22 +2826,23 @@ void Promise.all([
               class="flag"
               @click="flipFlag(key)"
             >
-              {{ label }}
+              {{ uiMessage(label) }}
             </button>
             <button
               class="flag"
-              aria-label="跨标签查找"
+              :aria-label="uiText('跨标签查找')"
               :aria-pressed="!!allResults"
-              title="查找全部标签的普通缓冲区，再次点击取消"
+              :title="uiText('查找全部标签的普通缓冲区，再次点击取消')"
               :disabled="!query"
               @click="searchTabs"
             >
-              全部标签
+              {{ uiText('全部标签') }}
             </button>
             <div v-if="allResults" class="found-tabs">
-              <p v-if="searchError" role="alert">{{ searchError }}</p>
+              <p v-if="searchError" role="alert">{{ uiMessage(searchError) }}</p>
               <p v-else>
-                {{ scanning ? '正在查找…' : allResults.length + ' 个匹配标签' }} · 普通终端文本
+                {{ scanning ? uiText('正在查找…') : allResults.length + uiText(' 个匹配标签') }}
+                {{ uiText('· 普通终端文本') }}
               </p>
               <button
                 v-for="match in allResults"
@@ -2791,10 +2852,14 @@ void Promise.all([
                 {{ match.label }}
               </button>
             </div>
-            <span role="status" aria-label="查找结果" v-if="findStatus">{{ findStatus }}</span>
-            <button class="icon" title="上一项" @click="find(true)"><ChevronUp /></button>
-            <button class="icon" title="下一项" @click="find()"><ChevronDown /></button>
-            <button class="icon" title="关闭查找" @click="toggleSearch"><X /></button>
+            <span role="status" :aria-label="uiText('查找结果')" v-if="findStatus">
+              {{ uiMessage(findStatus) }}
+            </span>
+            <button class="icon" :title="uiText('上一项')" @click="find(true)">
+              <ChevronUp />
+            </button>
+            <button class="icon" :title="uiText('下一项')" @click="find()"><ChevronDown /></button>
+            <button class="icon" :title="uiText('关闭查找')" @click="toggleSearch"><X /></button>
           </div>
         </div>
         <DockFrame
@@ -2815,8 +2880,8 @@ void Promise.all([
             @fill="fillCommand"
           />
           <div v-else class="dock-empty">
-            打开终端标签后查看命令历史。
-            <button class="ghost" @click="closeHistory">关闭</button>
+            {{ uiText('打开终端标签后查看命令历史。') }}
+            <button class="ghost" @click="closeHistory">{{ uiText('关闭') }}</button>
           </div>
         </DockFrame>
         <DockFrame
@@ -2900,30 +2965,31 @@ void Promise.all([
       />
       <footer>
         <button style="color: #ffc178" v-if="isolated" @click="healthOpen = true">
-          原库检查失败 · 当前为隔离库 · 配置恢复
+          {{ uiText('原库检查失败 · 当前为隔离库 · 配置恢复') }}
         </button>
         <template v-if="recovery.windows.value.length">
           <button
             style="color: #ffcf80"
             :disabled="recovery.busy.value"
-            aria-label="恢复离线布局"
-            title="追加上次异常退出窗口的离线标签，不会自动登录或执行命令"
+            :aria-label="uiText('恢复离线布局')"
+            :title="uiText('追加上次异常退出窗口的离线标签，不会自动登录或执行命令')"
             @click="recovery.choose(true)"
           >
-            异常退出 · 恢复离线布局 ({{ recovery.windows.value[0]?.layout.tabs.length }})
+            {{ uiText('异常退出 · 恢复离线布局 (')
+            }}{{ recovery.windows.value[0]?.layout.tabs.length }})
           </button>
           <button
             class="ghost"
             :disabled="recovery.busy.value"
-            aria-label="忽略异常退出布局"
+            :aria-label="uiText('忽略异常退出布局')"
             @click="recovery.choose(false)"
           >
-            忽略
+            {{ uiText('忽略') }}
           </button>
         </template>
         <template v-if="statusVisible('name')">
           <Monitor :size="14" />
-          {{ sessions.active?.name ?? '未连接' }}
+          {{ (sessions.active ? displayTabName(sessions.active) : undefined) ?? uiText('未连接') }}
         </template>
         <span
           v-if="
@@ -2933,9 +2999,9 @@ void Promise.all([
             (preferences.suggestList || preferences.inlineHint)
           "
           class="native-status"
-          title="已识别普通 SSH 提示符，可直接输入。终端设置中可调整自动补全。"
+          :title="uiText('已识别普通 SSH 提示符，可直接输入。终端设置中可调整自动补全。')"
         >
-          自动提示
+          {{ uiText('自动提示') }}
         </span>
         <button
           v-if="
@@ -2944,8 +3010,8 @@ void Promise.all([
           class="shell-status"
           @click="current()?.showBlocks()"
         >
-          {{ sessions.active.shellReady ? 'Shell 已集成' : '命令块' }} ·
-          {{ sessions.active.lastResult || '命令块' }}
+          {{ sessions.active.shellReady ? uiText('Shell 已集成') : uiText('命令块') }} ·
+          {{ uiMessage(sessions.active.lastResult) || uiText('命令块') }}
         </button>
         <button
           v-if="
@@ -2953,42 +3019,46 @@ void Promise.all([
             sessions.active?.target.type === 'ssh' &&
             sessions.active.phase === 'online'
           "
-          aria-label="检测连接"
+          :aria-label="uiText('检测连接')"
           @click="probe"
-          title="检测所有在线 SSH 连接，不会发送终端命令"
+          :title="uiText('检测所有在线 SSH 连接，不会发送终端命令')"
         >
           {{
             offline
-              ? '网络不可用'
+              ? uiText('网络不可用')
               : sessions.active.missed
-                ? '心跳超时'
+                ? uiText('心跳超时')
                 : sessions.active.ping == null
-                  ? '检测连接'
+                  ? uiText('检测连接')
                   : sessions.active.ping + ' ms'
           }}
-          · 空闲 {{ Math.max(0, Math.floor((now - (sessions.active.activity || now)) / 1000)) }}s
+          {{ uiText('· 空闲') }}
+          {{ Math.max(0, Math.floor((now - (sessions.active.activity || now)) / 1000)) }}s
         </button>
         <button
           v-if="sessions.active?.predictInput"
           class="predict-toggle"
-          title="带下划线的文字尚未收到服务器确认，点击关闭本次预测回显"
-          aria-label="关闭预测回显"
+          :title="uiText('带下划线的文字尚未收到服务器确认，点击关闭本次预测回显')"
+          :aria-label="uiText('关闭预测回显')"
           @click="togglePrediction(sessions.active.connectionId)"
         >
           <template v-if="sessions.active.predictAuto">
-            {{ sessions.active.predicting ? '自动预显中' : '自动预显 · 等待高延迟' }} ×
+            {{
+              sessions.active.predicting ? uiText('自动预显中') : uiText('自动预显 · 等待高延迟')
+            }}
+            ×
           </template>
-          <template v-else>预显中 ×</template>
+          <template v-else>{{ uiText('预显中 ×') }}</template>
         </button>
         <span class="grow"></span>
         <template v-if="sessions.active">
           <button
             v-if="statusVisible('renderer')"
             :disabled="preferences.opacity < 100"
-            aria-label="切换渲染模式"
+            :aria-label="uiText('切换渲染模式')"
             :aria-pressed="accelerated"
             :title="
-              preferences.opacity < 100 ? '透明背景使用 DOM 渲染' : '切换默认渲染与 WebGL 加速'
+              preferences.opacity < 100 ? uiText('透明背景使用 DOM 渲染') : uiText('切换默认渲染与 WebGL 加速')
             "
             @click="accelerated = !accelerated"
           >
@@ -3001,11 +3071,11 @@ void Promise.all([
               !sessions.active.temporary &&
               sessions.active.phase === 'online'
             "
-            aria-label="磁盘回滚"
+            :aria-label="uiText('磁盘回滚')"
             :aria-pressed="!!sessions.active.rolling"
             @click="current()?.showScroll()"
           >
-            {{ sessions.active.rolling ? '● 正在记录' : '磁盘回滚' }}
+            {{ sessions.active.rolling ? uiText('● 正在记录') : uiText('磁盘回滚') }}
           </button>
           <button
             v-if="
@@ -3013,14 +3083,14 @@ void Promise.all([
               sessions.active.target.type === 'ssh' &&
               sessions.active.phase === 'online'
             "
-            aria-label="远程补全"
+            :aria-label="uiText('远程补全')"
             :aria-pressed="!!sessions.active.remoteHints"
-            title="为本次 SSH 连接选择远程补全来源"
+            :title="uiText('为本次 SSH 连接选择远程补全来源')"
             @click="current()?.showRemote()"
           >
-            {{ sessions.active.remoteHints ? '● 远程补全' : '远程补全' }}
+            {{ sessions.active.remoteHints ? uiText('● 远程补全') : uiText('远程补全') }}
           </button>
-          <span v-if="statusVisible('size')" aria-label="终端尺寸">
+          <span v-if="statusVisible('size')" :aria-label="uiText('终端尺寸')">
             {{ sessions.active.cols }} × {{ sessions.active.rows }}
           </span>
           <span v-if="statusVisible('encoding')">UTF-8</span>
@@ -3031,7 +3101,7 @@ void Promise.all([
     <ContextMenu
       v-if="sessionMenu"
       :key="sessionMenu.profile.id"
-      label="会话右键菜单"
+      :label="uiText('会话右键菜单')"
       :target="sessionMenu.library ? '#library-menu-host' : undefined"
       :items="menuEntries"
       :x="sessionMenu.x"
@@ -3042,7 +3112,7 @@ void Promise.all([
     <ContextMenu
       v-if="tabContext && tabContextTarget"
       :key="tabContext.id.tabId"
-      label="标签右键菜单"
+      :label="uiText('标签右键菜单')"
       :items="tabContextEntries"
       :x="tabContext.x"
       :y="tabContext.y"
@@ -3051,15 +3121,17 @@ void Promise.all([
     />
     <div class="veil" v-if="removing">
       <div class="panel">
-        <h2>删除会话</h2>
+        <h2>{{ uiText('删除会话') }}</h2>
         <p>
-          将 {{ removing.name }}（{{ removing.user }}@{{ removing.host }}:{{
+          {{ uiText('将') }} {{ removing.name }}（{{ removing.user }}@{{ removing.host }}:{{
             removing.port
-          }}）移入回收站？已保存的凭据会删除，恢复后需要重新登录。已打开的连接不受影响。
+          }}{{
+            uiText('）移入回收站？已保存的凭据会删除，恢复后需要重新登录。已打开的连接不受影响。')
+          }}
         </p>
         <div class="actions">
-          <button class="ghost" @click="removing = undefined">取消</button>
-          <NButton type="error" @click="remove">确认删除</NButton>
+          <button class="ghost" @click="removing = undefined">{{ uiText('取消') }}</button>
+          <NButton type="error" @click="remove">{{ uiText('确认删除') }}</NButton>
         </div>
       </div>
     </div>
@@ -3146,11 +3218,13 @@ void Promise.all([
     <Editor v-if="editing" :initial="initial" @cancel="editing = false" @connect="connect" />
     <aside v-if="interrupted.length" class="transfer-alert" role="status">
       <div class="flex items-center justify-between">
-        <b>未完成的文件传输</b>
-        <button class="icon" aria-label="关闭传输提醒" @click="interrupted = []"><X /></button>
+        <b>{{ uiText('未完成的文件传输') }}</b>
+        <button class="icon" :aria-label="uiText('关闭传输提醒')" @click="interrupted = []">
+          <X />
+        </button>
       </div>
       <p v-for="(line, i) in interrupted" :key="i">{{ line }}</p>
     </aside>
-    <div v-if="notice" class="toast" role="status">{{ notice }}</div>
+    <div v-if="notice" class="toast" role="status">{{ uiMessage(notice) }}</div>
   </div>
 </template>

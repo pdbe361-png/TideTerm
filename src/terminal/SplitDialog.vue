@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
+import { displayTabName } from '../sessions/navigation'
 import { onMounted, ref } from 'vue'
 import { useSessions } from '../sessions/store'
 import { tabAddress } from '../sessions/navigation'
@@ -14,11 +16,11 @@ onMounted(() => dialog.value?.showModal())
   <dialog
     ref="dialog"
     class="split-picker"
-    aria-label="选择分屏标签"
+    :aria-label="uiText('选择分屏标签')"
     @cancel.prevent="emit('cancel')"
   >
-    <h2>选择分屏标签</h2>
-    <p>按勾选顺序排列 2 至 4 个标签。三窗布局的首项独占左侧。</p>
+    <h2>{{ uiText('选择分屏标签') }}</h2>
+    <p>{{ uiText('按勾选顺序排列 2 至 4 个标签。三窗布局的首项独占左侧。') }}</p>
     <section>
       <label v-for="t in s.tabs" :key="t.tabId">
         <input
@@ -29,13 +31,13 @@ onMounted(() => dialog.value?.showModal())
         />
         <b>{{ selected.includes(t.tabId) ? selected.indexOf(t.tabId) + 1 : '–' }}</b>
         <Environment v-if="t.target.type === 'ssh'" :profile="t.target.profile" />
-        <span class="truncate">{{ t.name }} · {{ tabAddress(t) }}</span>
+        <span class="truncate">{{ displayTabName(t) }} · {{ uiMessage(tabAddress(t)) }}</span>
       </label>
     </section>
     <footer>
-      <button @click="emit('cancel')">取消</button>
+      <button @click="emit('cancel')">{{ uiText('取消') }}</button>
       <button class="primary" :disabled="selected.length < 2" @click="emit('apply', selected)">
-        应用分屏
+        {{ uiText('应用分屏') }}
       </button>
     </footer>
   </dialog>

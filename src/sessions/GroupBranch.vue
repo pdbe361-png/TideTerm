@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText } from '../i18n'
 import { Folder, FolderOpen, ChevronRight, ChevronDown } from 'lucide-vue-next'
 import type { Branch } from './catalog'
 import type { Profile } from '../ipc'
@@ -11,7 +12,7 @@ function toggle() {
 </script>
 <template>
   <details :open="forceOpen || !collapsed.includes(node.path)" :data-group="node.path">
-    <summary :title="node.path || '未分组'" @click.prevent="toggle">
+    <summary :title="node.path || uiText('未分组')" @click.prevent="toggle">
       <component
         :is="forceOpen || !collapsed.includes(node.path) ? ChevronDown : ChevronRight"
         :size="12"
@@ -21,7 +22,7 @@ function toggle() {
         :is="forceOpen || !collapsed.includes(node.path) ? FolderOpen : Folder"
         :size="14"
       />
-      <span class="truncate">{{ node.label }}</span>
+      <span class="truncate">{{ node.path ? node.label : uiText('未分组') }}</span>
       <small>{{ node.count }}</small>
     </summary>
     <GroupBranch

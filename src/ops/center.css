@@ -52,6 +52,11 @@
 .op-nav button {
   color: light-dark(#33485d, #aabacb);
 }
+:lang(en-US) .op-nav button {
+  white-space: normal;
+  text-align: left;
+  line-height: 1.3;
+}
 .op-nav button:hover,
 .op-item:hover,
 .server-choice:hover {

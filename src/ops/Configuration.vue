@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
 import { onMounted, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 type Info = {
@@ -9,7 +10,29 @@ type Info = {
   version: string
 }
 type Update = { available: boolean; version?: string }
-type Verified = { name: string; sha256: string; matched: boolean }
+type SignatureState =
+  | 'trusted'
+  | 'unsigned'
+  | 'invalid'
+  | 'revocationUnknown'
+  | 'untrusted'
+  | 'notApplicable'
+  | 'unavailable'
+type Verified = {
+  name: string
+  sha256: string
+  matched: boolean
+  signature: { state: SignatureState; publisher: string | null }
+}
+const signatureLabels: Record<SignatureState, string> = {
+  trusted: 'Windows 本机签名策略验证通过',
+  unsigned: '未找到 Authenticode 签名',
+  invalid: '签名摘要验证失败',
+  revocationUnknown: '无法从本机缓存确认签名吊销状态',
+  untrusted: 'Windows 签名验证未通过',
+  notApplicable: '压缩包以 SHA-256 校验完整性',
+  unavailable: '当前系统无法验证 Authenticode 签名',
+}
 const props = defineProps<{ releaseVersion?: string }>()
 const info = ref<Info>(),
   portable = ref(false),
@@ -86,53 +109,61 @@ function releases() {
 
 <template>
   <template v-if="info">
-    <h3>数据位置</h3>
-    <p>{{ info.portable ? '便携配置' : 'Windows 用户配置' }} · {{ info.name || '默认配置' }}</p>
+    <h3>{{ uiText('数据位置') }}</h3>
+    <p>
+      {{ info.portable ? uiText('便携配置') : uiText('Windows 用户配置') }} ·
+      {{ info.name || uiText('默认配置') }}
+    </p>
     <code class="scope-path">{{ info.directory }}</code>
     <p>
-      独立配置分别保存会话、分组、历史、主机指纹和偏好。便携配置位于程序旁的 TideTerm-data
-      文件夹。记住的密码由当前 Windows 用户的凭据库保存。
+      {{
+        uiText(
+          '独立配置分别保存会话、分组、历史、主机指纹和偏好。便携配置位于程序旁的 TideTerm-data 文件夹。记住的密码由当前 Windows 用户的凭据库保存。',
+        )
+      }}
     </p>
     <form class="scope-form" @submit.prevent="open">
       <label class="check">
         <input v-model="portable" type="checkbox" />
-        使用便携数据位置
+        {{ uiText('使用便携数据位置') }}
       </label>
       <label class="field">
-        配置名称（留空打开默认配置）
+        {{ uiText('配置名称（留空打开默认配置）') }}
         <input
           v-model.trim="name"
           list="scope-names"
           maxlength="32"
-          placeholder="例如 production"
+          :placeholder="uiText('例如 production')"
         />
         <datalist v-if="portable === info.portable" id="scope-names">
           <option v-for="item in info.profiles" :key="item" :value="item" />
         </datalist>
       </label>
-      <button class="primary" type="submit" :disabled="busy">在独立窗口打开配置</button>
+      <button class="primary" type="submit" :disabled="busy">
+        {{ uiText('在独立窗口打开配置') }}
+      </button>
     </form>
-    <h3>版本与更新</h3>
-    <p>当前版本 {{ info.version }}</p>
+    <h3>{{ uiText('版本与更新') }}</h3>
+    <p>{{ uiText('当前版本') }} {{ info.version }}</p>
     <div class="op-actions">
-      <button class="ghost" :disabled="busy" @click="check">检查发布版本</button>
-      <button class="ghost" @click="releases">查看版本说明</button>
+      <button class="ghost" :disabled="busy" @click="check">{{ uiText('检查发布版本') }}</button>
+      <button class="ghost" @click="releases">{{ uiText('查看版本说明') }}</button>
     </div>
     <p v-if="update" role="status">
       {{
         update.version
-          ? (update.available ? '可用新版本 ' : '最新发布版本 ') + update.version
-          : '当前尚无公开发布版本记录。'
+          ? (update.available ? uiText('可用新版本 ') : uiText('最新发布版本 ')) + update.version
+          : uiText('当前尚无公开发布版本记录。')
       }}
     </p>
-    <h3>发布文件校验</h3>
-    <p>输入可信发布页面提供的 SHA-256，再选择压缩包或安装程序。</p>
+    <h3>{{ uiText('发布文件校验') }}</h3>
+    <p>{{ uiText('输入可信发布页面提供的 SHA-256，再选择压缩包或安装程序。') }}</p>
     <label class="field">
-      预期 SHA-256
+      {{ uiText('预期 SHA-256') }}
       <input
         v-model.trim="expected"
         maxlength="64"
-        placeholder="64 个十六进制字符"
+        :placeholder="uiText('64 个十六进制字符')"
         spellcheck="false"
       />
     </label>
@@ -141,16 +172,30 @@ function releases() {
       :disabled="busy || !/^[0-9a-f]{64}$/i.test(expected)"
       @click="verify"
     >
-      选择并校验文件
+      {{ uiText('选择并校验文件') }}
     </button>
     <p v-if="verified" role="status">
-      {{ verified.name }} · {{ verified.matched ? 'SHA-256 一致' : 'SHA-256 不一致' }}
+      {{ verified.name }} ·
+      {{ verified.matched ? uiText('SHA-256 一致') : uiText('SHA-256 不一致') }}
       <br />
       <code class="scope-path">{{ verified.sha256 }}</code>
+      <span class="signature-status">
+        {{ uiText(signatureLabels[verified.signature.state]) }}
+      </span>
+      <span v-if="verified.signature.publisher" class="signature-status">
+        {{ uiText('签名发布者') }} {{ verified.signature.publisher }}
+      </span>
+    </p>
+    <p>
+      {{
+        uiText(
+          '安装程序同时按 Windows 本机证书和吊销缓存验证签名。请核对发布者及可信页面公布的 SHA-256。',
+        )
+      }}
     </p>
   </template>
-  <p v-if="success" role="status">{{ success }}</p>
-  <p v-if="error" role="alert">{{ error }}</p>
+  <p v-if="success" role="status">{{ uiMessage(success) }}</p>
+  <p v-if="error" role="alert">{{ uiMessage(error) }}</p>
 </template>
 
 <style scoped>
@@ -158,6 +203,11 @@ function releases() {
   display: block;
   overflow-wrap: anywhere;
   color: var(--soft);
+}
+.signature-status {
+  display: block;
+  overflow-wrap: anywhere;
+  margin-top: 6px;
 }
 .scope-form {
   display: grid;

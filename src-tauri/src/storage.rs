@@ -5,6 +5,7 @@ use sqlx::{
     SqlitePool,
 };
 use std::{path::Path, sync::Arc};
+use tauri::Manager;
 use tokio::sync::Semaphore;
 #[derive(Clone)]
 pub struct Storage {
@@ -381,15 +382,16 @@ pub async fn set_tab_close_confirmation(s: tauri::State<'_, Storage>, enabled: b
 
 #[tauri::command]
 pub async fn save_settings(
+    app: tauri::AppHandle,
     s: tauri::State<'_, Storage>,
     settings: Settings,
     terminal: Option<String>,
 ) -> Result {
     let mut tx = s.db.begin().await.map_err(|_| "storage")?;
-    if let Some(body) = terminal {
+    if let Some(body) = &terminal {
         if body.len() > 8192
             || !matches!(
-                serde_json::from_str::<serde_json::Value>(&body),
+                serde_json::from_str::<serde_json::Value>(body),
                 Ok(serde_json::Value::Object(_))
             )
         {
@@ -401,6 +403,12 @@ pub async fn save_settings(
     sqlx::query("INSERT INTO settings(id,font,sidebar) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET font=excluded.font,sidebar=excluded.sidebar")
         .bind(settings.font.clamp(11,26)).bind(settings.sidebar).execute(&mut *tx).await.map_err(|_|"storage")?;
     tx.commit().await.map_err(|_| "storage")?;
+    if let Some(body) = terminal {
+        crate::locale::apply(&app, &body);
+        if let Some(placement) = app.try_state::<crate::placement::Placement>() {
+            placement.preferences(&app, &body);
+        }
+    }
     Ok(())
 }
 

@@ -2,8 +2,11 @@
 use crate::session::Result;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::path::PathBuf;
-use tokio::io::AsyncReadExt;
+use std::{
+    fs::{File, OpenOptions},
+    io::{Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
+};
 
 const RELEASES_API: &str = "https://api.github.com/repos/pdbe361-png/TideTerm/releases/latest";
 
@@ -104,6 +107,183 @@ pub struct Verification {
     name: String,
     sha256: String,
     matched: bool,
+    signature: Signature,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Signature {
+    state: &'static str,
+    publisher: Option<String>,
+}
+
+impl Signature {
+    fn state(state: &'static str) -> Self {
+        Self {
+            state,
+            publisher: None,
+        }
+    }
+}
+
+#[cfg(windows)]
+fn authenticode(path: &Path, file: &File) -> Signature {
+    use std::{
+        mem::size_of,
+        os::windows::{ffi::OsStrExt, io::AsRawHandle},
+    };
+    use windows_sys::Win32::{
+        Foundation::{
+            CERT_E_REVOCATION_FAILURE, CRYPT_E_NO_REVOCATION_CHECK, CRYPT_E_REVOCATION_OFFLINE,
+            INVALID_HANDLE_VALUE, TRUST_E_BAD_DIGEST, TRUST_E_NOSIGNATURE,
+        },
+        Security::WinTrust::*,
+    };
+    let mut name: Vec<u16> = path.as_os_str().encode_wide().collect();
+    name.push(0);
+    let mut info = WINTRUST_FILE_INFO {
+        cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
+        pcwszFilePath: name.as_ptr(),
+        hFile: file.as_raw_handle(),
+        ..Default::default()
+    };
+    let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    let mut data = WINTRUST_DATA {
+        cbStruct: size_of::<WINTRUST_DATA>() as u32,
+        dwUIChoice: WTD_UI_NONE,
+        fdwRevocationChecks: WTD_REVOKE_WHOLECHAIN,
+        dwUnionChoice: WTD_CHOICE_FILE,
+        Anonymous: WINTRUST_DATA_0 { pFile: &mut info },
+        dwStateAction: WTD_STATEACTION_VERIFY,
+        dwProvFlags: WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT
+            | WTD_CACHE_ONLY_URL_RETRIEVAL
+            | WTD_DISABLE_MD2_MD4,
+        ..Default::default()
+    };
+    // Both the path and the read-only handle remain alive through the provider call.
+    let status = unsafe {
+        WinVerifyTrust(
+            INVALID_HANDLE_VALUE,
+            &mut action,
+            (&mut data as *mut WINTRUST_DATA).cast(),
+        )
+    };
+    let state = match status {
+        0 => "trusted",
+        TRUST_E_NOSIGNATURE => "unsigned",
+        TRUST_E_BAD_DIGEST => "invalid",
+        CERT_E_REVOCATION_FAILURE | CRYPT_E_NO_REVOCATION_CHECK | CRYPT_E_REVOCATION_OFFLINE => {
+            "revocationUnknown"
+        }
+        _ => "untrusted",
+    };
+    let publisher = if status == 0 {
+        // Read the leaf of the signer actually accepted by Windows before closing its state.
+        unsafe { signer_name(data.hWVTStateData) }
+    } else {
+        None
+    };
+    data.dwStateAction = WTD_STATEACTION_CLOSE;
+    unsafe {
+        WinVerifyTrust(
+            INVALID_HANDLE_VALUE,
+            &mut action,
+            (&mut data as *mut WINTRUST_DATA).cast(),
+        );
+    }
+    Signature { state, publisher }
+}
+
+#[cfg(windows)]
+unsafe fn signer_name(handle: windows_sys::Win32::Foundation::HANDLE) -> Option<String> {
+    use std::{ffi::c_void, mem::transmute, ptr};
+    use windows_sys::{
+        core::w,
+        Win32::{
+            Foundation::HANDLE,
+            Security::{
+                Cryptography::{CertGetNameStringW, CERT_NAME_SIMPLE_DISPLAY_TYPE},
+                WinTrust::CRYPT_PROVIDER_SGNR,
+            },
+            System::LibraryLoader::{GetModuleHandleW, GetProcAddress},
+        },
+    };
+    if handle.is_null() {
+        return None;
+    }
+    // These provider helper APIs are optional exports. The WinVerifyTrust call
+    // has already loaded wintrust.dll for the lifetime of this module.
+    let module = GetModuleHandleW(w!("wintrust.dll"));
+    if module.is_null() {
+        return None;
+    }
+    let data_fn: unsafe extern "system" fn(HANDLE) -> *mut c_void = transmute(GetProcAddress(
+        module,
+        b"WTHelperProvDataFromStateData\0".as_ptr(),
+    )?);
+    let signer_fn: unsafe extern "system" fn(
+        *mut c_void,
+        u32,
+        i32,
+        u32,
+    ) -> *mut CRYPT_PROVIDER_SGNR = transmute(GetProcAddress(
+        module,
+        b"WTHelperGetProvSignerFromChain\0".as_ptr(),
+    )?);
+    let provider = data_fn(handle);
+    if provider.is_null() {
+        return None;
+    }
+    let signer = signer_fn(provider, 0, 0, 0).as_ref()?;
+    if signer.csCertChain == 0 {
+        return None;
+    }
+    let cert = signer.pasCertChain.as_ref()?.pCert;
+    if cert.is_null() {
+        return None;
+    }
+    let len = CertGetNameStringW(
+        cert,
+        CERT_NAME_SIMPLE_DISPLAY_TYPE,
+        0,
+        ptr::null(),
+        ptr::null_mut(),
+        0,
+    );
+    if !(2..=4096).contains(&len) {
+        return None;
+    }
+    let mut buffer = vec![0u16; len as usize];
+    let copied = CertGetNameStringW(
+        cert,
+        CERT_NAME_SIMPLE_DISPLAY_TYPE,
+        0,
+        ptr::null(),
+        buffer.as_mut_ptr(),
+        len,
+    );
+    if copied != len {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&buffer[..len as usize - 1]))
+}
+
+fn verify_signature(path: &Path, file: &File) -> Signature {
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    {
+        return Signature::state("notApplicable");
+    }
+    #[cfg(windows)]
+    {
+        authenticode(path, file)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = file;
+        Signature::state("unavailable")
+    }
 }
 
 #[tauri::command]
@@ -128,7 +308,10 @@ pub async fn verify_release(
     let path = match path {
         Some(path) => path,
         None => match rfd::AsyncFileDialog::new()
-            .add_filter("TideTerm package", &["exe", "zip"])
+            .add_filter(
+                crate::locale::text("TideTerm 发布包", "TideTerm package"),
+                &["exe", "zip"],
+            )
             .pick_file()
             .await
         {
@@ -136,8 +319,25 @@ pub async fn verify_release(
             None => return Ok(None),
         },
     };
-    let mut file = tokio::fs::File::open(&path).await.map_err(|_| "file")?;
-    let metadata = file.metadata().await.map_err(|_| "file")?;
+    tokio::task::spawn_blocking(move || verify_file(&path, &expected))
+        .await
+        .map_err(|_| "file")?
+        .map(Some)
+}
+
+fn verify_file(path: &Path, expected: &str) -> Result<Verification> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+        // Prevent other programs from changing or replacing the file between
+        // the SHA-256 calculation and the signature validation.
+        options.share_mode(FILE_SHARE_READ);
+    }
+    let mut file = options.open(path).map_err(|_| "file")?;
+    let metadata = file.metadata().map_err(|_| "file")?;
     const LIMIT: u64 = 1024 * 1024 * 1024;
     if !metadata.is_file() || metadata.len() > LIMIT {
         return Err("file".into());
@@ -146,7 +346,7 @@ pub async fn verify_release(
     let mut total = 0u64;
     let mut buffer = vec![0u8; 128 * 1024];
     loop {
-        let size = file.read(&mut buffer).await.map_err(|_| "file")?;
+        let size = file.read(&mut buffer).map_err(|_| "file")?;
         if size == 0 {
             break;
         }
@@ -157,7 +357,9 @@ pub async fn verify_release(
         digest.update(&buffer[..size]);
     }
     let sha256 = format!("{:x}", digest.finalize());
-    Ok(Some(Verification {
+    file.seek(SeekFrom::Start(0)).map_err(|_| "file")?;
+    let signature = verify_signature(path, &file);
+    Ok(Verification {
         name: path
             .file_name()
             .and_then(|v| v.to_str())
@@ -165,5 +367,6 @@ pub async fn verify_release(
             .into(),
         matched: sha256.eq_ignore_ascii_case(&expected),
         sha256,
-    }))
+        signature,
+    })
 }

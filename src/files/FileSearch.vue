@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { invoke, Channel } from '@tauri-apps/api/core'
 import type { Id } from '../ipc'
@@ -107,41 +108,41 @@ onMounted(() => box.value?.showModal())
 </script>
 <template>
   <dialog class="panel file-modal" ref="box" @cancel.prevent="context ? (context = '') : close()">
-    <h2>查找文件内容</h2>
+    <h2>{{ uiText('查找文件内容') }}</h2>
     <p class="target">{{ label }} · {{ root }}</p>
     <template v-if="context">
       <p>
-        {{ selected?.path }} · 第 {{ selected?.line }} 行 · 字节 {{ selected?.offset }} · UTF-16
-        只读
+        {{ selected?.path }} {{ uiText('· 第') }} {{ selected?.line }} {{ uiText('行 · 字节') }}
+        {{ selected?.offset }} {{ uiText('· UTF-16 只读') }}
       </p>
       <pre class="hits whitespace-pre-wrap">{{ context }}</pre>
-      <button @click="context = ''">返回结果</button>
+      <button @click="context = ''">{{ uiText('返回结果') }}</button>
     </template>
     <template v-else>
       <form @submit.prevent="search">
         <input
           v-model="query"
           autofocus
-          aria-label="查找文件内容"
+          :aria-label="uiText('查找文件内容')"
           maxlength="256"
-          placeholder="输入要查找的文字"
+          :placeholder="uiText('输入要查找的文字')"
           :disabled="busy"
         />
         <div class="flex items-center gap-2 my-2">
           <input
-            aria-label="文件过滤"
+            :aria-label="uiText('文件过滤')"
             v-model="filter"
             :disabled="busy"
             maxlength="256"
-            placeholder="文件名，例如 *.log,*.txt"
+            :placeholder="uiText('文件名，例如 *.log,*.txt')"
           />
           <select
             class="p-2 rounded bg-slate-900"
-            aria-label="搜索编码"
+            :aria-label="uiText('搜索编码')"
             v-model="encoding"
             :disabled="busy"
           >
-            <option value="auto">自动识别 BOM</option>
+            <option value="auto">{{ uiText('自动识别 BOM') }}</option>
             <option value="utf8">UTF-8</option>
             <option value="le">UTF-16 LE</option>
             <option value="be">UTF-16 BE</option>
@@ -150,43 +151,50 @@ onMounted(() => box.value?.showModal())
         <div class="flex items-center gap-4">
           <label>
             <input type="checkbox" v-model="recursive" :disabled="busy" />
-            包含子目录
+            {{ uiText('包含子目录') }}
           </label>
           <label>
             <input type="checkbox" v-model="sensitive" :disabled="busy" />
-            区分大小写
+            {{ uiText('区分大小写') }}
           </label>
           <button class="primary" :disabled="busy || !query.trim()">
-            {{ busy ? '正在查找…' : '搜索内容' }}
+            {{ busy ? uiText('正在查找…') : uiText('搜索内容') }}
           </button>
-          <button type="button" v-if="busy" @click="cancel">取消搜索</button>
+          <button type="button" v-if="busy" @click="cancel">{{ uiText('取消搜索') }}</button>
         </div>
       </form>
       <p class="my-3">
-        每文件读前 32 MiB，合计 128 MiB、5000 个文件、500 行。自动模式无 BOM 时使用 UTF-8。
+        {{
+          uiText(
+            '每文件读前 32 MiB，合计 128 MiB、5000 个文件、500 行。自动模式无 BOM 时使用 UTF-8。',
+          )
+        }}
       </p>
-      <p role="alert" v-if="error">{{ error }}</p>
+      <p role="alert" v-if="error">{{ uiMessage(error) }}</p>
       <template v-if="result">
         <p>
-          匹配 {{ result.hits.length }} 行 · 已查 {{ result.checked }} · 跳过 {{ result.skipped }} ·
-          过滤 {{ result.filtered }} · 已读 {{ fmt(result.bytes) }}
-          {{ result.limited ? ' · 已达上限，结果已截断' : '' }}
+          {{ uiText('匹配') }} {{ result.hits.length }} {{ uiText('行 · 已查') }}
+          {{ result.checked }} {{ uiText('· 跳过') }} {{ result.skipped }} {{ uiText('· 过滤') }}
+          {{ result.filtered }} {{ uiText('· 已读') }} {{ fmt(result.bytes) }}
+          {{ result.limited ? uiText(' · 已达上限，结果已截断') : '' }}
         </p>
         <details v-if="result.skips.length">
-          <summary>跳过与截断明细（前 80 项）</summary>
+          <summary>{{ uiText('跳过与截断明细（前 80 项）') }}</summary>
           <p class="break-all" v-for="([path, reason], i) in result.skips" :key="i">
-            {{ path }} · {{ reason }}
+            {{ path }} · {{ uiMessage(reason) }}
           </p>
         </details>
         <div class="hits">
           <button v-for="(v, i) in result.hits" :key="i" :disabled="busy" @click="open(v)">
-            <strong>{{ v.path }} · 第 {{ v.line }} 行</strong>
+            <strong>{{ v.path }} {{ uiText('· 第') }} {{ v.line }} {{ uiText('行') }}</strong>
             <span>{{ v.text }}</span>
           </button>
         </div>
       </template>
     </template>
-    <div class="actions"><button class="ghost" @click="close">关闭搜索</button></div>
+    <div class="actions">
+      <button class="ghost" @click="close">{{ uiText('关闭搜索') }}</button>
+    </div>
   </dialog>
 </template>
 <style scoped>

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
+import { displayTabName } from '../sessions/navigation'
 import { onMounted, ref } from 'vue'
 import { choices, type Source, type createRemoteHints } from './remoteHints'
 import type { Tab } from '../sessions/store'
@@ -31,49 +33,55 @@ async function apply(sources: Source[]) {
   <dialog
     ref="box"
     class="file-modal panel remote-hints"
-    aria-label="远程补全设置"
+    :aria-label="uiText('远程补全设置')"
     @cancel.prevent="!busy && emit('close')"
   >
     <header>
-      <h2>远程补全</h2>
-      <span>仅本次 SSH 连接</span>
+      <h2>{{ uiText('远程补全') }}</h2>
+      <span>{{ uiText('仅本次 SSH 连接') }}</span>
     </header>
     <div v-if="tab.target.type === 'ssh'" class="target">
-      {{ tab.name }} · {{ tab.target.profile.user }}@{{ tab.target.profile.host }}:{{
+      {{ displayTabName(tab) }} · {{ tab.target.profile.user }}@{{ tab.target.profile.host }}:{{
         tab.target.profile.port
       }}
     </div>
     <p>
-      本地候选始终按终端设置工作。勾选并应用后，输入时才会通过独立通道查询对应名称。查询可能被服务器记录，结果仅在本连接内存中缓存，重连自动关闭。
+      {{
+        uiText(
+          '本地候选始终按终端设置工作。勾选并应用后，输入时才会通过独立通道查询对应名称。查询可能被服务器记录，结果仅在本连接内存中缓存，重连自动关闭。',
+        )
+      }}
     </p>
     <label v-for="item in choices" :key="item.key">
       <input
         type="checkbox"
-        :aria-label="item.title"
+        :aria-label="uiMessage(item.title)"
         :value="item.key"
         :disabled="busy || !enabled"
         v-model="selected"
       />
       <span>
-        <b>{{ item.title }}</b>
-        <small>{{ item.description }}</small>
+        <b>{{ uiMessage(item.title) }}</b>
+        <small>{{ uiMessage(item.description) }}</small>
       </span>
     </label>
-    <p role="alert" v-if="!enabled">请在终端设置中打开自动补全及候选列表或行内提示。</p>
+    <p role="alert" v-if="!enabled">
+      {{ uiText('请在终端设置中打开自动补全及候选列表或行内提示。') }}
+    </p>
     <p role="alert" v-if="error || controller.status.value">
-      {{ error || controller.status.value }}
+      {{ uiMessage(error) || uiMessage(controller.status.value) }}
     </p>
     <div class="actions">
       <button v-if="tab.remoteHints" class="ghost" :disabled="busy" @click="apply([])">
-        关闭并清除缓存
+        {{ uiText('关闭并清除缓存') }}
       </button>
-      <button class="ghost" :disabled="busy" @click="emit('close')">取消</button>
+      <button class="ghost" :disabled="busy" @click="emit('close')">{{ uiText('取消') }}</button>
       <button
         class="primary"
         :disabled="!enabled || !selected.length || busy"
         @click="apply(selected)"
       >
-        仅本次连接启用
+        {{ uiText('仅本次连接启用') }}
       </button>
     </div>
   </dialog>

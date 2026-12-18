@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiMessage, uiText, uiAction } from '../i18n'
 import { computed, onMounted, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { useSessions } from '../sessions/store'
@@ -108,38 +109,40 @@ async function apply() {
 }
 </script>
 <template>
-  <p role="alert" v-if="err">{{ err }}</p>
-  <p role="status" v-if="notice">{{ notice }}</p>
+  <p role="alert" v-if="err">{{ uiMessage(err) }}</p>
+  <p role="status" v-if="notice">{{ uiMessage(notice) }}</p>
   <template v-if="!preview">
     <div class="op-row">
-      <select aria-label="限定项目" v-model="project">
-        <option value="">所有项目</option>
+      <select :aria-label="uiText('限定项目')" v-model="project">
+        <option value="">{{ uiText('所有项目') }}</option>
         <option v-for="p in ops.projects" :key="p.id" :value="p.id">{{ p.name }}</option>
       </select>
-      <select aria-label="批量动作" v-model="kind">
-        <option v-for="(name, key) in labels" :key="key" :value="key">{{ name }}</option>
+      <select :aria-label="uiText('批量动作')" v-model="kind">
+        <option v-for="(name, key) in labels" :key="key" :value="key">{{ uiMessage(name) }}</option>
       </select>
       <input
         v-if="kind === 'group'"
         class="grow"
         v-model.trim="group"
         maxlength="160"
-        placeholder="目标分组，留空为未分组"
+        :placeholder="uiText('目标分组，留空为未分组')"
       />
     </div>
     <Servers v-model="selected" :scope="scope" />
     <div class="op-actions">
-      <p class="grow">已选项跨搜索保留，提交前会列出全部目标。</p>
-      <button :disabled="busy || !selected.length" class="primary" @click="review">预览操作</button>
+      <p class="grow">{{ uiText('已选项跨搜索保留，提交前会列出全部目标。') }}</p>
+      <button :disabled="busy || !selected.length" class="primary" @click="review">
+        {{ uiText('预览操作') }}
+      </button>
     </div>
   </template>
   <template v-else>
     <h3>
-      {{ labels[kind] }} · {{ preview.length }} 个目标
-      {{ kind === 'group' ? ' → ' + (group || '未分组') : '' }}
+      {{ uiMessage(labels[kind]) }} · {{ preview.length }} {{ uiText('个目标') }}
+      {{ kind === 'group' ? ' → ' + (group || uiText('未分组')) : '' }}
     </h3>
     <p v-if="preview.some((p) => p.meta?.env === '生产')" style="color: #ffab96">
-      包含生产环境，请核对以下目标和范围。
+      {{ uiText('包含生产环境，请核对以下目标和范围。') }}
     </p>
     <div class="op-list">
       <div class="op-item" v-for="p in preview" :key="p.id">
@@ -152,14 +155,18 @@ async function apply() {
       <p class="grow">
         {{
           kind === 'connect' || kind === 'readOnly'
-            ? '每个目标新开一个标签，最多同时建立 5 条连接。'
+            ? uiText('每个目标新开一个标签，最多同时建立 5 条连接。')
             : kind === 'remove'
-              ? '所列会话移入回收站，已保存的凭据会删除。恢复后需要重新登录。'
-              : '仅修改所列会话的分组或标记。'
+              ? uiText('所列会话移入回收站，已保存的凭据会删除。恢复后需要重新登录。')
+              : uiText('仅修改所列会话的分组或标记。')
         }}
       </p>
-      <button class="ghost" @click="preview = undefined" :disabled="busy">取消</button>
-      <button class="primary" @click="apply" :disabled="busy">确认{{ labels[kind] }}</button>
+      <button class="ghost" @click="preview = undefined" :disabled="busy">
+        {{ uiText('取消') }}
+      </button>
+      <button class="primary" @click="apply" :disabled="busy">
+        {{ uiAction('确认', labels[kind]) }}
+      </button>
     </div>
   </template>
 </template>

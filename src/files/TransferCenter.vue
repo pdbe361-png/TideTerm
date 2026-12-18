@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
+import { displayTabName } from '../sessions/navigation'
 import { computed, onMounted, ref } from 'vue'
 import { X } from 'lucide-vue-next'
 import type { Tab } from '../sessions/store'
@@ -70,18 +72,20 @@ function apply() {
   <dialog
     ref="box"
     class="panel file-modal center"
-    aria-label="传输中心"
+    :aria-label="uiText('传输中心')"
     @cancel.prevent="emit('close')"
   >
     <header>
-      <h2>传输中心 · 当前窗口</h2>
-      <button class="icon" aria-label="关闭传输中心" @click="emit('close')"><X /></button>
+      <h2>{{ uiText('传输中心 · 当前窗口') }}</h2>
+      <button class="icon" :aria-label="uiText('关闭传输中心')" @click="emit('close')">
+        <X />
+      </button>
     </header>
     <form @submit.prevent="apply">
       <label>
-        单任务限速
+        {{ uiText('单任务限速') }}
         <input
-          aria-label="单任务限速"
+          :aria-label="uiText('单任务限速')"
           type="number"
           required
           min="0"
@@ -91,26 +95,35 @@ function apply() {
         />
         KiB/s
       </label>
-      <button class="ghost">应用限速</button>
-      <span class="target">{{ transferLimit ? transferLimit + ' KiB/s' : '不限速' }}</span>
+      <button class="ghost">{{ uiText('应用限速') }}</button>
+      <span class="target">{{ transferLimit ? transferLimit + ' KiB/s' : uiText('不限速') }}</span>
     </form>
-    <p class="muted">0 表示不限速。对下一次开始或续传的任务生效，关闭窗口后重置。</p>
+    <p class="muted">
+      {{ uiText('0 表示不限速。对下一次开始或续传的任务生效，关闭窗口后重置。') }}
+    </p>
     <div class="overview">
-      <b>{{ totals.batches }} 批 · 跨机 {{ totals.relay }} 批</b>
-      <span>传输中 {{ totals.active }} · 等待 {{ totals.waiting }} · 异常 {{ totals.issues }}</span>
-      <select aria-label="筛选传输" v-model="filter" class="p-1 rounded bg-slate-900">
-        <option value="all">全部状态</option>
-        <option value="relay">仅跨服务器</option>
-        <option v-for="(name, key) of labels" :key="key" :value="key">{{ name }}</option>
+      <b>{{ totals.batches }} {{ uiText('批 · 跨机') }} {{ totals.relay }} {{ uiText('批') }}</b>
+      <span>
+        {{ uiText('传输中') }} {{ totals.active }} {{ uiText('· 等待') }} {{ totals.waiting }}
+        {{ uiText('· 异常') }} {{ totals.issues }}
+      </span>
+      <select :aria-label="uiText('筛选传输')" v-model="filter" class="p-1 rounded bg-slate-900">
+        <option value="all">{{ uiText('全部状态') }}</option>
+        <option value="relay">{{ uiText('仅跨服务器') }}</option>
+        <option v-for="(name, key) of labels" :key="key" :value="key">{{ uiMessage(name) }}</option>
       </select>
     </div>
-    <p v-if="all.length && !groups.length" class="empty">没有符合筛选条件的任务。</p>
-    <p v-if="!all.length" class="empty">暂无传输任务，请从已连接的 SSH 会话打开远程文件。</p>
+    <p v-if="all.length && !groups.length" class="empty">
+      {{ uiText('没有符合筛选条件的任务。') }}
+    </p>
+    <p v-if="!all.length" class="empty">
+      {{ uiText('暂无传输任务，请从已连接的 SSH 会话打开远程文件。') }}
+    </p>
     <section v-for="{ tab, items, q, batches: list } in groups" :key="tab.tabId">
       <header>
-        <b>{{ tab.name }} · {{ tabAddress(tab) }}</b>
+        <b>{{ displayTabName(tab) }} · {{ uiMessage(tabAddress(tab)) }}</b>
         <button v-if="q && (q.pending || q.current || q.state.paused)" @click="q.toggle()">
-          {{ q.state.paused ? '恢复排队' : '暂停排队' }}
+          {{ q.state.paused ? uiText('恢复排队') : uiText('暂停排队') }}
         </button>
         <button
           v-if="
@@ -118,30 +131,42 @@ function apply() {
             filter === 'all' &&
             items.some((t) => ['done', 'failed', 'cancelled'].includes(t.status))
           "
-          title="清除此会话已结束的任务及其续传记录，保留临时文件"
+          :title="uiText('清除此会话已结束的任务及其续传记录，保留临时文件')"
           @click="q.clear()"
         >
-          清理已结束
+          {{ uiText('清理已结束') }}
         </button>
-        <button @click="emit('locate', tab)">定位会话</button>
+        <button @click="emit('locate', tab)">{{ uiText('定位会话') }}</button>
       </header>
       <p v-if="!q" class="muted">
-        {{ tab.phase === 'online' ? '定位会话后可继续操作' : '连接已关闭，重新连接后可核对记录' }}
+        {{
+          tab.phase === 'online'
+            ? uiText('定位会话后可继续操作')
+            : uiText('连接已关闭，重新连接后可核对记录')
+        }}
       </p>
       <div v-for="batch in list" class="batch" :key="batch.id">
         <div class="batch-title">
           <b>
-            {{ batch.items[0].job.relay ? '跨机' : batch.items[0].job.upload ? '上传' : '下载' }} ·
+            {{
+              batch.items[0].job.relay
+                ? uiText('跨机')
+                : batch.items[0].job.upload
+                  ? uiText('上传')
+                  : uiText('下载')
+            }}
+            ·
             {{ batch.id.slice(0, 6) }}
           </b>
           <span>
-            {{ filter === 'all' ? '' : '筛选后 ' }}完成 {{ batch.done }} / {{ batch.items.length }}
+            {{ filter === 'all' ? '' : uiText('筛选后 ') }}{{ uiText('完成') }} {{ batch.done }} /
+            {{ batch.items.length }}
           </span>
           <button
             v-if="q && batch.failed > 1 && batch.items[0].job.batch"
             @click="q.retryBatch(batch.id)"
           >
-            重试本批失败项
+            {{ uiText('重试本批失败项') }}
           </button>
         </div>
         <article v-for="t in batch.items" :key="t.key" :data-state="t.status">
@@ -157,33 +182,35 @@ function apply() {
               }}
             </p>
             <small>
-              {{ labels[t.status] }} · {{ fmt(t.done) }} / {{ fmt(t.total) }}
-              {{ t.limit ? ' · 上限 ' + t.limit + ' KiB/s' : '' }}
-              {{ ['failed', 'cancelled'].includes(t.status) ? t.error : '' }}
+              {{ uiMessage(labels[t.status]) }} · {{ fmt(t.done) }} / {{ fmt(t.total) }}
+              {{ t.limit ? uiText(' · 上限 ') + t.limit + ' KiB/s' : '' }}
+              {{ ['failed', 'cancelled'].includes(t.status) ? uiMessage(t.error) : '' }}
             </small>
             <progress v-if="t.status === 'running'" :value="t.done" :max="t.total || 1" />
           </div>
           <template v-if="q">
             <button v-if="t.status === 'running' && !t.job.dir" @click="q.cancel(t, true)">
-              暂停
+              {{ uiText('暂停') }}
             </button>
             <button
               v-if="t.checkpoint && ['failed', 'cancelled', 'paused'].includes(t.status)"
               @click="q.retry(t, true)"
             >
-              继续
+              {{ uiText('继续') }}
             </button>
             <button v-if="['running', 'waiting', 'paused'].includes(t.status)" @click="q.cancel(t)">
-              取消任务
+              {{ uiText('取消任务') }}
             </button>
             <button
               v-if="['failed', 'cancelled'].includes(t.status)"
-              title="从头重试，保留旧临时文件"
+              :title="uiText('从头重试，保留旧临时文件')"
               @click="q.retry(t)"
             >
-              重试
+              {{ uiText('重试') }}
             </button>
-            <button v-if="t.status === 'conflict'" @click="emit('locate', tab)">核对冲突</button>
+            <button v-if="t.status === 'conflict'" @click="emit('locate', tab)">
+              {{ uiText('核对冲突') }}
+            </button>
           </template>
         </article>
       </div>

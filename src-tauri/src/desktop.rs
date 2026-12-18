@@ -71,11 +71,16 @@ fn tray_action(app: &AppHandle, id: &str) {
     }
 }
 
+fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    use crate::locale::text;
+    let show_item = MenuItem::with_id(app, SHOW, text("显示 TideTerm", "Show TideTerm"), true, None::<&str>)?;
+    let hide_item = MenuItem::with_id(app, HIDE, text("收起到托盘", "Minimize to tray"), true, None::<&str>)?;
+    let exit_item = MenuItem::with_id(app, EXIT, text("退出 TideTerm", "Exit TideTerm"), true, None::<&str>)?;
+    Menu::with_items(app, &[&show_item, &hide_item, &exit_item])
+}
+
 fn create_tray(app: &AppHandle) -> tauri::Result<TrayIcon> {
-    let show_item = MenuItem::with_id(app, SHOW, "显示 TideTerm", true, None::<&str>)?;
-    let hide_item = MenuItem::with_id(app, HIDE, "收起到托盘", true, None::<&str>)?;
-    let exit_item = MenuItem::with_id(app, EXIT, "退出 TideTerm", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show_item, &hide_item, &exit_item])?;
+    let menu = tray_menu(app)?;
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("TideTerm")
         .menu(&menu)
@@ -103,6 +108,16 @@ fn create_tray(app: &AppHandle) -> tauri::Result<TrayIcon> {
 }
 
 impl DesktopIntegration {
+    pub fn refresh_language(&self, app: &AppHandle) {
+        if let Ok(state) = self.0.lock() {
+            if let Some(tray) = &state.tray {
+                if let Ok(menu) = tray_menu(app) {
+                    let _ = tray.set_menu(Some(menu));
+                }
+            }
+        }
+    }
+
     pub fn initialize(app: &AppHandle, raw: Option<String>) -> Self {
         let state = Self::default();
         let saved = raw

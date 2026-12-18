@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
 import { computed, onMounted, ref, shallowRef, onBeforeUnmount } from 'vue'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import type { Id } from '../ipc'
@@ -125,76 +126,99 @@ function queue() {
   <dialog
     ref="box"
     class="panel file-modal compare"
-    aria-label="目录增量同步"
+    :aria-label="uiText('目录增量同步')"
     @cancel.prevent="close"
   >
-    <h2>目录增量同步</h2>
+    <h2>{{ uiText('目录增量同步') }}</h2>
     <p class="target">{{ label }}</p>
     <div class="path">
-      本机　{{ local }}
+      {{ uiText('本机') }}　{{ local }}
       <br />
-      远程　{{ remote }}
+      {{ uiText('远程') }}　{{ remote }}
     </div>
     <nav>
-      <button :class="{ on: upload }" :disabled="busy" @click="direction(true)">本机 → 远程</button>
+      <button :class="{ on: upload }" :disabled="busy" @click="direction(true)">
+        {{ uiText('本机 → 远程') }}
+      </button>
       <button :class="{ on: !upload }" :disabled="busy" @click="direction(false)">
-        远程 → 本机
+        {{ uiText('远程 → 本机') }}
       </button>
     </nav>
     <p>
-      按内容比较，含隐藏项。跳过链接、类型冲突和传输临时文件。覆盖逐项确认，目标独有项默认保留。
+      {{
+        uiText(
+          '按内容比较，含隐藏项。跳过链接、类型冲突和传输临时文件。覆盖逐项确认，目标独有项默认保留。',
+        )
+      }}
     </p>
-    <p class="warn" role="alert" v-if="error">{{ error }}</p>
+    <p class="warn" role="alert" v-if="error">{{ uiMessage(error) }}</p>
     <div v-if="pending" class="my-3">
-      <p class="target">已比较 {{ scanned }} 项 · 哈希读取 {{ fmt(bytes) }}</p>
-      <p v-for="r in preview" :key="r.name" class="truncate">{{ kinds[r.kind] }} · {{ r.name }}</p>
-      <button @click="cancel">取消比较</button>
+      <p class="target">
+        {{ uiText('已比较') }} {{ scanned }} {{ uiText('项 · 哈希读取') }} {{ fmt(bytes) }}
+      </p>
+      <p v-for="r in preview" :key="r.name" class="truncate">
+        {{ uiMessage(kinds[r.kind]) }} · {{ r.name }}
+      </p>
+      <button @click="cancel">{{ uiText('取消比较') }}</button>
     </div>
     <template v-if="rows">
       <p class="target mt-3">
-        待传输 {{ changes.length }} 项 · 相同 {{ rows.length - shown.length }} 项 · 目标独有
-        {{ rows.filter((r) => r.kind === 'extra').length }} 项
+        {{ uiText('待传输') }} {{ changes.length }} {{ uiText('项 · 相同') }}
+        {{ rows.length - shown.length }} {{ uiText('项 · 目标独有') }}
+        {{ rows.filter((r) => r.kind === 'extra').length }} {{ uiText('项') }}
       </p>
       <nav v-if="shown.length > count">
-        <button :disabled="!page || busy" @click="page--">上一页</button>
-        <span>差异 {{ page + 1 }} / {{ Math.ceil(shown.length / count) }} 页</span>
+        <button :disabled="!page || busy" @click="page--">{{ uiText('上一页') }}</button>
+        <span>
+          {{ uiText('差异') }} {{ page + 1 }} / {{ Math.ceil(shown.length / count) }}
+          {{ uiText('页') }}
+        </span>
         <button :disabled="(page + 1) * count >= shown.length || busy" @click="page++">
-          下一页
+          {{ uiText('下一页') }}
         </button>
       </nav>
       <section :key="page">
         <div v-for="r in segment" :key="r.name" :data-kind="r.kind">
-          <b>{{ kinds[r.kind] }}</b>
+          <b>{{ uiMessage(kinds[r.kind]) }}</b>
           <span>{{ r.name }}{{ r.job.dir ? '/' : '' }}</span>
           <button
             v-if="upload && r.kind === 'extra' && !r.job.dir"
             :disabled="busy"
             @click="deleting = r"
-            :aria-label="'删除远程 ' + r.name"
+            :aria-label="uiText('删除远程 ') + r.name"
           >
-            单独删除
+            {{ uiText('单独删除') }}
           </button>
           <small v-else>{{ r.job.dir || r.kind === 'skip' ? '' : fmt(r.job.size ?? 0) }}</small>
         </div>
       </section>
     </template>
     <p class="warn" v-if="rows && capacity < changes.length">
-      本次可加入前 {{ capacity }} 项。完成后清理队列并重新比较，继续剩余项。
+      {{ uiText('本次可加入前') }} {{ capacity }}
+      {{ uiText('项。完成后清理队列并重新比较，继续剩余项。') }}
     </p>
     <template v-if="deleting">
-      <p class="warn">确定永久删除远程文件 {{ deleting.job.remote }} ？</p>
+      <p class="warn">{{ uiText('确定永久删除远程文件') }} {{ deleting.job.remote }} ？</p>
       <div class="actions">
-        <button class="ghost" @click="deleting = undefined" :disabled="busy">保留文件</button>
-        <button class="ghost" @click="remove" :disabled="busy">确认永久删除</button>
+        <button class="ghost" @click="deleting = undefined" :disabled="busy">
+          {{ uiText('保留文件') }}
+        </button>
+        <button class="ghost" @click="remove" :disabled="busy">{{ uiText('确认永久删除') }}</button>
       </div>
     </template>
     <div class="actions" v-else>
-      <button class="ghost" @click="close" :disabled="busy && !pending">关闭</button>
+      <button class="ghost" @click="close" :disabled="busy && !pending">
+        {{ uiText('关闭') }}
+      </button>
       <button :class="rows ? 'ghost' : 'primary'" @click="scan" :disabled="busy">
-        {{ busy ? '比较中…' : '比较目录' }}
+        {{ busy ? uiText('比较中…') : uiText('比较目录') }}
       </button>
       <button class="primary" :disabled="busy || !capacity" v-if="rows" @click="queue">
-        {{ capacity < changes.length ? '加入前 ' + capacity + ' 项' : '传输差异项' }}
+        {{
+          capacity < changes.length
+            ? uiText('加入前 ') + capacity + uiText(' 项')
+            : uiText('传输差异项')
+        }}
       </button>
     </div>
   </dialog>

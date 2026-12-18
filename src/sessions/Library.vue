@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { computed, ref, onMounted, watch } from 'vue'
 import { X, Search, FolderTree } from 'lucide-vue-next'
@@ -227,57 +228,60 @@ function close() {
 onMounted(() => modal.value?.showModal())
 </script>
 <template>
-  <dialog class="library" ref="modal" aria-label="会话管理" @cancel.prevent="close">
+  <dialog class="library" ref="modal" :aria-label="uiText('会话管理')" @cancel.prevent="close">
     <div id="library-menu-host" />
     <header>
       <FolderTree :size="19" />
-      <h2>会话管理</h2>
+      <h2>{{ uiText('会话管理') }}</h2>
       <span class="grow"></span>
       <button class="ghost" v-if="!preview && !trash && !templates" @click="templates = true">
-        会话模板
+        {{ uiText('会话模板') }}
       </button>
       <button class="ghost" v-if="!preview && !trash && !templates" @click="showTrash">
-        回收站
+        {{ uiText('回收站') }}
       </button>
-      <button class="icon" aria-label="关闭会话管理" @click="close"><X /></button>
+      <button class="icon" :aria-label="uiText('关闭会话管理')" @click="close"><X /></button>
     </header>
     <Templates v-if="templates" @back="templates = false" />
     <template v-else-if="trash">
       <div class="bar">
-        <button class="ghost" @click="trash = undefined">返回会话</button>
-        回收站 · {{ trash.length }} 条　恢复保留原标识，已删除的凭据无法恢复。
+        <button class="ghost" @click="trash = undefined">{{ uiText('返回会话') }}</button>
+        {{ uiText('回收站 ·') }} {{ trash.length }}
+        {{ uiText('条 恢复保留原标识，已删除的凭据无法恢复。') }}
       </div>
       <div class="records">
-        <p v-if="!trash.length">回收站为空</p>
+        <p v-if="!trash.length">{{ uiText('回收站为空') }}</p>
         <div v-for="{ profile: p, removed } in trash" :key="p.id" class="line">
           <div class="grow">
             <strong>{{ p.name }}</strong>
             <Environment :profile="p" />
-            <small>{{ p.group || '未分组' }} · {{ p.user }}@{{ p.host }}:{{ p.port }}</small>
+            <small>
+              {{ p.group || uiText('未分组') }} · {{ p.user }}@{{ p.host }}:{{ p.port }}
+            </small>
           </div>
           <small>{{ new Date(removed * 1000).toLocaleString() }}</small>
           <template v-if="purge === p.id">
-            <button @click="purge = ''">取消</button>
+            <button @click="purge = ''">{{ uiText('取消') }}</button>
             <button style="color: #ff9484" :disabled="busy" @click="recover(p.id, true)">
-              确认永久删除
+              {{ uiText('确认永久删除') }}
             </button>
           </template>
           <template v-else>
-            <button :disabled="busy" @click="recover(p.id)">恢复</button>
-            <button @click="purge = p.id">永久删除</button>
+            <button :disabled="busy" @click="recover(p.id)">{{ uiText('恢复') }}</button>
+            <button @click="purge = p.id">{{ uiText('永久删除') }}</button>
           </template>
         </div>
       </div>
-      <p v-if="error || msg" role="status">{{ error || msg }}</p>
+      <p v-if="error || msg" role="status">{{ uiMessage(error) || uiMessage(msg) }}</p>
     </template>
     <template v-else-if="preview">
       <div class="bar">
-        <b>核对 {{ preview.length }} 条会话</b>
-        {{ actions[action] }}
+        <b>{{ uiText('核对') }} {{ preview.length }} {{ uiText('条会话') }}</b>
+        {{ uiMessage(actions[action]) }}
         {{
           action === 'preset'
             ? s.presets.find((t) => t.id === value)?.name
-            : value || (['pin', 'unpin'].includes(action) ? '' : '（清空）')
+            : value || (['pin', 'unpin'].includes(action) ? '' : uiText('（清空）'))
         }}
       </div>
       <div class="records">
@@ -287,28 +291,36 @@ onMounted(() => modal.value?.showModal())
             <Environment :profile="c.before" />
             <small>{{ c.before.user }}@{{ c.before.host }}:{{ c.before.port }}</small>
           </div>
-          <span>{{ c.before.group || '未分组' }} → {{ c.group || '未分组' }}</span>
+          <span>{{ c.before.group || uiText('未分组') }} → {{ c.group || uiText('未分组') }}</span>
           <small v-if="action === 'preset'">{{ c.meta.tags }} · {{ c.meta.owner }}</small>
           <Environment :profile="{ ...c.before, meta: c.meta }" />
         </div>
       </div>
       <div class="bar foot">
-        <span class="grow">已有连接保持原地址和账号。相同目标的环境标记会同步更新。</span>
-        <button class="ghost" :disabled="busy" @click="preview = undefined">返回</button>
-        <button class="primary" :disabled="busy" @click="apply">确认修改</button>
+        <span class="grow">
+          {{ uiText('已有连接保持原地址和账号。相同目标的环境标记会同步更新。') }}
+        </span>
+        <button class="ghost" :disabled="busy" @click="preview = undefined">
+          {{ uiText('返回') }}
+        </button>
+        <button class="primary" :disabled="busy" @click="apply">{{ uiText('确认修改') }}</button>
       </div>
     </template>
     <template v-else>
       <div class="bar">
         <label class="duplicate">
           <input type="checkbox" v-model="onlyDup" />
-          只看重复 ({{ dup.size }})
+          {{ uiText('只看重复 (') }}{{ dup.size }})
         </label>
         <Search :size="15" />
-        <input class="grow" v-model="q" placeholder="搜索名称、地址、标签、负责人或备注" />
-        <select v-model="group" aria-label="管理分组">
-          <option value="*">所有分组</option>
-          <option value="">未分组</option>
+        <input
+          class="grow"
+          v-model="q"
+          :placeholder="uiText('搜索名称、地址、标签、负责人或备注')"
+        />
+        <select v-model="group" :aria-label="uiText('管理分组')">
+          <option value="*">{{ uiText('所有分组') }}</option>
+          <option value="">{{ uiText('未分组') }}</option>
           <option v-for="g in groups" :key="g">{{ g }}</option>
         </select>
       </div>
@@ -316,18 +328,18 @@ onMounted(() => modal.value?.showModal())
         <label>
           <input
             type="checkbox"
-            aria-label="选择所列会话"
+            :aria-label="uiText('选择所列会话')"
             :checked="rows.length > 0 && selected.length === rows.length"
             @change="selection.set(selected.length === rows.length ? [] : order)"
           />
-          已选 {{ selected.length }} / {{ rows.length }}
+          {{ uiText('已选') }} {{ selected.length }} / {{ rows.length }}
         </label>
         <label>
           <input type="checkbox" v-model="recent" />
-          最近使用
+          {{ uiText('最近使用') }}
         </label>
         <span class="grow"></span>
-        仅处理当前筛选内的选中项
+        {{ uiText('仅处理当前筛选内的选中项') }}
       </div>
       <div class="records">
         <div
@@ -337,7 +349,7 @@ onMounted(() => modal.value?.showModal())
           :class="{ selected: chosen.includes(p.id) }"
           :data-library-profile="p.id"
           tabindex="0"
-          :aria-label="p.name + ' · 单击选择，双击连接'"
+          :aria-label="p.name + uiText(' · 单击选择，双击连接')"
           @click="rowClick(p, $event)"
           @dblclick="rowDouble(p, $event)"
           @contextmenu.prevent.stop="rowContext(p, $event.clientX, $event.clientY)"
@@ -349,26 +361,28 @@ onMounted(() => modal.value?.showModal())
               :checked="chosen.includes(p.id)"
               @click.stop
               @change="selection.select(p.id, order, { ctrlKey: true })"
-              :aria-label="'选择 ' + p.name + ' ' + p.user + '@' + p.host"
+              :aria-label="uiText('选择 ') + p.name + ' ' + p.user + '@' + p.host"
             />
             <span class="truncate">
               <strong>{{ p.name }}</strong>
               <Environment :profile="p" />
               <small>{{ p.user }}@{{ p.host }}:{{ p.port }}</small>
               <small v-if="s.stats[p.id]" class="statistics">
-                成功 {{ s.stats[p.id].count }} 次 ·
+                {{ uiText('成功') }} {{ s.stats[p.id].count }} {{ uiText('次 ·') }}
                 {{
                   s.stats[p.id].recent
                     ? new Date(s.stats[p.id].recent * 1000).toLocaleString()
-                    : '尚未连通'
+                    : uiText('尚未连通')
                 }}
               </small>
-              <small v-if="s.stats[p.id]?.failure">{{ explain(s.stats[p.id].failure) }}</small>
-              <small class="reach">{{ checkResults[p.id] }}</small>
+              <small v-if="s.stats[p.id]?.failure">
+                {{ uiMessage(explain(s.stats[p.id].failure)) }}
+              </small>
+              <small class="reach">{{ uiMessage(checkResults[p.id]) }}</small>
             </span>
           </div>
           <div class="aux">
-            <div class="truncate">{{ p.group || '未分组' }}</div>
+            <div class="truncate">{{ p.group || uiText('未分组') }}</div>
             <small class="truncate">
               {{
                 [p.meta?.tags, p.meta?.owner, p.meta?.expires].filter(Boolean).join(' · ') || '—'
@@ -377,34 +391,36 @@ onMounted(() => modal.value?.showModal())
           </div>
           <button
             :disabled="!!checking || !!p.jumpId || p.blocked"
-            title="仅尝试连接此会话的 TCP 端口，不登录。跳板或代理会话不可用。"
+            :title="uiText('仅尝试连接此会话的 TCP 端口，不登录。跳板或代理会话不可用。')"
             @click="check(p)"
           >
-            {{ checking === p.id ? '检测中' : '检测端口' }}
+            {{ checking === p.id ? uiText('检测中') : uiText('检测端口') }}
           </button>
-          <button @click="emit('edit', p)">编辑</button>
-          <button @click="emit('edit', copyProfile(p, uid()))">复制</button>
-          <button @click="emit('edit', copyProfile(p, uid(), true))">新账号</button>
+          <button @click="emit('edit', p)">{{ uiText('编辑') }}</button>
+          <button @click="emit('edit', copyProfile(p, uid()))">{{ uiText('复制') }}</button>
+          <button @click="emit('edit', copyProfile(p, uid(), true))">{{ uiText('新账号') }}</button>
         </div>
-        <p v-if="!rows.length">没有匹配的会话</p>
+        <p v-if="!rows.length">{{ uiText('没有匹配的会话') }}</p>
       </div>
       <div class="bar foot">
-        <select v-model="action" aria-label="批量修改项目" @change="value = ''">
-          <option v-for="(label, key) in actions" :key="key" :value="key">{{ label }}</option>
+        <select v-model="action" :aria-label="uiText('批量修改项目')" @change="value = ''">
+          <option v-for="(label, key) in actions" :key="key" :value="key">
+            {{ uiMessage(label) }}
+          </option>
         </select>
         <template v-if="action === 'preset'">
-          <select v-model="value" aria-label="应用模板">
-            <option value="">选择模板</option>
+          <select v-model="value" :aria-label="uiText('应用模板')">
+            <option value="">{{ uiText('选择模板') }}</option>
             <option v-for="t in s.presets" :key="t.id" :value="t.id">{{ t.name }}</option>
           </select>
           <label>
             <input type="checkbox" v-model="override" />
-            覆盖已有环境、标签和负责人
+            {{ uiText('覆盖已有环境、标签和负责人') }}
           </label>
         </template>
-        <select v-else-if="action === 'env'" v-model="value" aria-label="批量环境">
-          <option value="">未标记</option>
-          <option v-for="e in environments" :key="e">{{ e }}</option>
+        <select v-else-if="action === 'env'" v-model="value" :aria-label="uiText('批量环境')">
+          <option value="">{{ uiText('未标记') }}</option>
+          <option v-for="e in environments" :key="e">{{ uiMessage(e) }}</option>
         </select>
         <input
           v-else-if="!['pin', 'unpin'].includes(action)"
@@ -412,15 +428,19 @@ onMounted(() => modal.value?.showModal())
           :type="action === 'expires' ? 'date' : 'text'"
           :maxlength="action === 'owner' ? 80 : 160"
           :placeholder="
-            action === 'group' ? '目标分组，可用 / 分级，留空移到根目录' : '新值，留空清除'
+            action === 'group'
+              ? uiText('目标分组，可用 / 分级，留空移到根目录')
+              : uiText('新值，留空清除')
           "
           class="grow"
-          aria-label="批量修改值"
+          :aria-label="uiText('批量修改值')"
         />
         <span v-else class="grow"></span>
-        <button class="primary" :disabled="!selected.length" @click="review">预览修改</button>
+        <button class="primary" :disabled="!selected.length" @click="review">
+          {{ uiText('预览修改') }}
+        </button>
       </div>
-      <p v-if="error || msg" role="status">{{ error || msg }}</p>
+      <p v-if="error || msg" role="status">{{ uiMessage(error) || uiMessage(msg) }}</p>
     </template>
   </dialog>
 </template>

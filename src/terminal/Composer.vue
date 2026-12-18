@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
+import { displayHintHelp } from './catalog'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { hints, usage, track } from './journal'
 import { suggest } from './catalog'
@@ -235,20 +237,22 @@ onMounted(focus)
             v-model="s.active.record"
             @change="!s.active.record && clearHistory()"
           />
-          记录本标签的命令栏输入
+          {{ uiText('记录本标签的命令栏输入') }}
         </label>
-        <input class="grow" v-model="query" placeholder="搜索本标签的命令" />
-        <button @click="clearHistory">清空历史</button>
+        <input class="grow" v-model="query" :placeholder="uiText('搜索本标签的命令')" />
+        <button @click="clearHistory">{{ uiText('清空历史') }}</button>
       </div>
-      <p class="muted">仅保留最近 100 条，关闭标签或停用记录时清空。请勿在命令栏输入口令。</p>
+      <p class="muted">
+        {{ uiText('仅保留最近 100 条，关闭标签或停用记录时清空。请勿在命令栏输入口令。') }}
+      </p>
       <button class="record" v-for="cmd in matches" :key="cmd" @click="pickHistory(cmd)">
         {{ cmd }}
       </button>
     </div>
     <div v-if="selecting" class="cmd-targets">
       <div class="flex justify-between">
-        <b>同步输入 · 仅此一次</b>
-        <button class="muted" @click="reset">只发当前</button>
+        <b>{{ uiText('同步输入 · 仅此一次') }}</b>
+        <button class="muted" @click="reset">{{ uiText('只发当前') }}</button>
       </div>
       <label v-for="t in online" :key="t.connectionId">
         <input v-if="t === s.active" type="checkbox" checked disabled />
@@ -260,37 +264,42 @@ onMounted(focus)
       <button
         class="cmd-tool"
         :class="{ on: selecting || checked.length }"
-        aria-label="同步输入"
-        title="选择同步输入目标"
+        :aria-label="uiText('同步输入')"
+        :title="uiText('选择同步输入目标')"
         @click="toggleSelecting"
       >
         <ListChecks :size="16" />
-        {{ checked.length ? targets.length + ' 个目标' : '当前' }}
+        {{ checked.length ? targets.length + uiText(' 个目标') : uiText('当前') }}
       </button>
-      <button class="cmd-tool" title="快捷命令" aria-label="快捷命令" @click="emit('snippets')">
+      <button
+        class="cmd-tool"
+        :title="uiText('快捷命令')"
+        :aria-label="uiText('快捷命令')"
+        @click="emit('snippets')"
+      >
         <Bookmark :size="15" />
-        快捷命令
+        {{ uiText('快捷命令') }}
       </button>
       <button
         class="cmd-tool"
         :class="{ on: records }"
-        title="历史搜索"
-        aria-label="历史搜索"
+        :title="uiText('历史搜索')"
+        :aria-label="uiText('历史搜索')"
         @click="historyView"
       >
         <History :size="15" />
-        历史{{ s.active?.record ? ' · 开' : '' }}
+        {{ uiText('历史') }}{{ s.active?.record ? uiText(' · 开') : '' }}
       </button>
       <button
         class="cmd-tool"
         :class="{ on: multiline }"
-        aria-label="多行编辑"
+        :aria-label="uiText('多行编辑')"
         :aria-pressed="multiline"
-        title="多行编辑，Ctrl+Enter 预览发送"
+        :title="uiText('多行编辑，Ctrl+Enter 预览发送')"
         @click="expand"
       >
         <ListPlus :size="15" />
-        多行
+        {{ uiText('多行') }}
       </button>
       <span v-if="checked.length" class="text-amber-300 truncate grow">
         {{ targets.map(label).join('、') }}
@@ -298,9 +307,9 @@ onMounted(focus)
       <span v-else class="muted truncate grow">{{ s.active && label(s.active) }}</span>
       <label class="shrink-0">
         <input v-model="run" type="checkbox" />
-        追加回车
+        {{ uiText('追加回车') }}
       </label>
-      <button class="icon" aria-label="关闭命令栏" @click="emit('close')"><X /></button>
+      <button class="icon" :aria-label="uiText('关闭命令栏')" @click="emit('close')"><X /></button>
     </div>
     <div v-if="suggestions.length" class="suggestions">
       <button
@@ -310,9 +319,9 @@ onMounted(focus)
         @click="fillHint(v.text)"
       >
         {{ v.text }}
-        <small class="muted">{{ v.source }} · {{ v.help }}</small>
+        <small class="muted">{{ uiMessage(v.source) }} · {{ displayHintHelp(v) }}</small>
       </button>
-      <small class="muted">↑ ↓ 选择　Tab 补全　Esc 收起</small>
+      <small class="muted">{{ uiText('↑ ↓ 选择 Tab 补全 Esc 收起') }}</small>
     </div>
     <div class="flex items-center gap-2 cmd-line">
       <ChevronRight :size="16" color="#65dfbc" />
@@ -322,10 +331,12 @@ onMounted(focus)
         :rows="multiline ? 5 : Math.min(4, lineCount)"
         :disabled="s.active?.phase !== 'online'"
         maxlength="8192"
-        aria-label="命令输入"
+        :aria-label="uiText('命令输入')"
         v-model="value"
         :placeholder="
-          multiline ? '输入或粘贴多行命令，Ctrl+Enter 预览' : '输入命令，Tab 补全，Shift+Enter 换行'
+          multiline
+            ? uiText('输入或粘贴多行命令，Ctrl+Enter 预览')
+            : uiText('输入命令，Tab 补全，Shift+Enter 换行')
         "
         @keydown="complete"
         spellcheck="false"
@@ -336,33 +347,36 @@ onMounted(focus)
         @click="submit()"
       >
         <Send :size="14" />
-        {{ checked.length ? '预览同步' : multiline ? '预览发送' : '发送' }}
+        {{ checked.length ? uiText('预览同步') : multiline ? uiText('预览发送') : uiText('发送') }}
       </button>
     </div>
     <div v-if="multiline" class="editor-hint">
-      <span>Enter 换行　Ctrl+Enter 预览　Ctrl+Z 撤销</span>
-      <span>草稿仅在本连接和命令栏开启时保留</span>
-      <span>{{ lineCount }} 行 · {{ value.length }} / 8192</span>
+      <span>{{ uiText('Enter 换行 Ctrl+Enter 预览 Ctrl+Z 撤销') }}</span>
+      <span>{{ uiText('草稿仅在本连接和命令栏开启时保留') }}</span>
+      <span>{{ lineCount }} {{ uiText('行 ·') }} {{ value.length }} / 8192</span>
     </div>
 
     <div
       v-if="pending"
       role="dialog"
       aria-modal="true"
-      aria-label="确认发送"
+      :aria-label="uiText('确认发送')"
       class="veil"
       @keydown.esc.stop="dismiss"
     >
       <div class="panel">
-        <h2>确认发送到 {{ pending.targets.length }} 个终端</h2>
+        <h2>{{ uiText('确认发送到') }} {{ pending.targets.length }} {{ uiText('个终端') }}</h2>
         <div class="detail">
           <div v-for="t in targets" :key="t.connectionId" class="endpoint">{{ label(t) }}</div>
         </div>
         <pre class="detail">{{ pending.text }}</pre>
-        <p>{{ pending.run ? '末尾追加回车。' : '' }}请核对目标和内容，换行可能直接执行命令。</p>
+        <p>
+          {{ pending.run ? uiText('末尾追加回车。') : ''
+          }}{{ uiText('请核对目标和内容，换行可能直接执行命令。') }}
+        </p>
         <div class="actions">
-          <button ref="cancelButton" class="ghost" @click="dismiss">取消</button>
-          <button class="primary" @click="confirm">确认发送</button>
+          <button ref="cancelButton" class="ghost" @click="dismiss">{{ uiText('取消') }}</button>
+          <button class="primary" @click="confirm">{{ uiText('确认发送') }}</button>
         </div>
       </div>
     </div>

@@ -1,6 +1,7 @@
 import { historyOptions } from './learned'
 import { commandLine } from './commandLine'
 import { permitted } from './privacy'
+import { uiMessage, uiText } from '../i18n'
 export type Entry = {
   text: string
   help: string
@@ -9,6 +10,22 @@ export type Entry = {
   last?: number
   star?: boolean
   category?: string
+}
+
+export function displayHintHelp(entry: Entry) {
+  const help = entry.help || entry.category || ''
+  if (entry.source === '快捷') return help
+  if (entry.source === '历史') {
+    if (help.startsWith('来自 ')) return uiText('来自 ') + help.slice(3)
+    return ['本标签记录', '本次连接'].includes(help) ? uiText(help) : help
+  }
+  if (entry.source === '历史参数') {
+    for (const label of ['选项', '参数']) {
+      const suffix = ' · 常用' + label
+      if (help.endsWith(suffix)) return help.slice(0, -suffix.length) + uiText(suffix)
+    }
+  }
+  return uiMessage(help)
 }
 const rows = [
   ['pwd', '查看当前目录'],

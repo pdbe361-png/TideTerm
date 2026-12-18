@@ -67,7 +67,7 @@ pub fn reply(
 #[tauri::command]
 pub async fn select_key() -> Option<String> {
     rfd::AsyncFileDialog::new()
-        .set_title("选择本地私钥")
+        .set_title(crate::locale::text("选择本地私钥", "Select local private key"))
         .pick_file()
         .await
         .map(|f| f.path().to_string_lossy().into_owned())

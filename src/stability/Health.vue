@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
+import { displayTabName } from '../sessions/navigation'
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import type { TimingReport } from './inputTiming'
@@ -93,34 +95,34 @@ onBeforeUnmount(() => clearInterval(timer))
 <template>
   <dialog
     ref="box"
-    aria-label="稳定性诊断"
+    :aria-label="uiText('稳定性诊断')"
     class="panel file-modal health"
     @cancel.prevent="emit('close')"
   >
     <header>
-      <h2>稳定性诊断</h2>
-      <span>每秒更新 · 仅本机</span>
-      <button class="ghost" @click="emit('close')">关闭诊断</button>
+      <h2>{{ uiText('稳定性诊断') }}</h2>
+      <span>{{ uiText('每秒更新 · 仅本机') }}</span>
+      <button class="ghost" @click="emit('close')">{{ uiText('关闭诊断') }}</button>
     </header>
     <section class="stats" v-if="state">
       <div>
-        主进程工作集
+        {{ uiText('主进程工作集') }}
         <b>{{ fmt(state.memory) }}</b>
       </div>
       <div>
-        主进程专用提交
+        {{ uiText('主进程专用提交') }}
         <b>{{ fmt(state.private_memory) }}</b>
       </div>
       <div>
-        WebView2 工作集合计
+        {{ uiText('WebView2 工作集合计') }}
         <b>{{ state.webview_available ? fmt(state.webview_memory) : '—' }}</b>
       </div>
       <div>
-        WebView2 专用提交
+        {{ uiText('WebView2 专用提交') }}
         <b>{{ state.webview_available ? fmt(state.webview_private) : '—' }}</b>
       </div>
       <div>
-        WebView2 进程（已读取 / 发现）
+        {{ uiText('WebView2 进程（已读取 / 发现）') }}
         <b>
           {{
             state.webview_available ? state.webview_sampled + ' / ' + state.webview_processes : '—'
@@ -128,11 +130,11 @@ onBeforeUnmount(() => clearInterval(timer))
         </b>
       </div>
       <div>
-        WebView2 句柄合计
+        {{ uiText('WebView2 句柄合计') }}
         <b>{{ state.webview_available ? state.webview_handles : '—' }}</b>
       </div>
       <div>
-        句柄
+        {{ uiText('句柄') }}
         <b>{{ state.handles }}</b>
       </div>
       <div>
@@ -140,35 +142,35 @@ onBeforeUnmount(() => clearInterval(timer))
         <b>{{ state.gdi }} / {{ state.user }}</b>
       </div>
       <div>
-        活动任务
+        {{ uiText('活动任务') }}
         <b>{{ state.tasks }}</b>
       </div>
       <div>
-        注册连接
+        {{ uiText('注册连接') }}
         <b>{{ state.registered }}</b>
       </div>
       <div>
-        终端实例 / 尺寸观察
+        {{ uiText('终端实例 / 尺寸观察') }}
         <b>{{ terminalStats.mounted }} / {{ terminalStats.observed }}</b>
       </div>
       <div>
-        历史缓存 / 使用中
+        {{ uiText('历史缓存 / 使用中') }}
         <b>{{ historyStats.cached }} / {{ historyStats.held }}</b>
       </div>
       <div>
-        输入排队
-        <b>{{ state.inputs }} 条</b>
+        {{ uiText('输入排队') }}
+        <b>{{ state.inputs }} {{ uiText('条') }}</b>
       </div>
       <div>
-        未确认输出
+        {{ uiText('未确认输出') }}
         <b>{{ fmt(state.pending) }}</b>
       </div>
       <div>
-        单路峰值
+        {{ uiText('单路峰值') }}
         <b>{{ fmt(state.peak) }}</b>
       </div>
       <div>
-        文件排队
+        {{ uiText('文件排队') }}
         <b>
           {{
             tabs.reduce(
@@ -176,38 +178,49 @@ onBeforeUnmount(() => clearInterval(timer))
               0,
             )
           }}
-          项
+          {{ uiText('项') }}
         </b>
       </div>
     </section>
     <section class="response" v-if="active">
       <header>
-        <h3>输入响应 · 当前标签</h3>
-        <span v-if="timing">最近 {{ timing.count }} 次 · 中位数 / P95</span>
+        <h3>{{ uiText('输入响应 · 当前标签') }}</h3>
+        <span v-if="timing">
+          {{ uiText('最近') }} {{ timing.count }} {{ uiText('次 · 中位数 / P95') }}
+        </span>
         <span v-if="active.target.type === 'ssh'">
-          SSH 心跳
-          {{ active.missed ? '超时' : active.ping == null ? '待检测' : active.ping + ' ms' }}
+          {{ uiText('SSH 心跳') }}
+          {{
+            active.missed
+              ? uiText('超时')
+              : active.ping == null
+                ? uiText('待检测')
+                : active.ping + ' ms'
+          }}
         </span>
       </header>
       <div v-if="timing" class="stats">
         <div v-for="[key, title] in measures" :key="key">
-          {{ title }}
+          {{ uiMessage(title) }}
           <b :data-phase="key">{{ timing.median[key] }} / {{ timing.p95[key] }} ms</b>
         </div>
       </div>
-      <p v-else>在普通提示符后输入几个字母，再打开这里查看。</p>
+      <p v-else>{{ uiText('在普通提示符后输入几个字母，再打开这里查看。') }}</p>
       <div v-if="timing" class="timing-trend">
         <div class="trend-heading">
-          <span>近期响应趋势</span>
+          <span>{{ uiText('近期响应趋势') }}</span>
           <span data-extra="jitter">
-            首包抖动 {{ timing.jitter == null ? '样本不足' : timing.jitter + ' ms' }}
+            {{ uiText('首包抖动') }}
+            {{ timing.jitter == null ? uiText('样本不足') : timing.jitter + ' ms' }}
           </span>
-          <span data-extra="local">本地 {{ timing.local.median }} / {{ timing.local.p95 }} ms</span>
+          <span data-extra="local">
+            {{ uiText('本地') }} {{ timing.local.median }} / {{ timing.local.p95 }} ms
+          </span>
         </div>
         <div
           class="trend-plot"
           role="img"
-          :aria-label="'最近 ' + timing.count + ' 次响应的首包等待及本地处理时间'"
+          :aria-label="uiText('最近 ') + timing.count + uiText(' 次响应的首包等待及本地处理时间')"
         >
           <div class="trend-scale">
             <span>{{ maxDelay }} ms</span>
@@ -222,13 +235,13 @@ onBeforeUnmount(() => clearInterval(timer))
               v-for="(sample, i) in timing.trend"
               :key="i"
               :title="
-                '第 ' +
+                uiText('第 ') +
                 (i + 1) +
-                ' 次 · 首包 ' +
+                uiText(' 次 · 首包 ') +
                 sample.first +
-                ' ms · 本地 ' +
+                uiText(' ms · 本地 ') +
                 sample.local +
-                ' ms · 合计 ' +
+                uiText(' ms · 合计 ') +
                 sample.total +
                 ' ms'
               "
@@ -247,32 +260,39 @@ onBeforeUnmount(() => clearInterval(timer))
         <div class="trend-legend">
           <span>
             <i class="trend-first" />
-            首包等待估计
+            {{ uiText('首包等待估计') }}
           </span>
           <span>
             <i class="trend-local" />
-            本地解析与绘制
+            {{ uiText('本地解析与绘制') }}
           </span>
           <span class="grow" />
-          <span>从早到晚 →</span>
+          <span>{{ uiText('从早到晚 →') }}</span>
         </div>
       </div>
       <small>
-        按键后的首个小输出用于估算，可能包含后台输出。只保留最近 64
-        次的数值。抖动取相邻首包等待之差的绝对值平均数。心跳单独测量，绘制统计截至终端刷新。
+        {{
+          uiText(
+            '按键后的首个小输出用于估算，可能包含后台输出。只保留最近 64 次的数值。抖动取相邻首包等待之差的绝对值平均数。心跳单独测量，绘制统计截至终端刷新。',
+          )
+        }}
       </small>
       <label v-if="active.target.type === 'ssh' && active.phase === 'online'" class="prediction">
         <input
           type="checkbox"
-          aria-label="本次连接启用预测回显"
+          :aria-label="uiText('本次连接启用预测回显')"
           :checked="!!active.predictInput"
           @change="emit('predict', active.connectionId)"
         />
         <span>
-          本次连接启用预测回显
-          <small>· 单次连接</small>
+          {{ uiText('本次连接启用预测回显') }}
+          <small>{{ uiText('· 单次连接') }}</small>
           <small>
-            提前显示常用命令、选项和部分服务名称。下划线表示未确认，实际回显和补全以服务器为准。输入敏感内容前请关闭。
+            {{
+              uiText(
+                '提前显示常用命令、选项和部分服务名称。下划线表示未确认，实际回显和补全以服务器为准。输入敏感内容前请关闭。',
+              )
+            }}
           </small>
         </span>
       </label>
@@ -282,55 +302,58 @@ onBeforeUnmount(() => clearInterval(timer))
       >
         <input
           type="checkbox"
-          aria-label="根据延迟自动调整预测回显"
+          :aria-label="uiText('根据延迟自动调整预测回显')"
           :checked="!!active.predictAuto"
           @change="emit('autoPredict', active.connectionId)"
         />
         <span>
-          根据延迟自动调整预测回显
+          {{ uiText('根据延迟自动调整预测回显') }}
           <small v-if="active.predictAuto" data-prediction-state>
-            {{ active.predicting ? '· 已启用' : '· 等待高延迟' }}
+            {{ active.predicting ? uiText('· 已启用') : uiText('· 等待高延迟') }}
           </small>
           <small>
-            首次参考心跳，之后连续 2 次响应 ≥150 ms 启用，连续 3 次 ≤70 ms
-            暂停。取消此项恢复手动模式。
+            {{
+              uiText(
+                '首次参考心跳，之后连续 2 次响应 ≥150 ms 启用，连续 3 次 ≤70 ms 暂停。取消此项恢复手动模式。',
+              )
+            }}
           </small>
         </span>
       </label>
     </section>
     <StoragePanel @restored="emit('restored')" />
-    <p v-if="err" role="alert">{{ err }}</p>
+    <p v-if="err" role="alert">{{ uiMessage(err) }}</p>
     <header>
-      <h3>会话负载</h3>
-      <button @click="emit('probe')" class="ghost">立即检测心跳</button>
+      <h3>{{ uiText('会话负载') }}</h3>
+      <button @click="emit('probe')" class="ghost">{{ uiText('立即检测心跳') }}</button>
     </header>
     <div class="sheet" v-if="state">
       <table>
         <thead>
           <tr>
-            <th>标签</th>
-            <th>渲染</th>
-            <th>输入</th>
-            <th>输出积压</th>
-            <th>最近解析</th>
-            <th>滚动上限</th>
-            <th>心跳</th>
+            <th>{{ uiText('标签') }}</th>
+            <th>{{ uiText('渲染') }}</th>
+            <th>{{ uiText('输入') }}</th>
+            <th>{{ uiText('输出积压') }}</th>
+            <th>{{ uiText('最近解析') }}</th>
+            <th>{{ uiText('滚动上限') }}</th>
+            <th>{{ uiText('心跳') }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="(tab, i) in tabs" :key="tab.connectionId">
-            <td :title="tab.name">{{ i + 1 }} · {{ tab.name }}</td>
-            <td>{{ tab.dormant ? '离线' : tab.renderer || 'DOM' }}</td>
+            <td :title="displayTabName(tab)">{{ i + 1 }} · {{ displayTabName(tab) }}</td>
+            <td>{{ tab.dormant ? uiText('离线') : tab.renderer || 'DOM' }}</td>
             <td>{{ fmt(read(tab.tabId)?.input || 0) }}</td>
             <td>{{ fmt(read(tab.tabId)?.queued || 0) }}</td>
             <td>{{ read(tab.tabId)?.parse ?? 0 }} ms</td>
-            <td>{{ read(tab.tabId)?.lines ?? 0 }} 行</td>
+            <td>{{ read(tab.tabId)?.lines ?? 0 }} {{ uiText('行') }}</td>
             <td>
               {{
                 tab.phase !== 'online'
                   ? '—'
                   : tab.missed
-                    ? '超时'
+                    ? uiText('超时')
                     : tab.ping == null
                       ? '—'
                       : tab.ping + ' ms'
@@ -340,16 +363,20 @@ onBeforeUnmount(() => clearInterval(timer))
         </tbody>
       </table>
     </div>
-    <h3>界面延迟 · 最近 20 次</h3>
-    <p v-if="!events.length">未检测到超过 250 ms 的界面调度延迟。</p>
+    <h3>{{ uiText('界面延迟 · 最近 20 次') }}</h3>
+    <p v-if="!events.length">{{ uiText('未检测到超过 250 ms 的界面调度延迟。') }}</p>
     <div class="events">
       <p v-for="e in events" :key="e.time">
-        {{ new Date(e.time).toLocaleTimeString() }}　{{ e.ms }} ms　{{ e.tabs }} 个标签
+        {{ new Date(e.time).toLocaleTimeString() }}　{{ e.ms }} ms　{{ e.tabs }}
+        {{ uiText('个标签') }}
       </p>
     </div>
     <small>
-      主进程与可读取的本窗口 WebView2
-      子进程分开统计，工作集合计可能含共享页。诊断日志只记录事件类型、时间与数值。隐藏窗口和长时间休眠不计入界面延迟。
+      {{
+        uiText(
+          '主进程与可读取的本窗口 WebView2 子进程分开统计，工作集合计可能含共享页。诊断日志只记录事件类型、时间与数值。隐藏窗口和长时间休眠不计入界面延迟。',
+        )
+      }}
     </small>
   </dialog>
 </template>

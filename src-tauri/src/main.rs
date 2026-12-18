@@ -13,16 +13,19 @@ mod desktop;
 mod diagnostics;
 mod drafts;
 mod file_state;
+mod hello;
 mod identity;
 mod jobs;
 mod journal;
 mod library;
 mod links;
 mod local;
+mod locale;
 mod lock;
 mod metrics;
 mod notice;
 mod organizer;
+mod placement;
 mod plan;
 mod protection;
 mod recovery;
@@ -130,6 +133,17 @@ fn main() {
                     .fetch_optional(&store.db),
             )
             .unwrap_or_default();
+            locale::initialize(desktop_preferences.as_deref());
+            locale::refresh_title(app.handle());
+            let active_dir = app.state::<backup::Safety>().active();
+            let detached = app.state::<scope::Scope>().options.entry.is_some();
+            app.manage(placement::Placement::initialize(
+                app.handle(),
+                &active_dir,
+                desktop_preferences.as_deref(),
+                detached,
+            ));
+            tauri::async_runtime::spawn(placement::flush_periodically(app.handle().clone()));
             app.manage(desktop::DesktopIntegration::initialize(
                 app.handle(),
                 desktop_preferences,
@@ -149,8 +163,24 @@ fn main() {
             }
         })
         .on_window_event(|window, event| {
+            if matches!(
+                event,
+                tauri::WindowEvent::Moved(_)
+                    | tauri::WindowEvent::Resized(_)
+                    | tauri::WindowEvent::ScaleFactorChanged { .. }
+            ) {
+                if let (Some(placement), Some(view)) = (
+                    window.try_state::<placement::Placement>(),
+                    window.app_handle().get_webview_window(window.label()),
+                ) {
+                    placement.capture(&view);
+                }
+            }
             // A native close request can still be cancelled in the WebView.
             if matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(placement) = window.try_state::<placement::Placement>() {
+                    placement.flush();
+                }
                 if let Some(integration) = window.try_state::<desktop::DesktopIntegration>() {
                     integration.stop(window.app_handle());
                 }
@@ -168,6 +198,13 @@ fn main() {
                 lock::security_configure,
                 lock::security_lock,
                 lock::security_unlock,
+                lock::security_unlock_hello,
+                hello::security_hello_availability,
+                locale::ui_language,
+                placement::window_display_info,
+                placement::window_move_primary,
+                #[cfg(debug_assertions)]
+                placement::window_placement_fixture,
                 clipboard::copy_text,
                 #[cfg(debug_assertions)]
                 clipboard::clipboard_fixture,

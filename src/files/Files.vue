@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
+import { displayTabName } from '../sessions/navigation'
 import { computed, watch, onMounted, onBeforeUnmount, ref } from 'vue'
 import { isReadOnly } from '../ipc'
 import { isLocked } from '../stability/security'
@@ -382,11 +384,13 @@ onBeforeUnmount(() => {
   <aside class="files" ref="panel" :class="{ dual }">
     <header class="flex items-center">
       <FolderOpen :size="16" class="mr-2" />
-      <b class="grow truncate">{{ dual ? '文件传输 · ' + tab.name : '远程文件' }}</b>
+      <b class="grow truncate">
+        {{ dual ? uiText('文件传输 · ') + displayTabName(tab) : uiText('远程文件') }}
+      </b>
       <button
         class="icon"
-        aria-label="批量上传"
-        title="选择多个本地文件上传"
+        :aria-label="uiText('批量上传')"
+        :title="uiText('选择多个本地文件上传')"
         @click="chooseMany"
         :disabled="readOnly || !remote.state.listing.path || remote.state.busy"
       >
@@ -394,8 +398,8 @@ onBeforeUnmount(() => {
       </button>
       <button
         class="icon"
-        aria-label="上传文件"
-        title="上传文件"
+        :aria-label="uiText('上传文件')"
+        :title="uiText('上传文件')"
         :disabled="readOnly || remote.state.busy || !remote.state.listing.path"
         @click="begin()"
       >
@@ -405,16 +409,18 @@ onBeforeUnmount(() => {
         class="icon"
         :class="{ on: dual }"
         :aria-pressed="dual"
-        aria-label="双栏文件管理"
-        title="本地与远程双栏"
+        :aria-label="uiText('双栏文件管理')"
+        :title="uiText('本地与远程双栏')"
         @click="dual = !dual"
       >
         <Columns2 />
       </button>
-      <button class="icon" aria-label="关闭文件面板" @click="emit('close')"><X /></button>
+      <button class="icon" :aria-label="uiText('关闭文件面板')" @click="emit('close')">
+        <X />
+      </button>
     </header>
     <div class="file-bar">
-      <RecoveryList v-if="saved" :queue="q" :id="id" :label="tabAddress(tab)" />
+      <RecoveryList v-if="saved" :queue="q" :id="id" :label="uiMessage(tabAddress(tab))" />
       <button
         v-if="dual"
         :disabled="
@@ -427,67 +433,78 @@ onBeforeUnmount(() => {
         "
         @click="readOnly ? emit('notify', '当前连接已启用只读保护') : (comparing = true)"
       >
-        目录同步
+        {{ uiText('目录同步') }}
       </button>
       <button
-        aria-label="收藏当前目录"
+        :aria-label="uiText('收藏当前目录')"
         :disabled="!remote.state.listing.path"
         @click="starFolder"
         :aria-pressed="prefs.favorites.includes(remote.state.listing.path)"
-        title="收藏或取消收藏当前目录"
+        :title="uiText('收藏或取消收藏当前目录')"
       >
         {{ prefs.favorites.includes(remote.state.listing.path) ? '★' : '☆' }}
       </button>
-      <select aria-label="收藏和历史目录" @change="goFolder">
-        <option value="">目录记录</option>
-        <optgroup label="收藏">
+      <select :aria-label="uiText('收藏和历史目录')" @change="goFolder">
+        <option value="">{{ uiText('目录记录') }}</option>
+        <optgroup :label="uiText('收藏')">
           <option v-for="v in prefs.favorites" :key="v" :value="v">{{ v }}</option>
         </optgroup>
-        <optgroup label="最近访问">
+        <optgroup :label="uiText('最近访问')">
           <option v-for="v in prefs.history" :key="v" :value="v">{{ v }}</option>
         </optgroup>
       </select>
       <button
         :disabled="!remote.state.listing.path || remote.state.busy"
         @click="searchRoot = remote.state.listing.path"
-        title="查找文件内容"
+        :title="uiText('查找文件内容')"
       >
-        内容搜索
+        {{ uiText('内容搜索') }}
       </button>
       <button
-        aria-label="新建远程项目"
+        :aria-label="uiText('新建远程项目')"
         :disabled="!remote.state.listing.path || !!q.current || remote.state.busy"
         @click="openActions()"
       >
-        ＋ 新建
+        {{ uiText('＋ 新建') }}
       </button>
       <button
-        aria-label="跟随终端目录"
+        :aria-label="uiText('跟随终端目录')"
         :aria-pressed="prefs.follow"
-        title="根据当前 SSH 的 OSC 7 工作目录报告更新"
+        :title="uiText('根据当前 SSH 的 OSC 7 工作目录报告更新')"
         @click="toggleFollow"
       >
-        跟随
+        {{ uiText('跟随') }}
       </button>
-      <button aria-label="终端切换到此目录" title="预览切换目录命令" @click="showCd()">cd</button>
-      <button aria-label="复制远程目录" @click="copyPath(remote.state.listing.path)">复制</button>
+      <button
+        :aria-label="uiText('终端切换到此目录')"
+        :title="uiText('预览切换目录命令')"
+        @click="showCd()"
+      >
+        cd
+      </button>
+      <button :aria-label="uiText('复制远程目录')" @click="copyPath(remote.state.listing.path)">
+        {{ uiText('复制') }}
+      </button>
     </div>
     <dialog v-if="active && cd" ref="cdBox" class="file-dialog panel" @cancel.prevent="cd = ''">
-      <h2>切换终端目录</h2>
+      <h2>{{ uiText('切换终端目录') }}</h2>
       <p>
-        {{ tabAddress(tab) }} {{ tab.target.type === 'ssh' ? tab.target.profile.meta?.env : '' }}
+        {{ uiMessage(tabAddress(tab)) }}
+        {{ tab.target.type === 'ssh' ? tab.target.profile.meta?.env : '' }}
       </p>
       <pre class="whitespace-pre-wrap break-all my-3">{{ cd }}</pre>
-      <p>仅填入当前终端，请先确认光标位于空闲的 Shell 提示符。核对后按 Enter 执行。</p>
+      <p>
+        {{ uiText('仅填入当前终端，请先确认光标位于空闲的 Shell 提示符。核对后按 Enter 执行。') }}
+      </p>
       <div class="actions">
-        <button autofocus class="ghost" @click="cd = ''">取消</button>
-        <button class="primary" @click="submitCd">填入终端</button>
+        <button autofocus class="ghost" @click="cd = ''">{{ uiText('取消') }}</button>
+        <button class="primary" @click="submitCd">{{ uiText('填入终端') }}</button>
       </div>
     </dialog>
     <SyncDialog
       v-if="comparing && active"
       :queue="q"
-      :label="tabAddress(tab)"
+      :label="uiMessage(tabAddress(tab))"
       :id="id"
       :local="local.state.listing.path"
       :remote="remote.state.listing.path"
@@ -497,7 +514,7 @@ onBeforeUnmount(() => {
     <FileSearch
       v-if="active && searchRoot"
       :root="searchRoot"
-      :label="tabAddress(tab)"
+      :label="uiMessage(tabAddress(tab))"
       :id="id"
       @close="searchRoot = ''"
       @open="viewText"
@@ -548,8 +565,11 @@ onBeforeUnmount(() => {
       @copy="copyPath"
       @reveal="remote.load($event.slice(0, $event.lastIndexOf('/')) || '/')"
     />
-    <p class="muted truncate py-2" role="status" :title="q.message">
-      {{ q.message || (readOnly ? '只读浏览 · 可下载文件' : '拖入文件上传至当前目录') }}
+    <p class="muted truncate py-2" role="status" :title="uiMessage(q.message)">
+      {{
+        uiMessage(q.message) ||
+        (readOnly ? uiText('只读浏览 · 可下载文件') : uiText('拖入文件上传至当前目录'))
+      }}
     </p>
     <BatchPreview
       v-if="preview && active"
@@ -562,19 +582,22 @@ onBeforeUnmount(() => {
       <dialog
         ref="conflictBox"
         class="panel file-dialog"
-        aria-label="文件冲突"
+        :aria-label="uiText('文件冲突')"
         @cancel.prevent="q.answer(false)"
       >
-        <h2>目标文件已存在</h2>
+        <h2>{{ uiText('目标文件已存在') }}</h2>
         <div class="endpoint" v-if="tab.target.type === 'ssh'">
           {{ tab.target.profile.user }}@{{ tab.target.profile.host }}:{{ tab.target.profile.port }}
         </div>
-        <p class="break-all">本地 · {{ q.conflict.job.local }}</p>
-        <p class="break-all">远程 · {{ q.conflict.job.remote }}</p>
-        <p>确认覆盖{{ q.conflict.job.upload ? '远程' : '本地' }}同名文件？取消只跳过此项。</p>
+        <p class="break-all">{{ uiText('本地 ·') }} {{ q.conflict.job.local }}</p>
+        <p class="break-all">{{ uiText('远程 ·') }} {{ q.conflict.job.remote }}</p>
+        <p>
+          {{ uiText('确认覆盖') }}{{ q.conflict.job.upload ? uiText('远程') : uiText('本地')
+          }}{{ uiText('同名文件？取消只跳过此项。') }}
+        </p>
         <div class="actions">
-          <button autofocus class="ghost" @click="q.answer(false)">取消</button>
-          <button class="primary" @click="q.answer(true)">确认覆盖</button>
+          <button autofocus class="ghost" @click="q.answer(false)">{{ uiText('取消') }}</button>
+          <button class="primary" @click="q.answer(true)">{{ uiText('确认覆盖') }}</button>
         </div>
       </dialog>
     </Teleport>
@@ -582,15 +605,15 @@ onBeforeUnmount(() => {
       <dialog
         ref="transferBox"
         class="file-dialog"
-        aria-label="传输路径"
+        :aria-label="uiText('传输路径')"
         @cancel.prevent="editing = undefined"
       >
         <form class="panel" @submit.prevent="transfer">
           <h2>
-            {{ editing.upload ? '上传文件' : '下载文件' }}
+            {{ editing.upload ? uiText('上传文件') : uiText('下载文件') }}
           </h2>
           <div class="endpoint">
-            {{ tab.name }}
+            {{ displayTabName(tab) }}
             <span v-if="tab.target.type === 'ssh'">
               · {{ tab.target.profile.user }}@{{ tab.target.profile.host }}:{{
                 tab.target.profile.port
@@ -598,29 +621,35 @@ onBeforeUnmount(() => {
             </span>
           </div>
           <label>
-            本地路径
+            {{ uiText('本地路径') }}
             <div class="flex gap-2">
               <input
                 required
                 :value="editing.local"
-                placeholder="填写完整路径或点击选择"
+                :placeholder="uiText('填写完整路径或点击选择')"
                 @input="setLocal(($event.target as HTMLInputElement).value)"
               />
-              <button class="icon" title="选择本地文件" type="button" @click="pick">
+              <button class="icon" :title="uiText('选择本地文件')" type="button" @click="pick">
                 <FolderOpen />
               </button>
             </div>
           </label>
           <label>
-            远程路径
+            {{ uiText('远程路径') }}
             <input v-model="editing.remote" required :readonly="!editing.upload" />
           </label>
 
           <div class="actions">
-            <button type="button" class="ghost" @click="editing = undefined">取消</button>
+            <button type="button" class="ghost" @click="editing = undefined">
+              {{ uiText('取消') }}
+            </button>
             <button class="primary">
               {{
-                q.current || q.state.paused ? '加入队列' : editing.upload ? '开始上传' : '开始下载'
+                q.current || q.state.paused
+                  ? uiText('加入队列')
+                  : editing.upload
+                    ? uiText('开始上传')
+                    : uiText('开始下载')
               }}
             </button>
           </div>

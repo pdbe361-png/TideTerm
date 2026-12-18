@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { Activity, X } from 'lucide-vue-next'
@@ -60,18 +61,23 @@ onBeforeUnmount(() => {
   <div class="metrics">
     <Activity :size="16" color="#65dfbc" />
     <template v-if="failed">
-      <span>无法采样，请确认 Linux 主机允许执行只读监控命令。</span>
-      <button @click="sample">重试</button>
+      <span>{{ uiText('无法采样，请确认 Linux 主机允许执行只读监控命令。') }}</span>
+      <button @click="sample">{{ uiText('重试') }}</button>
     </template>
-    <span v-else-if="!data.length">正在读取 Linux 系统指标…</span>
+    <span v-else-if="!data.length">{{ uiText('正在读取 Linux 系统指标…') }}</span>
     <template v-else>
       <span v-for="m in data" :key="m.label">
-        <small>{{ m.label }}</small>
+        <small>{{ uiMessage(m.label) }}</small>
         {{ m.value }}
         <progress v-if="m.percent !== undefined" :value="m.percent" max="100" />
       </span>
     </template>
-    <button class="icon" title="停止监控" aria-label="停止监控" @click="$emit('close')">
+    <button
+      class="icon"
+      :title="uiText('停止监控')"
+      :aria-label="uiText('停止监控')"
+      @click="$emit('close')"
+    >
       <X />
     </button>
   </div>

@@ -1,5 +1,6 @@
 import type { Tab } from './store'
-import { tabStatus } from './navigation'
+import { displayTabName, tabStatus } from './navigation'
+import { uiMessage, uiText } from '../i18n'
 export function hasCloseRisk(t: Tab) {
   return !!(
     t.pinned ||
@@ -66,19 +67,21 @@ export function adjacentTab(tabs: Tab[], source: string, step: -1 | 1) {
 }
 export function tabLatency(t: Tab) {
   if (t.dormant || t.phase !== 'online' || t.target.type !== 'ssh') return ''
-  if (t.missed) return '心跳超时'
+  if (t.missed) return uiText('心跳超时')
   return t.ping != null && Number.isFinite(t.ping) && t.ping >= 0
     ? Math.round(t.ping) + ' ms'
-    : '待检测'
+    : uiText('待检测')
 }
 export function tabPreviewInfo(t: Tab) {
   return {
-    name: t.name,
-    type: t.target.type === 'ssh' ? 'SSH' : t.target.type === 'local' ? '本地终端' : '本地回显',
+    name: displayTabName(t),
+    type: uiText(
+      t.target.type === 'ssh' ? 'SSH' : t.target.type === 'local' ? '本地终端' : '本地回显',
+    ),
     status: tabStatus(t),
     latency: tabLatency(t),
     dimensions: t.cols && t.rows ? t.cols + ' × ' + t.rows : '',
-    environment: t.target.type === 'ssh' ? t.target.profile.meta?.env || '' : '',
+    environment: t.target.type === 'ssh' ? uiText(t.target.profile.meta?.env) : '',
     protected: !!t.protected,
     pinned: !!t.pinned,
     transfer: !!t.transfer,
@@ -99,11 +102,11 @@ export function requiresCloseGuard(
 }
 export function tabTitle(t: Tab) {
   return [
-    t.target.type === 'ssh' ? t.target.profile.meta?.env : '',
+    t.target.type === 'ssh' ? uiText(t.target.profile.meta?.env) : '',
     t.cols && t.rows ? t.cols + ' × ' + t.rows : '',
-    t.lastResult,
-    t.transfer ? '正在传输' : '',
-    t.unread ? '有新输出' : '',
+    uiMessage(t.lastResult),
+    t.transfer ? uiText('正在传输') : '',
+    t.unread ? uiText('有新输出') : '',
   ]
     .filter(Boolean)
     .join(' · ')

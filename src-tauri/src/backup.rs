@@ -135,10 +135,10 @@ async fn destination(encrypted: bool) -> Option<PathBuf> {
     }
     let name = format!("TideTerm-{}.{extension}", &Uuid::new_v4().to_string()[..8]);
     rfd::AsyncFileDialog::new()
-        .set_title("另存为新备份")
+        .set_title(crate::locale::text("另存为新备份", "Save new backup"))
         .add_filter(
             if encrypted {
-                "TideTerm 加密备份"
+                crate::locale::text("TideTerm 加密备份", "TideTerm encrypted backup")
             } else {
                 "JSON"
             },
@@ -334,8 +334,12 @@ async fn merge(
                         .map_err(storage)?;
                     report.updated_profiles += 1;
                     report.targets.push(format!(
-                        "恢复资料 · {} · {}@{}:{}",
-                        edited.name, edited.user, edited.host, edited.port
+                        "{} · {} · {}@{}:{}",
+                        crate::locale::text("恢复资料", "Restore details"),
+                        edited.name,
+                        edited.user,
+                        edited.host,
+                        edited.port
                     ));
                     continue;
                 }
@@ -548,16 +552,20 @@ pub struct Safety {
 #[derive(Debug, PartialEq, Eq)]
 enum CheckFailure {
     Invalid,
+    NeedsRecovery,
     Unavailable,
 }
 impl From<sqlx::Error> for CheckFailure {
     fn from(error: sqlx::Error) -> Self {
         if let sqlx::Error::Database(db) = &error {
+            let extended = db.code().and_then(|code| code.parse::<i32>().ok());
+            // SQLITE_READONLY_RECOVERY and SQLITE_READONLY_ROLLBACK mean that
+            // SQLite needs a writable handle to recover its own journal.
+            if matches!(extended, Some(264 | 776)) {
+                return Self::NeedsRecovery;
+            }
             // SQLite extended result codes include the primary code in the low byte.
-            let primary = db
-                .code()
-                .and_then(|code| code.parse::<i32>().ok())
-                .map(|code| code & 0xff);
+            let primary = extended.map(|code| code & 0xff);
             return match primary {
                 Some(1 | 11 | 26) => Self::Invalid, // schema, corrupt, or not a database
                 _ => Self::Unavailable,
@@ -569,14 +577,18 @@ impl From<sqlx::Error> for CheckFailure {
         }
     }
 }
-async fn verify_database(file: &std::path::Path) -> std::result::Result<(), CheckFailure> {
+async fn verify_database(
+    file: &std::path::Path,
+    read_only: bool,
+) -> std::result::Result<(), CheckFailure> {
     use sqlx::{
         sqlite::{SqliteConnectOptions, SqliteConnection},
         Connection,
     };
     let options = SqliteConnectOptions::new()
         .filename(file)
-        .read_only(true)
+        .read_only(read_only)
+        .create_if_missing(false)
         .busy_timeout(std::time::Duration::from_secs(5));
     let mut conn = SqliteConnection::connect_with(&options).await?;
     let status: String = sqlx::query_scalar("PRAGMA quick_check(1)")
@@ -604,16 +616,26 @@ async fn verify_database(file: &std::path::Path) -> std::result::Result<(), Chec
     Ok(())
 }
 async fn check_database(file: &std::path::Path) -> Result {
-    verify_database(file).await.map_err(|_| "storage".into())
+    verify_database(file, true)
+        .await
+        .map_err(|_| "storage".into())
+}
+async fn verify_startup_database(file: &std::path::Path) -> std::result::Result<(), CheckFailure> {
+    match verify_database(file, true).await {
+        // SQLite takes its normal database locks and safely rolls back the
+        // interrupted transaction when the existing file can be opened for writing.
+        Err(CheckFailure::NeedsRecovery) => verify_database(file, false).await,
+        result => result,
+    }
 }
 impl Safety {
     pub async fn start(base: PathBuf) -> std::io::Result<Self> {
         let file = base.join("tideterm.db");
         let isolated = if fs::try_exists(&file).await? {
-            match verify_database(&file).await {
+            match verify_startup_database(&file).await {
                 Ok(()) => false,
                 Err(CheckFailure::Invalid) => true,
-                Err(CheckFailure::Unavailable) => {
+                Err(CheckFailure::Unavailable | CheckFailure::NeedsRecovery) => {
                     return Err(std::io::Error::other("Database temporarily unavailable"))
                 }
             }
@@ -625,7 +647,9 @@ impl Safety {
             let recovery = state.active();
             fs::create_dir_all(&recovery).await?;
             let secondary = recovery.join("tideterm.db");
-            if fs::try_exists(&secondary).await? && check_database(&secondary).await.is_err() {
+            if fs::try_exists(&secondary).await?
+                && verify_startup_database(&secondary).await.is_err()
+            {
                 return Err(std::io::Error::other("Recovery database unavailable"));
             }
         }

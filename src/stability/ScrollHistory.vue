@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { uiText, uiMessage } from '../i18n'
+import { displayTabName } from '../sessions/navigation'
 import { ref, onBeforeUnmount } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import type { Tab } from '../sessions/store'
@@ -122,36 +124,45 @@ defineExpose({ open, feed })
   <dialog
     class="file-modal panel scroll-history"
     ref="box"
-    aria-label="磁盘回滚记录"
+    :aria-label="uiText('磁盘回滚记录')"
     @cancel.prevent="dismiss"
   >
     <header>
-      <h2>磁盘回滚</h2>
-      <span class="truncate">{{ tab.name }}</span>
-      <button class="ghost" @click="dismiss">关闭回滚窗口</button>
+      <h2>{{ uiText('磁盘回滚') }}</h2>
+      <span class="truncate">{{ displayTabName(tab) }}</span>
+      <button class="ghost" @click="dismiss">{{ uiText('关闭回滚窗口') }}</button>
     </header>
     <p>
-      仅记录本次连接开启后的远端输出，可能包含回显的口令和业务数据。使用 Windows 账户加密，24
-      小时后过期，每个会话最多 128 段，全库 1024 段。断开时可能丢失最后一秒。
+      {{
+        uiText(
+          '仅记录本次连接开启后的远端输出，可能包含回显的口令和业务数据。使用 Windows 账户加密，24 小时后过期，每个会话最多 128 段，全库 1024 段。断开时可能丢失最后一秒。',
+        )
+      }}
     </p>
     <div class="controls">
       <template v-if="!tab.rolling">
         <label>
           <input type="checkbox" v-model="agree" />
-          我了解输出可能含有敏感信息
+          {{ uiText('我了解输出可能含有敏感信息') }}
         </label>
         <button class="primary" :disabled="!agree || busy" @click="perform('start')">
-          开始记录
+          {{ uiText('开始记录') }}
         </button>
-        <button v-if="!clearing" :disabled="busy" @click="clearing = true">清除本会话记录</button>
-        <button v-else :disabled="busy" @click="perform('clear')">确认清除记录</button>
+        <button v-if="!clearing" :disabled="busy" @click="clearing = true">
+          {{ uiText('清除本会话记录') }}
+        </button>
+        <button v-else :disabled="busy" @click="perform('clear')">
+          {{ uiText('确认清除记录') }}
+        </button>
       </template>
-      <button v-else :disabled="busy" @click="perform('stop')">停止并保存</button>
-      <button :disabled="busy" @click="perform('read')">读取最新</button>
-      <button :disabled="busy || !before" @click="perform('read', before)">更早记录</button>
+      <button v-else :disabled="busy" @click="perform('stop')">{{ uiText('停止并保存') }}</button>
+      <button :disabled="busy" @click="perform('read')">{{ uiText('读取最新') }}</button>
+      <button :disabled="busy || !before" @click="perform('read', before)">
+        {{ uiText('更早记录') }}
+      </button>
     </div>
-    <p v-if="error" role="alert">{{ error }}</p>
-    <pre v-else>{{ body || (busy ? '读取中…' : '暂无记录') }}</pre>
+    <p v-if="error" role="alert">{{ uiMessage(error) }}</p>
+    <pre v-else>{{ body || (busy ? uiText('读取中…') : uiText('暂无记录')) }}</pre>
   </dialog>
 </template>
 <style scoped>
