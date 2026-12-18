@@ -85,6 +85,7 @@ import { captureKey } from './ops/analysis'
 import { useOps } from './ops/store'
 import Center from './ops/Center.vue'
 import type { ProfileBatchKind, ProfileBatchStart } from './ops/profileBatch'
+import { maintenanceError, type MaintenanceRequest } from './ops/versionManagement'
 import Library from './sessions/Library.vue'
 import {
   accounts,
@@ -1109,6 +1110,8 @@ function report(message: string) {
 }
 const closeRequest = ref<Id | 'window'>()
 const rememberingClose = ref(false)
+const pendingMaintenance = ref<MaintenanceRequest>()
+const maintenanceBusy = ref(false)
 function closeTarget(request: Id | 'window' | undefined) {
   if (!request || request === 'window') return
   return tabForGeneration(request)
@@ -1180,11 +1183,34 @@ function requestClose(t: Tab) {
     closeRequest.value = { tabId: t.tabId, connectionId: t.connectionId }
   else closeTab(t)
 }
+function requestMaintenance(plan: MaintenanceRequest) {
+  if (closeRequest.value || exiting || isLocked.value) return
+  pendingMaintenance.value = plan
+  closeRequest.value = 'window'
+}
 async function answerClose(approved: boolean, remember = false) {
-  if (rememberingClose.value) return
+  if (rememberingClose.value || maintenanceBusy.value) return
   const target = closeRequest.value
   if (!target) return
   if (target === 'window') {
+    const plan = pendingMaintenance.value
+    if (approved && plan) {
+      maintenanceBusy.value = true
+      try {
+        await invoke('maintenance_run', { token: plan.token })
+        closeRequest.value = undefined
+        pendingMaintenance.value = undefined
+        await exitWindow()
+      } catch (reason) {
+        closeRequest.value = undefined
+        pendingMaintenance.value = undefined
+        toast(maintenanceError(reason))
+      } finally {
+        maintenanceBusy.value = false
+      }
+      return
+    }
+    pendingMaintenance.value = undefined
     closeRequest.value = undefined
     if (approved) void exitWindow()
     return
@@ -1803,6 +1829,7 @@ watch(isLocked, (locked) => {
   if (locked) {
     paste.value = undefined
     closeRequest.value = undefined
+    pendingMaintenance.value = undefined
     sessionMenu.value = undefined
     tabContext.value = undefined
     tabMenu.value = undefined
@@ -1871,7 +1898,7 @@ void Promise.all([
       <div class="brand flex items-center gap-2.5">
         <img src="../src-tauri/icons/mark.svg" width="30" height="30" alt="" />
         TideTerm
-        <small class="text-xs font-normal text-slate-400">1.0.3</small>
+        <small class="text-xs font-normal text-slate-400">1.0.4</small>
         <button
           v-if="securityStatus?.enabled"
           class="icon ml-auto"
@@ -3058,7 +3085,9 @@ void Promise.all([
             :aria-label="uiText('切换渲染模式')"
             :aria-pressed="accelerated"
             :title="
-              preferences.opacity < 100 ? uiText('透明背景使用 DOM 渲染') : uiText('切换默认渲染与 WebGL 加速')
+              preferences.opacity < 100
+                ? uiText('透明背景使用 DOM 渲染')
+                : uiText('切换默认渲染与 WebGL 加速')
             "
             @click="accelerated = !accelerated"
           >
@@ -3141,7 +3170,8 @@ void Promise.all([
       :editor="!!documentOpen"
       :operations="center"
       :rememberable="rememberableClose"
-      :busy="rememberingClose"
+      :busy="rememberingClose || maintenanceBusy"
+      :maintenance="pendingMaintenance"
       @confirm="answerClose(true, $event)"
       @cancel="answerClose(false)"
     />
@@ -3194,6 +3224,7 @@ void Promise.all([
       :batch-start="centerBatch"
       :release-version="centerReleaseVersion"
       @close="closeCenter"
+      @maintenance="requestMaintenance"
     />
     <RemoteEditor
       v-if="documentOpen"

@@ -802,6 +802,15 @@ pub async fn automatic_snapshot(store: &Storage, base: &std::path::Path) -> Resu
 pub fn isolated_storage(safety: State<'_, Safety>) -> bool {
     safety.isolated
 }
+
+pub async fn create_manual_snapshot(store: &Storage, safety: &Safety) -> Result<String> {
+    check_database(&safety.active().join("tideterm.db")).await?;
+    let folder = safety.base.join("snapshots");
+    let key = write_snapshot(&folder, snapshot(store, false, true).await?).await?;
+    prune(&folder, 5).await?;
+    Ok(key)
+}
+
 #[tauri::command]
 pub async fn config_snapshots(
     s: State<'_, Storage>,
@@ -836,8 +845,7 @@ pub async fn config_snapshots(
             }
         }
         "create" => {
-            check_database(&safety.active().join("tideterm.db")).await?;
-            write_snapshot(&folder, snapshot(&s, false, true).await?).await?;
+            create_manual_snapshot(&s, &safety).await?;
         }
         "preview" | "apply" => {
             let key = key.filter(|k| snapshot_key(k)).ok_or("invalid")?;
@@ -870,11 +878,7 @@ pub async fn config_snapshots(
         }
         _ => return Err("invalid".into()),
     }
-    let keys = if op == "create" {
-        prune(&folder, 5).await?
-    } else {
-        list_keys(&folder).await?
-    };
+    let keys = list_keys(&folder).await?;
     let automatic_enabled: bool =
         sqlx::query_scalar("SELECT enabled FROM automatic_backup WHERE id=1")
             .fetch_one(&s.db)

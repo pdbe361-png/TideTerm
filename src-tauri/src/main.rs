@@ -22,6 +22,7 @@ mod links;
 mod local;
 mod locale;
 mod lock;
+mod maintenance;
 mod metrics;
 mod notice;
 mod organizer;
@@ -149,6 +150,7 @@ fn main() {
                 desktop_preferences,
             ));
             app.manage(clipboard::Clipboard::default());
+            app.manage(maintenance::Maintenance::default());
             tauri::async_runtime::spawn(lock::observe(app.handle().clone()));
             app.manage(session::Sessions::new(store));
             Ok(())
@@ -221,6 +223,11 @@ fn main() {
                 scope::open_scope,
                 release::check_release,
                 release::verify_release,
+                maintenance::maintenance_status,
+                maintenance::maintenance_select_setup,
+                maintenance::maintenance_prepare_uninstall,
+                maintenance::maintenance_run,
+                maintenance::maintenance_open_directory,
                 desktop::desktop_configure,
                 desktop::desktop_hide,
                 #[cfg(all(windows, debug_assertions))]

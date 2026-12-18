@@ -33,6 +33,7 @@ import Audit from './Audit.vue'
 import SecuritySettings from './SecuritySettings.vue'
 import Configuration from './Configuration.vue'
 import type { ProfileBatchStart } from './profileBatch'
+import type { MaintenanceRequest } from './versionManagement'
 import { useOps, message } from './store'
 import './center.css'
 const pages = [
@@ -53,7 +54,10 @@ const pages = [
 ]
 const ops = useOps()
 const props = defineProps<{ batchStart?: ProfileBatchStart; releaseVersion?: string }>()
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; maintenance: [plan: MaintenanceRequest] }>()
+function requestMaintenance(plan: MaintenanceRequest) {
+  emit('maintenance', plan)
+}
 const start = ref(props.batchStart)
 const active = ref(
     props.batchStart
@@ -122,6 +126,7 @@ function choose(index: number) {
         "
         @close="close"
         @lock="locked = $event"
+        v-on="view.component === Configuration ? { execute: requestMaintenance } : {}"
       />
     </section>
   </dialog>

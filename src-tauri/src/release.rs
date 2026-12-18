@@ -16,7 +16,7 @@ pub struct Update {
     version: Option<String>,
 }
 
-fn version(value: &str) -> Option<[u32; 3]> {
+pub(crate) fn version(value: &str) -> Option<[u32; 3]> {
     let pieces = value
         .trim_start_matches('v')
         .split('.')
@@ -104,17 +104,17 @@ pub async fn check_release() -> Result<Update> {
 
 #[derive(Serialize)]
 pub struct Verification {
-    name: String,
-    sha256: String,
-    matched: bool,
-    signature: Signature,
+    pub(crate) name: String,
+    pub(crate) sha256: String,
+    pub(crate) matched: bool,
+    pub(crate) signature: Signature,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Signature {
-    state: &'static str,
-    publisher: Option<String>,
+pub(crate) struct Signature {
+    pub(crate) state: &'static str,
+    pub(crate) publisher: Option<String>,
 }
 
 impl Signature {
@@ -325,7 +325,7 @@ pub async fn verify_release(
         .map(Some)
 }
 
-fn verify_file(path: &Path, expected: &str) -> Result<Verification> {
+pub(crate) fn open_read_locked(path: &Path) -> Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(windows)]
@@ -336,7 +336,11 @@ fn verify_file(path: &Path, expected: &str) -> Result<Verification> {
         // the SHA-256 calculation and the signature validation.
         options.share_mode(FILE_SHARE_READ);
     }
-    let mut file = options.open(path).map_err(|_| "file")?;
+    options.open(path).map_err(|_| "file".into())
+}
+
+pub(crate) fn verify_locked_file(path: &Path, expected: &str) -> Result<(File, Verification)> {
+    let mut file = open_read_locked(path)?;
     let metadata = file.metadata().map_err(|_| "file")?;
     const LIMIT: u64 = 1024 * 1024 * 1024;
     if !metadata.is_file() || metadata.len() > LIMIT {
@@ -359,7 +363,7 @@ fn verify_file(path: &Path, expected: &str) -> Result<Verification> {
     let sha256 = format!("{:x}", digest.finalize());
     file.seek(SeekFrom::Start(0)).map_err(|_| "file")?;
     let signature = verify_signature(path, &file);
-    Ok(Verification {
+    let result = Verification {
         name: path
             .file_name()
             .and_then(|v| v.to_str())
@@ -368,5 +372,10 @@ fn verify_file(path: &Path, expected: &str) -> Result<Verification> {
         matched: sha256.eq_ignore_ascii_case(&expected),
         sha256,
         signature,
-    })
+    };
+    Ok((file, result))
+}
+
+fn verify_file(path: &Path, expected: &str) -> Result<Verification> {
+    verify_locked_file(path, expected).map(|(_, result)| result)
 }

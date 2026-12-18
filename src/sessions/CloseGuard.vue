@@ -6,6 +6,7 @@ import { ShieldAlert } from 'lucide-vue-next'
 import { useSessions } from './store'
 import { tabAddress, tabStatus } from './navigation'
 import type { Id } from '../ipc'
+import { maintenanceLabels, type MaintenanceRequest } from '../ops/versionManagement'
 
 const props = defineProps<{
   target: Id | 'window'
@@ -13,6 +14,7 @@ const props = defineProps<{
   operations: boolean
   rememberable: boolean
   busy: boolean
+  maintenance?: MaintenanceRequest
 }>()
 const emit = defineEmits<{ confirm: [remember: boolean]; cancel: [] }>()
 const sessions = useSessions()
@@ -64,10 +66,20 @@ onMounted(() => {
   >
     <h2 id="guard-title">
       <ShieldAlert :size="20" />
-      {{ all ? uiText('退出 TideTerm') : uiText('关闭标签') }}
+      {{
+        maintenance
+          ? uiText(maintenanceLabels[maintenance.action])
+          : all
+            ? uiText('退出 TideTerm')
+            : uiText('关闭标签')
+      }}
     </h2>
     <p v-if="stale" role="alert">{{ uiText('连接已变化，请取消后重新核对。') }}</p>
     <template v-else>
+      <p v-if="maintenance">
+        {{ maintenance.version }} ·
+        {{ uiText('确认后将创建配置快照并打开 Windows 安装或卸载程序。') }}
+      </p>
       <p v-if="all">
         {{ uiText('将关闭') }} {{ targets.length }}
         {{
@@ -133,7 +145,15 @@ onMounted(() => {
         :disabled="disabled"
         @click="!disabled && emit('confirm', rememberable && remember)"
       >
-        {{ busy ? uiText('正在保存设置…') : all ? uiText('确认退出') : uiText('确认关闭标签') }}
+        {{
+          busy
+            ? uiText(maintenance ? '正在校验并创建配置快照…' : '正在保存设置…')
+            : maintenance
+              ? uiText('备份并退出')
+              : all
+                ? uiText('确认退出')
+                : uiText('确认关闭标签')
+        }}
       </button>
     </div>
   </dialog>

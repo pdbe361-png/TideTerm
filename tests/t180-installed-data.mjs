@@ -11,6 +11,8 @@ const install = resolve(process.env.TIDE_INSTALL_DIR || '.')
 assert.match(basename(install), /^installed-qa$/)
 const phase = process.env.TIDE_INSTALL_PHASE
 const version = process.env.TIDE_INSTALL_VERSION
+const [major, minor, patch] = version.split('.').map(Number)
+const supportsEnglish = major > 1 || (major === 1 && (minor > 0 || patch >= 3))
 const data = join(install, 'TideTerm-data')
 const database = join(data, 'tideterm.db')
 const rows = Array.from({ length: 85 }, (_, i) => ({
@@ -74,7 +76,12 @@ if (phase === 'uninstalled') {
       assert.equal(actual.portable, true)
       assert.equal(actual.version, version)
       assert.equal(resolve(actual.directory).toLowerCase(), data.toLowerCase())
-      await output(p, phase === 'reupgrade' ? 'Local echo' : '中文回显')
+      await output(
+        p,
+        phase === 'reupgrade' || (phase === 'rollback' && supportsEnglish)
+          ? 'Local echo'
+          : '中文回显',
+      )
       await tasks(p, 1)
       const profiles = await ipc(p, 'profiles')
       const count = phase === 'first' ? 0 : 85

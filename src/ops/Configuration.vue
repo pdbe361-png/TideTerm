@@ -2,6 +2,8 @@
 import { uiText, uiMessage } from '../i18n'
 import { onMounted, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
+import VersionManagement from './VersionManagement.vue'
+import { signatureLabels, type SignatureState, type MaintenanceRequest } from './versionManagement'
 type Info = {
   portable: boolean
   name: string
@@ -10,30 +12,14 @@ type Info = {
   version: string
 }
 type Update = { available: boolean; version?: string }
-type SignatureState =
-  | 'trusted'
-  | 'unsigned'
-  | 'invalid'
-  | 'revocationUnknown'
-  | 'untrusted'
-  | 'notApplicable'
-  | 'unavailable'
 type Verified = {
   name: string
   sha256: string
   matched: boolean
   signature: { state: SignatureState; publisher: string | null }
 }
-const signatureLabels: Record<SignatureState, string> = {
-  trusted: 'Windows 本机签名策略验证通过',
-  unsigned: '未找到 Authenticode 签名',
-  invalid: '签名摘要验证失败',
-  revocationUnknown: '无法从本机缓存确认签名吊销状态',
-  untrusted: 'Windows 签名验证未通过',
-  notApplicable: '压缩包以 SHA-256 校验完整性',
-  unavailable: '当前系统无法验证 Authenticode 签名',
-}
 const props = defineProps<{ releaseVersion?: string }>()
+const emit = defineEmits<{ execute: [plan: MaintenanceRequest]; lock: [busy: boolean] }>()
 const info = ref<Info>(),
   portable = ref(false),
   name = ref(''),
@@ -109,6 +95,20 @@ function releases() {
 
 <template>
   <template v-if="info">
+    <h3>{{ uiText('版本与更新') }}</h3>
+    <p>{{ uiText('当前版本') }} {{ info.version }}</p>
+    <div class="op-actions">
+      <button class="ghost" :disabled="busy" @click="check">{{ uiText('检查发布版本') }}</button>
+      <button class="ghost" @click="releases">{{ uiText('查看版本说明') }}</button>
+    </div>
+    <p v-if="update" role="status">
+      {{
+        update.version
+          ? (update.available ? uiText('可用新版本 ') : uiText('最新发布版本 ')) + update.version
+          : uiText('当前尚无公开发布版本记录。')
+      }}
+    </p>
+    <VersionManagement @execute="emit('execute', $event)" @lock="emit('lock', $event)" />
     <h3>{{ uiText('数据位置') }}</h3>
     <p>
       {{ info.portable ? uiText('便携配置') : uiText('Windows 用户配置') }} ·
@@ -143,19 +143,6 @@ function releases() {
         {{ uiText('在独立窗口打开配置') }}
       </button>
     </form>
-    <h3>{{ uiText('版本与更新') }}</h3>
-    <p>{{ uiText('当前版本') }} {{ info.version }}</p>
-    <div class="op-actions">
-      <button class="ghost" :disabled="busy" @click="check">{{ uiText('检查发布版本') }}</button>
-      <button class="ghost" @click="releases">{{ uiText('查看版本说明') }}</button>
-    </div>
-    <p v-if="update" role="status">
-      {{
-        update.version
-          ? (update.available ? uiText('可用新版本 ') : uiText('最新发布版本 ')) + update.version
-          : uiText('当前尚无公开发布版本记录。')
-      }}
-    </p>
     <h3>{{ uiText('发布文件校验') }}</h3>
     <p>{{ uiText('输入可信发布页面提供的 SHA-256，再选择压缩包或安装程序。') }}</p>
     <label class="field">
