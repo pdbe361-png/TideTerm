@@ -203,6 +203,11 @@ impl Security {
 }
 
 fn publish(app: &tauri::AppHandle, status: Status) {
+    if status.locked {
+        if let Some(monitor) = app.try_state::<crate::monitor::MonitorState>() {
+            monitor.cancel_all();
+        }
+    }
     let _ = app.emit("application-lock", status);
 }
 
@@ -385,6 +390,7 @@ pub fn allowed_while_locked(command: &str) -> bool {
             | "report_lag"
             | "probe_connections"
             | "close_session"
+            | "monitor_stop"
             | "shutdown_sessions"
             | "checkpoint_window"
     )

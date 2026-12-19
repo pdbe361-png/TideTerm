@@ -25,6 +25,8 @@ mod lock;
 mod maintenance;
 mod online;
 mod metrics;
+mod monitor;
+mod monitor_data;
 mod notice;
 mod organizer;
 mod placement;
@@ -154,6 +156,7 @@ fn main() {
             app.manage(clipboard::Clipboard::default());
             app.manage(maintenance::Maintenance::default());
             app.manage(online::OnlineState::default());
+            app.manage(monitor::MonitorState::default());
             tauri::async_runtime::spawn(lock::observe(app.handle().clone()));
             app.manage(session::Sessions::new(store));
             Ok(())
@@ -162,6 +165,9 @@ fn main() {
             // Each process owns a single webview. A reload destroys its IPC
             // listeners, so cancel the previous generation before mounting Vue.
             if matches!(page.event(), tauri::webview::PageLoadEvent::Started) {
+                if let Some(monitor) = webview.try_state::<monitor::MonitorState>() {
+                    monitor.cancel_all();
+                }
                 if let Some(sessions) = webview.try_state::<session::Sessions>() {
                     sessions.stop_all();
                 }
@@ -183,6 +189,9 @@ fn main() {
             }
             // A native close request can still be cancelled in the WebView.
             if matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(monitor) = window.try_state::<monitor::MonitorState>() {
+                    monitor.cancel_all();
+                }
                 if let Some(placement) = window.try_state::<placement::Placement>() {
                     placement.flush();
                 }
@@ -241,6 +250,7 @@ fn main() {
                 desktop::desktop_fixture,
                 window::open_window,
                 notice::command_notice,
+                notice::monitor_notice,
                 journal::journal,
                 journal::archived_output,
                 links::open_http,
@@ -273,6 +283,9 @@ fn main() {
                 tunnel::start_forward,
                 tunnel::stop_forward,
                 metrics::sample_system,
+                monitor::monitor_start,
+                monitor::monitor_stop,
+                monitor::monitor_status,
                 remote::remote_text,
                 remote::external_text,
                 drafts::editor_draft,

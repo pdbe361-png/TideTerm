@@ -84,6 +84,8 @@ import { layouts } from './ops/layout'
 import { captureKey } from './ops/analysis'
 import { useOps } from './ops/store'
 import Center from './ops/Center.vue'
+import { useMonitor } from './monitor/store'
+import type { MonitorSettings } from './monitor/model'
 import type { ProfileBatchKind, ProfileBatchStart } from './ops/profileBatch'
 import { maintenanceError, type MaintenanceRequest } from './ops/versionManagement'
 import Library from './sessions/Library.vue'
@@ -196,6 +198,7 @@ import { useNetwork } from './stability/network'
 import { ReconnectQueue, recoveryLabel } from './stability/reconnect'
 const { now, offline, probe, wakeRevision } = useNetwork()
 const sessions = useSessions()
+const monitor = useMonitor()
 function tabForGeneration(id: Id) {
   return sessions.tabs.find((t) => t.tabId === id.tabId && t.connectionId === id.connectionId)
 }
@@ -264,15 +267,26 @@ const center = ref(false),
   ops = useOps()
 const centerBatch = ref<ProfileBatchStart>()
 const centerReleaseVersion = ref<string>()
+const centerMonitorStart = ref(false)
 function closeCenter() {
   center.value = false
   centerBatch.value = undefined
   centerReleaseVersion.value = undefined
+  centerMonitorStart.value = false
+}
+function openMonitoring() {
+  if (isLocked.value) return
+  centerBatch.value = undefined
+  centerReleaseVersion.value = undefined
+  centerMonitorStart.value = true
+  monitor.markRead()
+  center.value = true
 }
 function startBatch(profiles: readonly Profile[], kind: ProfileBatchKind) {
   if (!profiles.length || isLocked.value) return
   library.value = false
   centerReleaseVersion.value = undefined
+  centerMonitorStart.value = false
   centerBatch.value = { ids: profiles.map((p) => p.id), kind }
   center.value = true
 }
@@ -776,6 +790,7 @@ function refreshRecoveryProfiles() {
 async function reconnect(t: Tab, automatic = false) {
   if (t.phase === 'closing' || isLocked.value) return
   if (!automatic) {
+    if (t.phase === 'online') monitor.intentionalClose(t)
     reconnectQueue.cancel(t.tabId)
     t.recovery = undefined
     t.retries = 0
@@ -1146,6 +1161,7 @@ async function exitWindow() {
   exiting = true
   try {
     // Active workers have a bounded opportunity to save transfer checkpoints.
+    await monitor.stop().catch(() => {})
     await invoke('shutdown_sessions').catch(() => {})
     await getCurrentWindow().destroy()
   } catch {
@@ -1233,6 +1249,7 @@ async function answerClose(approved: boolean, remember = false) {
   void nextTick(() => current()?.focus())
 }
 function closeTab(t: Tab) {
+  monitor.intentionalClose(t)
   reconnectQueue.cancel(t.tabId)
   filePanels.value.delete(t.tabId)
   close(t)
@@ -1294,6 +1311,7 @@ watch(
 function openReleaseCenter() {
   if (!releaseAvailable.value) return
   centerBatch.value = undefined
+  centerMonitorStart.value = false
   centerReleaseVersion.value = releaseAvailable.value
   center.value = true
 }
@@ -1368,6 +1386,13 @@ async function savePreferences(model: Preferences, size: number) {
   // The transaction already includes the size. Suppress the toolbar-only save.
   if (fontSize.value !== size) persistedSize = size
   fontSize.value = size
+}
+watch(() => preferences.value.monitor, (value) => monitor.configure(value), { immediate: true })
+watch(() => monitor.alertRevision, () => {
+  if (!isLocked.value) toast('收到监控告警，请在综合监控查看。')
+})
+async function saveMonitorSettings(value: MonitorSettings) {
+  await savePreferences({ ...preferences.value, monitor: { ...value } }, fontSize.value)
 }
 function closePreferences() {
   showPreferences.value = false
@@ -1827,6 +1852,7 @@ function refreshOnFocus() {
 window.addEventListener('focus', refreshOnFocus)
 watch(isLocked, (locked) => {
   if (locked) {
+    monitor.resetOnLock()
     paste.value = undefined
     closeRequest.value = undefined
     pendingMaintenance.value = undefined
@@ -1898,7 +1924,7 @@ void Promise.all([
       <div class="brand flex items-center gap-2.5">
         <img src="../src-tauri/icons/mark.svg" width="30" height="30" alt="" />
         TideTerm
-        <small class="text-xs font-normal text-slate-400">1.0.5</small>
+        <small class="text-xs font-normal text-slate-400">1.1.0</small>
         <button
           v-if="securityStatus?.enabled"
           class="icon ml-auto"
@@ -1916,6 +1942,13 @@ void Promise.all([
       <button class="ops-entry" :title="uiText('运维中心 · ') + hint('ops')" @click="center = true">
         <PanelsTopLeft :size="16" />
         {{ uiText('运维中心') }}
+      </button>
+      <button class="ops-entry" :aria-label="uiText('打开综合监控')" @click="openMonitoring">
+        <Activity :size="16" />
+        {{ uiText('综合监控') }}
+        <span v-if="monitor.unread || monitor.running" class="monitor-indicator">
+          {{ monitor.unread ? monitor.unread : '●' }}
+        </span>
       </button>
       <button class="ops-entry" @click="showTransfers = true">
         <ArrowRightLeft :size="16" />
@@ -3223,6 +3256,8 @@ void Promise.all([
       v-if="center"
       :batch-start="centerBatch"
       :release-version="centerReleaseVersion"
+      :monitor-start="centerMonitorStart"
+      :save-monitor-settings="saveMonitorSettings"
       @close="closeCenter"
       @maintenance="requestMaintenance"
     />

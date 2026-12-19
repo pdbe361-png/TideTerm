@@ -2,7 +2,14 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -13,7 +20,22 @@ import { center, click, ipc } from './ops.mjs'
 const current = JSON.parse(readFileSync('package.json', 'utf8')).version
 const pieces = current.split('.').map(Number)
 const next = [pieces[0], pieces[1], pieces[2] + 1].join('.')
-const previous = [pieces[0], pieces[1], pieces[2] - 1].join('.')
+function compareVersions(a, b) {
+  const left = a.split('.').map(Number),
+    right = b.split('.').map(Number)
+  for (let i = 0; i < 3; i++) if (left[i] !== right[i]) return left[i] - right[i]
+  return 0
+}
+const previous = readdirSync('artifacts', { withFileTypes: true })
+  .filter(
+    (entry) =>
+      entry.isDirectory() &&
+      /^\d+\.\d+\.\d+$/.test(entry.name) &&
+      compareVersions(entry.name, current) < 0,
+  )
+  .map((entry) => entry.name)
+  .sort((a, b) => compareVersions(b, a))[0]
+assert.ok(previous, 'Online rollback tests require the preceding archived release')
 const setupName = (version) => `TideTerm_${version}_x64-setup.exe`
 const scratch = mkdtempSync(join(tmpdir(), 'TideTerm-online-fixture-'))
 const key = join(scratch, 'test.key')

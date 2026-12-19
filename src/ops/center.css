@@ -20,6 +20,10 @@
 .ops-center::backdrop {
   background: #030810ae;
 }
+.ops-center.monitor-wide {
+  width: min(1270px, calc(96vw / var(--ui-zoom, 1)));
+  height: min(800px, calc(92vh / var(--ui-zoom, 1)));
+}
 .op-nav {
   display: flex;
   flex-direction: column;
@@ -220,6 +224,12 @@
 }
 .sidebar .ops-entry:hover {
   color: var(--mint);
+}
+.sidebar .monitor-indicator {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--mint);
+  white-space: nowrap;
 }
 .sidebar .project-filter {
   width: 100%;

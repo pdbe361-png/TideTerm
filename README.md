@@ -4,7 +4,7 @@ TideTerm 是面向 Windows 的桌面 SSH 客户端。它提供多会话终端、
 
 TideTerm is a desktop SSH client for Windows with multi-session terminals, command suggestions, file transfers, and operations tooling.
 
-当前源码版本为 **1.0.5**。运维中心的「配置与版本」提供在线更新、已签名历史版本回退和本地安装管理，安装前校验安装包、创建受保护的配置快照并确认退出会话。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
+当前源码版本为 **1.1.0**。综合监控提供多主机资源曲线、Linux 进程及端口、Docker 容器资源、systemd 服务和告警。运维中心的「配置与版本」提供在线更新、已签名历史版本回退和本地安装管理。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
 
 ## 功能
 
@@ -13,6 +13,7 @@ TideTerm is a desktop SSH client for Windows with multi-session terminals, comma
 - Windows 托盘、可配置全局唤起热键、中英文界面、界面主题与缩放、窗口位置记忆、可选启动版本提醒、快捷命令和历史提示。
 - SFTP 文件浏览、上传下载、双栏管理、远程文本编辑、文件搜索、目录同步与断点续传。
 - 自动重连、输入及网络延迟诊断、可选预测回显和分批输出渲染。
+- 综合监控可选择现有 SSH 标签，查看 CPU、内存、Swap、磁盘、网络、负载、延迟、系统信息、进程、端口、容器和服务，支持暂停、后台监控、采样限流及可配置告警。
 - 主密码、Windows Hello 与离机锁定、生产命令确认、只读连接、脱敏操作审计、加密配置备份和自动快照。
 - 敏感终端内容遮罩、可选剪贴板过期清理、浅色/深色/系统主题、独立配置和便携数据目录。
 - GitHub 在线检查与下载、绑定版本的 Tauri 更新签名及历史回退、本地安装管理、Authenticode 发布文件验证和配置快照。
@@ -32,7 +33,7 @@ npm run desktop
 ./run.ps1 package
 ```
 
-产物保存在 `artifacts/1.0.5/`，包括 NSIS 安装包、便携 ZIP、SHA-256 校验清单、版本绑定的签名与 `latest.json`。GitHub Actions 在推送对应版本标签后构建、测试和验证 Release 草稿，并发布验证通过的五项资产。
+产物保存在 `artifacts/1.1.0/`，包括 NSIS 安装包、便携 ZIP、SHA-256 校验清单、版本绑定的签名与 `latest.json`。GitHub Actions 在推送对应版本标签后构建、测试和验证 Release 草稿，并发布验证通过的五项资产。
 
 如当前 Windows 用户具有受信任的代码签名证书及私钥，可设置环境变量 `TIDETERM_SIGN_THUMBPRINT` 和 `TIDETERM_SIGN_TIMESTAMP`，分别提供证书指纹及 RFC 3161 时间戳服务，再构建签名包。
 
@@ -46,7 +47,13 @@ npm run desktop
 
 在运维中心 → 配置与版本 → 安装与版本管理中选择本地安装包或历史归档。校验可信发布渠道的 SHA-256 后，可确认安装、升级、重装或回退；已安装程序可进入 Windows 卸载流程。
 
-在运维中心 → 配置与版本 → 在线更新与回退中检查新版、查询历史 Release、下载安装包或取消下载。验证签名和目标版本通过后，确认安装及关闭会话。1.0.4 是可选的历史回退版本，回退到它后可手动安装 1.0.5 或后续版本。
+在运维中心 → 配置与版本 → 在线更新与回退中检查新版、查询历史 Release、下载安装包或取消下载。验证签名和目标版本通过后，确认安装及关闭会话。1.0.5 起支持应用内在线更新。
+
+### 综合监控
+
+打开左侧「综合监控」或运维中心的同名页面，选择已连接的 SSH 标签并点击开始监控。Linux 资源采样间隔可设为 5–60 秒，明细间隔为 15–120 秒，同时采样 1–4 路，单窗口可选择最多 50 个连接。查询复用现有认证连接，连接代次变化后重新选择。退出看板可以继续采样，暂停、停止或锁定应用时取消正在进行的采样。
+
+主机详情包括最近 120 个资源曲线点、本地分区使用率、限定数量的进程/端口/Docker/服务列表。Docker 使用目标主机的本地 UNIX socket，包括标准 rootless socket；缺少工具或权限时显示相应的数据状态。监控设置保存到已有配置，采样内容与最近 200 条告警留在当前窗口内存中。Windows 监控通知可选开启。
 
 ## 测试
 
@@ -60,9 +67,12 @@ python -m pip install -r tests/requirements.txt
 ./run.ps1 phase103-test
 ./run.ps1 phase104-test
 ./run.ps1 phase105-test
+./run.ps1 phase110-test
 ```
 
-原生集成测试需要 Microsoft Edge WebView2 和 Python，使用临时数据目录、合成会话及本机回环 SSH 服务。`tests/verify-package.ps1` 可核对安装包、ZIP、版本、更新清单及校验值。在线更新专项需要上一版归档及 Tauri NSIS 编译工具，测试使用临时签名密钥和本机发布服务。执行 `./tests/verify-install.ps1 -PreviousVersion 1.0.4` 可进行独立 QA 安装、升级、回退和卸载测试，`./tests/verify-maintenance-launch.ps1` 使用 Release 应用及隔离 NSIS 测试程序核验真实的退出交接。Windows Hello 真机验收和混合缩放物理显示器验收取决于本机硬件及系统设置。
+原生集成测试需要 Microsoft Edge WebView2 和 Python，使用临时数据目录、合成会话及本机回环 SSH 服务。`tests/verify-package.ps1` 可核对安装包、ZIP、版本、更新清单及校验值。在线更新专项需要上一版归档及 Tauri NSIS 编译工具，测试使用临时签名密钥和本机发布服务。执行 `./tests/verify-install.ps1 -PreviousVersion 1.0.5` 可进行独立 QA 安装、升级、回退和卸载测试，`./tests/verify-maintenance-launch.ps1` 使用 Release 应用及隔离 NSIS 测试程序核验真实的退出交接。
+
+监控专项覆盖多路 SSH、并发、暂停、断连、超时、超限、告警、锁定、页面重载及曲线主题。已有 WSL Linux 发行版时，可执行 `python tests/verify-monitor-linux.py Ubuntu-22.04`（使用本机实际发行版名），再设置 `TIDETERM_MONITOR_LINUX_FIXTURES` 为 `test-results` 的绝对路径并运行 Rust 测试，验证真实 Linux 输出。Windows Hello 真机验收和混合缩放物理显示器验收取决于本机硬件及系统设置。
 
 进一步了解 [技术架构与发布状态](docs/architecture.md) 和 [发布与在线更新方案](docs/release-process.md)。
 

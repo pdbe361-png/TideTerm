@@ -1,6 +1,7 @@
 import { defaultsForKeys, readKeys, type KeyMap } from './shortcuts'
 import type { ITheme } from '@xterm/xterm'
 import { readLanguage, type UiLanguage } from '../i18n'
+import { defaultMonitorSettings, readMonitorSettings, type MonitorSettings } from '../monitor/model'
 
 const tide = {
   background: '#0c1016',
@@ -161,6 +162,7 @@ export function validWakeShortcut(value: unknown): value is string {
   )
 }
 export type Preferences = {
+  monitor: MonitorSettings
   uiLanguage: UiLanguage
   theme: keyof typeof palettes
   uiTheme: 'dark' | 'light' | 'system'
@@ -215,6 +217,7 @@ export type Preferences = {
 }
 export function defaults(): Preferences {
   return {
+    monitor: defaultMonitorSettings(),
     uiLanguage: 'zh-CN',
     theme: 'tide',
     uiTheme: 'dark',
@@ -274,6 +277,7 @@ export function parsePreferences(raw: string | null): Preferences {
   const v = JSON.parse(raw)
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw Error('preferences')
   next.uiLanguage = readLanguage(v.uiLanguage)
+  next.monitor = readMonitorSettings(v.monitor)
   if (typeof v.theme === 'string' && Object.hasOwn(palettes, v.theme)) next.theme = v.theme
   if (['dark', 'light', 'system'].includes(v.uiTheme)) next.uiTheme = v.uiTheme
   if ([0, 30, 60, 120, 300].includes(v.clipboardExpiry)) next.clipboardExpiry = v.clipboardExpiry

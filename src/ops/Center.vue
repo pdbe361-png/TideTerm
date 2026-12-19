@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { uiText, uiMessage } from '../i18n'
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, defineAsyncComponent, onMounted } from 'vue'
 import {
   X,
+  Activity,
   FolderKanban,
   PanelsTopLeft,
   ListChecks,
@@ -32,12 +33,15 @@ import KnownHosts from './KnownHosts.vue'
 import Audit from './Audit.vue'
 import SecuritySettings from './SecuritySettings.vue'
 import Configuration from './Configuration.vue'
+import type { MonitorSettings } from '../monitor/model'
 import type { ProfileBatchStart } from './profileBatch'
 import type { MaintenanceRequest } from './versionManagement'
 import { useOps, message } from './store'
 import './center.css'
+const Dashboard = defineAsyncComponent(() => import('../monitor/Dashboard.vue'))
 const pages = [
   { title: '项目管理', icon: FolderKanban, component: Projects },
+  { title: '综合监控', icon: Activity, component: Dashboard },
   { title: '批量操作', icon: ListChecks, component: Batch },
   { title: '部署脚本', icon: FileCode2, component: Scripts },
   { title: '容器管理', icon: Container, component: Docker },
@@ -53,7 +57,12 @@ const pages = [
   { title: 'AI 辅助', icon: Sparkles, component: Assistant },
 ]
 const ops = useOps()
-const props = defineProps<{ batchStart?: ProfileBatchStart; releaseVersion?: string }>()
+const props = defineProps<{
+  batchStart?: ProfileBatchStart
+  releaseVersion?: string
+  monitorStart?: boolean
+  saveMonitorSettings: (settings: MonitorSettings) => Promise<void>
+}>()
 const emit = defineEmits<{ close: []; maintenance: [plan: MaintenanceRequest] }>()
 function requestMaintenance(plan: MaintenanceRequest) {
   emit('maintenance', plan)
@@ -64,7 +73,9 @@ const active = ref(
       ? pages.findIndex((page) => page.component === Batch)
       : props.releaseVersion
         ? pages.findIndex((page) => page.component === Configuration)
-        : 0,
+        : props.monitorStart
+          ? pages.findIndex((page) => page.component === Dashboard)
+          : 0,
   ),
   view = computed(() => pages[active.value]),
   err = ref(''),
@@ -86,6 +97,7 @@ function choose(index: number) {
   <dialog
     ref="dialog"
     class="ops-center veil"
+    :class="{ 'monitor-wide': view.component === Dashboard }"
     :aria-label="uiText('运维中心')"
     @cancel.prevent="close"
   >
@@ -122,7 +134,9 @@ function choose(index: number) {
             ? { start }
             : view.component === Configuration
               ? { releaseVersion }
-              : {}
+              : view.component === Dashboard
+                ? { saveSettings: saveMonitorSettings }
+                : {}
         "
         @close="close"
         @lock="locked = $event"

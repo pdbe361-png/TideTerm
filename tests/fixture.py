@@ -197,6 +197,69 @@ def manager(command):
     return None
 
 samples=0
+monitor_lock=threading.Lock()
+monitor_next_id=0
+monitor_requests=[]
+monitor_active=0
+monitor_peak=0
+monitor_cancelled=0
+monitor_delay=.20
+monitor_exited=set()
+monitor_faults={}
+
+def monitor_reply(server,channel,part):
+    global monitor_active,monitor_peak,monitor_cancelled
+    with monitor_lock:
+        monitor_requests.append({'target':server.monitor_id,'part':part,'at':time.monotonic()})
+        monitor_active+=1
+        monitor_peak=max(monitor_peak,monitor_active)
+        delay=monitor_delay
+        fault=monitor_faults.get(server.monitor_id,'')
+        exited=server.monitor_id in monitor_exited
+        if part=='base':
+            server.monitor_samples+=1
+        n=server.monitor_samples
+    try:
+        until=time.monotonic()+(12 if fault=='stall' else delay)
+        while time.monotonic()<until and not channel.closed:
+            time.sleep(.03)
+        if channel.closed:
+            with monitor_lock:monitor_cancelled+=1
+            return
+        i=server.monitor_id
+        if part=='base':
+            if fault=='invalid':
+                data=b'TIDETERM_MONITOR_BASE\t1\ncpu\t1\t5\t4\nend\n'
+            elif fault=='oversized':
+                data=b'TIDETERM_MONITOR_BASE\t1\n'+b'x'*100000
+            else:
+                data=(
+                    f'TIDETERM_MONITOR_BASE\t1\ncpu\t{n*100}\t{n*75}\t4\n'
+                    f'mem\t1000\t{min(900,i*200)}\nswap\t200\t50\n'
+                    f'load\t{i}.25\t0.5\t0.2\t2\t80\nuptime\t{1000+n*5}\n'
+                    f'kernel\t6.1.0-fixture\nos\tFixture Linux {i}\n'
+                    f'net\teth0\t{n*8192}\t{n*2048}\nsection\tnet\tok\n'
+                    f'io\tsda\t{n*32}\t{n*16}\nsection\tio\tok\n'
+                    f'partition\t/dev/sda1\t1000\t600\t400\t/\n'
+                    f'partition\t/dev/sdb1\t2000\t400\t1600\t/data\nsection\tpartitions\tok\nend\n'
+                ).encode()
+        else:
+            cid=format(i,'064x')
+            container='exited' if exited else 'running'
+            service='failed' if exited else 'active'
+            sub='dead' if exited else 'running'
+            data=(
+                f'TIDETERM_MONITOR_DETAILS\t1\nprocess\t{100+i}\ttest\tR\t14.5\t3.2\t4096\tworker-{i}\n'
+                f'process\t{200+i}\ttest\tS\t1.0\t10.0\t8192\tcache-{i}\nsection\tprocesses\tok\n'
+                f'port\ttcp\tLISTEN\t127.0.0.1:{8000+i}\nsection\tports\tok\n'
+                f'container\t{cid}\tcontainer-{i}\t{container}\tfixture:1\t{container}\nsection\tcontainers\tok\n'
+                + (f'container_stat\t{cid}\t12.5%\t10MiB / 100MiB\t10%\t1kB / 2kB\t3kB / 4kB\t2\n' if not exited else '')
+                + f'section\tcontainerStats\tok\nservice\torders-{i}.service\tloaded\t{service}\t{sub}\tFixture orders\nsection\tservices\tok\nend\n'
+            ).encode()
+    finally:
+        with monitor_lock:monitor_active-=1
+    respond(channel,data)
+
 hint_requests=[]
 deny_hints=False
 hint_delay=0
@@ -206,6 +269,12 @@ def delayed_hint(channel,results,delay):
     if not channel.closed:respond(channel,results)
 class Server(paramiko.ServerInterface):
     def check_channel_exec_request(self, channel, command):
+        if command.startswith(b"/bin/sh -c '") and b"TIDETERM_MONITOR_BASE" in command:
+            threading.Thread(target=monitor_reply,args=(self,channel,'base'),daemon=True).start()
+            return True
+        if command.startswith(b"/bin/sh -c '") and b"TIDETERM_MONITOR_DETAILS" in command:
+            threading.Thread(target=monitor_reply,args=(self,channel,'details'),daemon=True).start()
+            return True
         if command==b'sh -se':
             threading.Thread(target=deployment,args=(channel,),daemon=True).start()
             return True
@@ -239,9 +308,14 @@ class Server(paramiko.ServerInterface):
         threading.Thread(target=send_sample,daemon=True).start()
         return True
     def __init__(self):
+        global monitor_next_id
         self.direct={}
         self.opened = threading.Event()
         self.auth = ''
+        self.monitor_samples=0
+        with monitor_lock:
+            monitor_next_id+=1
+            self.monitor_id=monitor_next_id
     def check_global_request(self, kind, msg):
         global probes
         if kind=='keepalive@openssh.com':
@@ -442,6 +516,17 @@ for line in sys.stdin:
         emit({'read':read_offsets,'write':write_offsets})
         continue
     if cmd=='noMonitor':monitor_supported=False
+    if cmd=='monitorStats':
+        with monitor_lock:
+            emit({'requests':list(monitor_requests),'active':monitor_active,'peak':monitor_peak,'cancelled':monitor_cancelled,'auth':len(requests)})
+        continue
+    if cmd.startswith('monitorExit '):
+        with monitor_lock:monitor_exited.add(int(cmd.split()[1]))
+    if cmd.startswith('monitorFault '):
+        _,target,fault=cmd.split()
+        with monitor_lock:monitor_faults[int(target)]=fault
+    if cmd.startswith('monitorDelay '):
+        with monitor_lock:monitor_delay=float(cmd.split()[1])
     if cmd.startswith('allow '):allowed=int(cmd.split()[1])
     if cmd=='rotate':host=paramiko.RSAKey.generate(2048)
     if cmd=='rejectNew':reject_new=True

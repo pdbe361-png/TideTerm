@@ -1,6 +1,6 @@
 // Run only the application from the unique installer QA directory.
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { desktop, output, tasks } from './desktop.mjs'
@@ -13,6 +13,16 @@ const phase = process.env.TIDE_INSTALL_PHASE
 const version = process.env.TIDE_INSTALL_VERSION
 const [major, minor, patch] = version.split('.').map(Number)
 const supportsEnglish = major > 1 || (major === 1 && (minor > 0 || patch >= 3))
+const supportsMonitoring = major > 1 || (major === 1 && minor >= 1)
+const currentVersion = JSON.parse(readFileSync('package.json', 'utf8'))
+  .version.split('.')
+  .map(Number)
+const monitorUpgrade = currentVersion[0] > 1 || (currentVersion[0] === 1 && currentVersion[1] >= 1)
+function checkMonitorPreferences(raw) {
+  const stored = JSON.parse(raw).monitor
+  assert.equal(stored.interval, 15)
+  assert.equal(stored.cpuThreshold, 77)
+}
 const data = join(install, 'TideTerm-data')
 const database = join(data, 'tideterm.db')
 const rows = Array.from({ length: 85 }, (_, i) => ({
@@ -56,6 +66,10 @@ function validateStored() {
         .map((r) => r.body),
       expected,
     )
+    if (phase === 'uninstalled' && monitorUpgrade)
+      checkMonitorPreferences(
+        db.prepare('SELECT body FROM terminal_preferences WHERE id=1').get().body,
+      )
   } finally {
     db.close()
   }
@@ -96,14 +110,44 @@ if (phase === 'uninstalled') {
         count,
       )
       if (phase === 'upgrade') {
+        if (supportsMonitoring) {
+          await click(p, '打开综合监控')
+          const panel = p.locator('.monitor-dashboard')
+          await panel.getByText('采样与告警设置', { exact: true }).click()
+          await panel.getByLabel('基础采样间隔').selectOption('15')
+          await panel.getByLabel('CPU 使用率', { exact: true }).fill('77')
+          await panel.getByRole('button', { name: '保存监控设置' }).click()
+          await panel.getByText('监控设置已保存。').waitFor()
+          assert.equal((await ipc(p, 'monitor_status')).run, null)
+          await click(p, '关闭运维中心')
+          checkMonitorPreferences(await ipc(p, 'terminal_preferences'))
+        }
         await click(p, '终端设置')
         await p.getByLabel('界面语言').selectOption('en-US')
         await click(p, '保存设置')
         await p.getByRole('button', { name: 'New SSH connection' }).waitFor()
         assert.equal(await ipc(p, 'ui_language'), 'en-US')
       }
-      if (phase === 'rollback' || phase === 'reupgrade')
-        assert.equal(JSON.parse(await ipc(p, 'terminal_preferences')).uiLanguage, 'en-US')
+      if (phase === 'rollback' || phase === 'reupgrade') {
+        const stored = await ipc(p, 'terminal_preferences')
+        assert.equal(JSON.parse(stored).uiLanguage, 'en-US')
+        if (monitorUpgrade) checkMonitorPreferences(stored)
+        if (phase === 'reupgrade' && supportsMonitoring) {
+          assert.equal((await ipc(p, 'monitor_status')).run, null)
+          await click(p, 'Open monitoring overview')
+          const panel = p.locator('.monitor-dashboard')
+          await panel.getByText('Sampling and alert settings', { exact: true }).click()
+          assert.equal(await panel.getByLabel('Resource sample interval').inputValue(), '15')
+          assert.equal(
+            await panel.getByLabel('CPU utilization', { exact: true }).inputValue(),
+            '77',
+          )
+          await click(p, 'Close operations center')
+          console.log(
+            'T196 monitoring settings preserved across Windows upgrade and rollback, sampling inactive',
+          )
+        }
+      }
       console.log(
         'T180 installed release',
         version,
