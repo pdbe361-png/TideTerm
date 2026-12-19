@@ -4,13 +4,13 @@ TideTerm 是面向 Windows 的桌面 SSH 客户端。它提供多会话终端、
 
 TideTerm is a desktop SSH client for Windows with multi-session terminals, command suggestions, file transfers, and operations tooling.
 
-当前源码版本为 **1.1.3**。本版采用紧凑且随编号位数扩展的时间行号栏，加入普通 SSH 命令语法高亮及本地和远程文件类型图标。JSON 自动着色与格式化、命令输出折叠、文件隐藏项记忆、本机编辑器、工作区恢复、综合监控、在线更新和已签名历史版本回退继续可用。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
+当前源码版本为 **1.1.4**。启动时默认检查发布版本，在左上角当前版本旁显示醒目的新版本按钮，点击直接查询在线更新并显示下载入口。运维中心各页面统一使用响应式窗口尺寸。本版包含紧凑时间行号栏、Shell 命令语法高亮、文件类型图标、JSON 自动着色与格式化、命令输出折叠、文件隐藏项记忆、本机编辑器、工作区恢复和综合监控。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
 
 ## 功能
 
 - SSH 密码、私钥、键盘交互及 Windows OpenSSH Agent 认证，主机指纹管理、跳板连接和本机端口转发。
 - 会话多选、批量普通或只读连接、分组与收藏、标签右键批量关闭、离线 Enter 重连、拖动排序、分屏、独立窗口和工作区恢复。
-- Windows 托盘、可配置全局唤起热键、中英文界面、界面主题与缩放、窗口位置记忆、可选启动版本提醒、快捷命令和历史提示。
+- Windows 托盘、可配置全局唤起热键、中英文界面、界面主题与缩放、窗口位置记忆、默认开启的启动版本提醒、快捷命令和历史提示。
 - SFTP 文件浏览、上传下载、双栏管理、远程文本编辑、VS Code 和其他本机编辑器、文件搜索、目录同步与断点续传，支持文件类型图标、单击选中、双击编辑和文件布局记忆。
 - 自动重连、输入及网络延迟诊断、可选预测回显和分批输出渲染。
 - JSON 语法与日志级别着色、Shell 命令语法高亮、紧凑终端输出时间和逻辑行号、可折叠命令输出视图，支持简洁日志、缩进文本和原文复制。
@@ -34,7 +34,7 @@ npm run desktop
 ./run.ps1 package
 ```
 
-产物保存在 `artifacts/1.1.3/`，包括 NSIS 安装包、便携 ZIP、SHA-256 校验清单、版本绑定的签名与 `latest.json`。GitHub Actions 在推送对应版本标签后构建、测试和验证 Release 草稿，并发布验证通过的五项资产。
+产物保存在 `artifacts/1.1.4/`，包括 NSIS 安装包、便携 ZIP、SHA-256 校验清单、版本绑定的签名与 `latest.json`。GitHub Actions 在推送对应版本标签后构建、测试和验证 Release 草稿，并发布验证通过的五项资产。
 
 如当前 Windows 用户具有受信任的代码签名证书及私钥，可设置环境变量 `TIDETERM_SIGN_THUMBPRINT` 和 `TIDETERM_SIGN_TIMESTAMP`，分别提供证书指纹及 RFC 3161 时间戳服务，再构建签名包。
 
@@ -49,6 +49,8 @@ npm run desktop
 在运维中心 → 配置与版本 → 安装与版本管理中选择本地安装包或历史归档。校验可信发布渠道的 SHA-256 后，可确认安装、升级、重装或回退；已安装程序可进入 Windows 卸载流程。
 
 在运维中心 → 配置与版本 → 在线更新与回退中检查新版、查询历史 Release、下载安装包或取消下载。验证签名和目标版本通过后，确认安装及关闭会话。1.0.5 起支持应用内在线更新。
+
+1.1.4 起默认检查启动更新，发现新版本时左上角显示更新按钮。点击按钮即可查看在线版本说明并下载，侧栏收起时使用顶部工具栏入口。终端设置 → 桌面功能中的“启动时检查发布版本”可关闭或再次开启。
 
 ### 外部编辑与工作区记忆
 
@@ -84,6 +86,7 @@ python -m pip install -r tests/requirements.txt
 ./run.ps1 phase111-test
 ./run.ps1 phase112-test
 ./run.ps1 phase113-test
+./run.ps1 phase114-test
 ```
 
 原生集成测试需要 Microsoft Edge WebView2 和 Python，使用临时数据目录、合成会话及本机回环 SSH 服务。`tests/verify-package.ps1` 可核对安装包、ZIP、版本、更新清单及校验值。在线更新专项需要上一版归档及 Tauri NSIS 编译工具，测试使用临时签名密钥和本机发布服务。执行 `./tests/verify-install.ps1 -PreviousVersion 1.1.0` 可进行独立 QA 安装、升级、回退和卸载测试，`./tests/verify-maintenance-launch.ps1` 使用 Release 应用及隔离 NSIS 测试程序核验真实的退出交接。已安装 VS Code 时，还可执行 `node tests/verify-external-editor-release.mjs` 验证实际外部编辑器调用。

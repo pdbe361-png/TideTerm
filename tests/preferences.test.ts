@@ -5,9 +5,10 @@ import { actionFor, defaultsForKeys, readKeys } from '../src/terminal/shortcuts'
 describe('terminal preferences', () => {
   it('keeps the old defaults when there is no record', () => {
     expect(parsePreferences(null)).toEqual(defaults())
+    expect(parsePreferences(null).checkUpdatesOnStart).toBe(true)
     expect(terminalOptions(defaults()).scrollback).toBe(5000)
   })
-  it('validates persisted desktop integration options and defaults old records to opt-in', () => {
+  it('validates desktop options and applies the enabled default to old update preferences', () => {
     const enabled = parsePreferences(
       JSON.stringify({
         trayEnabled: true,
@@ -27,7 +28,19 @@ describe('terminal preferences', () => {
     )
     expect(invalid.trayEnabled).toBe(false)
     expect(invalid.wakeShortcut).toBe('')
-    expect(invalid.checkUpdatesOnStart).toBe(false)
+    expect(invalid.checkUpdatesOnStart).toBe(true)
+    const legacy = parsePreferences(JSON.stringify({ checkUpdatesOnStart: false, opacity: 65 }))
+    expect(legacy.checkUpdatesOnStart).toBe(true)
+    expect(legacy.opacity).toBe(65)
+  })
+  it('keeps a saved update opt-out and the new default during later settings round trips', () => {
+    expect(parsePreferences(JSON.stringify(defaults())).checkUpdatesOnStart).toBe(true)
+    const optedOut = { ...defaults(), checkUpdatesOnStart: false }
+    const restored = parsePreferences(JSON.stringify(optedOut))
+    expect(restored).toEqual(optedOut)
+    expect(parsePreferences(JSON.stringify({ ...restored, zoom: 125 })).checkUpdatesOnStart).toBe(
+      false,
+    )
   })
   it('does not pass arbitrary strings or unsupported limits to the terminal', () => {
     const config = parsePreferences(

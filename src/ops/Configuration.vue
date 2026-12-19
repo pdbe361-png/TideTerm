@@ -117,6 +117,7 @@ function releases() {
     <OnlineUpdates
       :portable="info.portable"
       :disabled="maintenanceBusy"
+      :auto-check="!!releaseVersion"
       @execute="emit('execute', $event)"
       @lock="onlineBusy = $event"
     />

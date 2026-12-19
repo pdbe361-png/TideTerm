@@ -176,6 +176,7 @@ export type Preferences = {
   trayEnabled: boolean
   wakeShortcut: string
   checkUpdatesOnStart: boolean
+  updateCheckPreferenceVersion: 1
   rememberWindowPlacement: boolean
   restoreLastTabs: boolean
   customTheme: boolean
@@ -236,7 +237,8 @@ export function defaults(): Preferences {
     clipboardExpiry: 0,
     trayEnabled: false,
     wakeShortcut: '',
-    checkUpdatesOnStart: false,
+    checkUpdatesOnStart: true,
+    updateCheckPreferenceVersion: 1,
     rememberWindowPlacement: true,
     restoreLastTabs: false,
     customTheme: false,
@@ -302,7 +304,10 @@ export function parsePreferences(raw: string | null): Preferences {
   if ([0, 30, 60, 120, 300].includes(v.clipboardExpiry)) next.clipboardExpiry = v.clipboardExpiry
   if (typeof v.trayEnabled === 'boolean') next.trayEnabled = v.trayEnabled
   if (validWakeShortcut(v.wakeShortcut)) next.wakeShortcut = v.wakeShortcut
-  if (typeof v.checkUpdatesOnStart === 'boolean') next.checkUpdatesOnStart = v.checkUpdatesOnStart
+  // Older full settings records stored the former default of false. Apply the
+  // new default once, and preserve choices saved with the new preference version.
+  if (v.updateCheckPreferenceVersion === 1 && typeof v.checkUpdatesOnStart === 'boolean')
+    next.checkUpdatesOnStart = v.checkUpdatesOnStart
   if (typeof v.rememberWindowPlacement === 'boolean')
     next.rememberWindowPlacement = v.rememberWindowPlacement
   if (typeof v.restoreLastTabs === 'boolean') next.restoreLastTabs = v.restoreLastTabs

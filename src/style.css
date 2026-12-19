@@ -97,12 +97,60 @@ svg {
   min-height: 0;
 }
 .brand {
-  font-size: 19px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 18px;
   color: light-dark(#225b83, #f4f7fb);
   font-weight: 660;
   letter-spacing: -0.5px;
   height: 68px;
   flex-shrink: 0;
+}
+.brand-main {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: center;
+  gap: 2px 4px;
+  min-width: 0;
+}
+.brand-name,
+.brand-release {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.brand-name {
+  gap: 4px;
+}
+.brand-release {
+  gap: 4px;
+}
+.brand-version {
+  color: var(--soft);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+.brand-update {
+  min-height: 22px;
+  padding: 1px 4px;
+  border-radius: 5px;
+  background: var(--primary-bg);
+  color: #102523;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+.brand-update:hover {
+  background: #8df0d4;
+}
+.brand .brand-lock {
+  width: 22px;
 }
 .primary {
   border-radius: 7px;

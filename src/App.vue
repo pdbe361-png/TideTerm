@@ -1973,13 +1973,28 @@ void Promise.all([
       F11
     </button>
     <aside v-show="side" class="sidebar">
-      <div class="brand flex items-center gap-2.5">
-        <img src="../src-tauri/icons/mark.svg" width="30" height="30" alt="" />
-        TideTerm
-        <small class="text-xs font-normal text-slate-400">1.1.3</small>
+      <div class="brand">
+        <div class="brand-main">
+          <span class="brand-name">
+            <img src="../src-tauri/icons/mark.svg" width="24" height="24" alt="" />
+            TideTerm
+          </span>
+          <span class="brand-release">
+            <small class="brand-version">1.1.4</small>
+            <button
+              v-if="releaseAvailable"
+              class="brand-update"
+              :title="uiText('可用新版本 ') + releaseAvailable"
+              :aria-label="uiText('可用新版本 ') + releaseAvailable"
+              @click="openReleaseCenter"
+            >
+              {{ uiText('新版本') }}
+            </button>
+          </span>
+        </div>
         <button
           v-if="securityStatus?.enabled"
-          class="icon ml-auto"
+          class="icon brand-lock"
           :aria-label="uiText('锁定应用')"
           :title="uiText('锁定应用')"
           @click="lockApplication().catch(() => toast('无法锁定应用'))"
@@ -2416,7 +2431,7 @@ void Promise.all([
           <Minimize2 />
         </button>
         <button
-          v-if="releaseAvailable"
+          v-if="releaseAvailable && !side"
           class="icon on"
           :title="uiText('可用新版本 ') + releaseAvailable"
           :aria-label="uiText('可用新版本 ') + releaseAvailable"

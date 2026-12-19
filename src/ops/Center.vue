@@ -97,7 +97,6 @@ function choose(index: number) {
   <dialog
     ref="dialog"
     class="ops-center veil"
-    :class="{ 'monitor-wide': view.component === Dashboard }"
     :aria-label="uiText('运维中心')"
     @cancel.prevent="close"
   >

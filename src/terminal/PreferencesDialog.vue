@@ -844,11 +844,7 @@ onMounted(() => box.value?.showModal())
             <input type="checkbox" v-model="draft.checkUpdatesOnStart" />
           </label>
           <p>
-            {{
-              uiText(
-                '开启后查询 TideTerm 的公开发布版本。有新版本时在工具栏提示，可进入版本说明和文件校验。',
-              )
-            }}
+            {{ uiText('默认开启。检测到新版本时在左上角版本号旁提示，点击即可查看并下载更新。') }}
           </p>
         </section>
       </div>

@@ -58,14 +58,33 @@ await desktop(
         value,
       )
     }
+    const checkCenterSize = async (capture = false) => {
+      await click(p, '运维中心')
+      const center = p.locator('.ops-center')
+      await center.waitFor()
+      const original = await visibleRect(center)
+      if (capture) await p.screenshot({ path: 'test-results/phase114-ops-project.png' })
+      for (const name of ['综合监控', '批量操作', '配置与版本', '项目管理']) {
+        await center.getByRole('button', { name, exact: true }).click()
+        await center.locator('.op-detail > header h2').filter({ hasText: name }).waitFor()
+        const current = await visibleRect(center)
+        for (const key of ['x', 'y', 'width', 'height'])
+          assert.ok(Math.abs(current[key] - original[key]) < 1, `${name} ${key} changed`)
+        if (capture && name === '综合监控')
+          await p.screenshot({ path: 'test-results/phase114-ops-monitor.png' })
+      }
+      await click(p, '关闭运维中心')
+    }
     try {
       await metrics(1220, 780, 1)
       const wide = await p.locator('.terminal-host:visible').boundingBox()
+      await checkCenterSize(true)
       await metrics(820, 530, 1.25)
       const compact = await p.locator('.terminal-host:visible').boundingBox()
       assert.ok(compact.width < wide.width)
       await zoom(125)
       await metrics(900, 600, 1.5)
+      await checkCenterSize()
       await click(p, '终端设置')
       await visibleRect(p.locator('.preferences'))
       await click(p, '桌面功能')
@@ -115,7 +134,7 @@ await desktop(
       await tasks(p, 1)
       assert.equal((await ipc(p, 'profiles')).length, 5)
       console.log(
-        'T175 WebView2 device scales 100/125/150/200%, 820x530 narrow viewport, interface zoom 125/150%, settings, Library/context menus and terminal input OK',
+        'T175/T215 WebView2 device scales 100/125/150/200%, narrow viewport, interface zoom 125/150%, consistent operations center, settings, Library/context menus and terminal input OK',
       )
     } finally {
       await cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {})

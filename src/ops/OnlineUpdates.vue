@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { CloudDownload, History, ShieldCheck } from 'lucide-vue-next'
 import { uiText, uiMessage } from '../i18n'
@@ -25,7 +25,7 @@ type Preview = MaintenanceRequest & {
   canLaunch: boolean
 }
 
-const props = defineProps<{ disabled?: boolean; portable?: boolean }>()
+const props = defineProps<{ disabled?: boolean; portable?: boolean; autoCheck?: boolean }>()
 const emit = defineEmits<{ execute: [plan: MaintenanceRequest]; lock: [busy: boolean] }>()
 const check = ref<Check>()
 const history = ref<HistoryPage>()
@@ -99,9 +99,17 @@ function checkLatest() {
   void perform(async () => {
     check.value = undefined
     preview.value = undefined
-    check.value = await invoke<Check>('online_check')
+    status.value = '正在检查在线更新…'
+    try {
+      check.value = await invoke<Check>('online_check')
+    } finally {
+      status.value = ''
+    }
   })
 }
+onMounted(() => {
+  if (props.autoCheck) checkLatest()
+})
 
 function loadHistory(append = false) {
   void perform(async () => {

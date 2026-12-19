@@ -15,7 +15,7 @@ import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { desktop, output, tasks } from './desktop.mjs'
 import { fixture, login } from './fixture.mjs'
-import { center, click, ipc } from './ops.mjs'
+import { click, ipc } from './ops.mjs'
 
 const current = JSON.parse(readFileSync('package.json', 'utf8')).version
 const pieces = current.split('.').map(Number)
@@ -205,6 +205,7 @@ await new Promise((done) => server.listen(0, '127.0.0.1', done))
 base = 'http://127.0.0.1:' + server.address().port
 function dataDirectory() {
   const directory = mkdtempSync(join(tmpdir(), 'TideTerm-online-data-'))
+  writeFileSync(join(directory, 'release-fixture.json'), JSON.stringify({ tag_name: 'v' + next }))
   writeFileSync(
     join(directory, 'online-source.json'),
     JSON.stringify({
@@ -243,8 +244,14 @@ try {
     await desktop(
       async function onlineUpgrade(p, root, app, stopping) {
         await login(p, env, 'password', true, false, true, 'Online fixture SSH')
-        await center(p, '配置与版本')
+        await p
+          .locator('.brand')
+          .getByRole('button', { name: '可用新版本 ' + next, exact: true })
+          .click()
         await panel(p).getByRole('heading', { name: '在线更新与回退' }).waitFor()
+        await button(p, '下载新版 ' + next).waitFor()
+        assert.equal(downloads, 0, 'opening an update notice should only check the release')
+        console.log('T214 update badge loads the signed-release download action directly')
         const check = button(p, '检查在线更新')
         mode = 'missing'
         await check.click()
