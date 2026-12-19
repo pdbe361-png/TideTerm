@@ -185,8 +185,19 @@ pub struct LocalCopy {
     _lock: std::fs::File,
     key: String,
     dir: tempfile::TempDir,
+    name: String,
     remote: String,
     stamp: String,
+}
+impl LocalCopy {
+    async fn cleanup(self, db: &crate::storage::Storage) -> Result<()> {
+        let Self {
+            _lock, key, dir, ..
+        } = self;
+        drop(_lock);
+        dir.close().map_err(|_| "local")?;
+        crate::drafts::remove(db, &key).await
+    }
 }
 #[derive(Serialize)]
 pub struct External {
@@ -201,6 +212,7 @@ pub async fn external_text(
     path: String,
     stamp: String,
     action: String,
+    editor: Option<crate::local_editor::Choice>,
 ) -> Result<External> {
     let files = s.files(&id)?;
     if action == "discard" {
@@ -210,9 +222,7 @@ pub async fn external_text(
             .is_some_and(|v| v.remote == path && v.stamp == stamp)
         {
             if let Some(copy) = edit.take() {
-                let key = copy.key.clone();
-                drop(copy);
-                crate::drafts::remove(&db, &key).await?
+                copy.cleanup(&db).await?
             }
         }
         return Ok(External {
@@ -234,29 +244,37 @@ pub async fn external_text(
                 if edit.is_some() {
                     return Err("busy".into());
                 }
+                let choice = editor.unwrap_or_default();
+                let program = choice.resolve()?;
                 let scope = crate::file_state::scope(&files, &db).await?;
-                let (lock, dir, key) = crate::drafts::register(&db, &scope, &path, &stamp).await?;
-                let file = dir.path().join("draft.txt");
-                tokio::fs::write(&file, doc.text.as_bytes())
-                    .await
-                    .map_err(|_| "local")?;
-                if !(cfg!(debug_assertions) && std::env::var_os("TIDETERM_TEST_DIR").is_some()) {
-                    let editor =
-                        std::path::PathBuf::from(std::env::var_os("SystemRoot").ok_or("local")?)
-                            .join("System32")
-                            .join("notepad.exe");
-                    std::process::Command::new(editor)
-                        .arg(&file)
-                        .spawn()
-                        .map_err(|_| "local")?;
-                }
-                *edit = Some(LocalCopy {
+                let name = crate::local_editor::copy_name(&path);
+                let (lock, dir, key) =
+                    crate::drafts::register(&db, &scope, &path, &stamp, &name).await?;
+                let file = dir.path().join(&name);
+                let copy = LocalCopy {
                     _lock: lock,
                     key,
                     dir,
+                    name,
                     remote: path,
                     stamp,
-                });
+                };
+                let opened = async {
+                    tokio::fs::write(&file, doc.text.as_bytes())
+                        .await
+                        .map_err(|_| "local")?;
+                    if !(cfg!(debug_assertions) && std::env::var_os("TIDETERM_TEST_DIR").is_some())
+                    {
+                        choice.launch(&program, &file)?;
+                    }
+                    Ok::<_, String>(())
+                }
+                .await;
+                if let Err(reason) = opened {
+                    let _ = copy.cleanup(&db).await;
+                    return Err(reason);
+                }
+                *edit = Some(copy);
                 Ok(External {
                     path: file.to_string_lossy().into_owned(),
                     text: None,
@@ -267,7 +285,7 @@ pub async fn external_text(
                     .as_ref()
                     .filter(|d| d.remote == path && d.stamp == stamp)
                     .ok_or("changed")?;
-                let file = copy.dir.path().join("draft.txt");
+                let file = copy.dir.path().join(&copy.name);
                 let meta = tokio::fs::symlink_metadata(&file)
                     .await
                     .map_err(|_| "local")?;

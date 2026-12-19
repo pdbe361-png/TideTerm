@@ -12,7 +12,10 @@ await filesTest(async ({ p, start, local, remote, press }) => {
   await p.getByText('128 KiB/s', { exact: true }).waitFor()
   await press('关闭传输中心')
   const send = async (name) => {
-    await p.locator('.directory.local').getByTitle(name, { exact: true }).click()
+    await p
+      .locator('.directory.local')
+      .getByRole('button', { name: '上传 ' + name, exact: true })
+      .click()
     await press('开始上传')
     await p.waitForFunction(() => document.querySelector('.files progress')?.value > 0)
   }

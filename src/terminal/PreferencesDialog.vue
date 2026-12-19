@@ -17,6 +17,7 @@ import {
   Monitor,
 } from 'lucide-vue-next'
 import ShortcutEditor from './ShortcutEditor.vue'
+import ExternalEditorSelect from '../files/ExternalEditorSelect.vue'
 import { actionFor, actions } from './shortcuts'
 import {
   defaults,
@@ -53,6 +54,7 @@ const draft = ref<Preferences>({
   customColors: { ...props.model.customColors },
   hiddenToolbar: [...props.model.hiddenToolbar],
   hiddenStatus: [...props.model.hiddenStatus],
+  externalEditor: { ...props.model.externalEditor },
 })
 const size = ref(props.size)
 const theme = computed(() => terminalColors(draft.value))
@@ -684,6 +686,7 @@ onMounted(() => box.value?.showModal())
             <select v-model="draft.remoteFileAction" :aria-label="uiText('远程文件激活操作')">
               <option value="download">{{ uiText('下载预览') }}</option>
               <option value="edit">{{ uiText('打开远程文本编辑') }}</option>
+              <option value="external">{{ uiText('使用本地编辑器打开') }}</option>
               <option value="select">{{ uiText('仅选中') }}</option>
             </select>
           </label>
@@ -694,6 +697,9 @@ onMounted(() => box.value?.showModal())
               <option value="select">{{ uiText('仅选中') }}</option>
             </select>
           </label>
+          <h3>{{ uiText('外部编辑') }}</h3>
+          <ExternalEditorSelect v-model="draft.externalEditor" :disabled="busy" />
+          <p>{{ uiText('本地编辑器保存后，回到 TideTerm 载入修改并确认回传。') }}</p>
           <p>
             {{
               uiText(
@@ -703,6 +709,18 @@ onMounted(() => box.value?.showModal())
           </p>
         </section>
         <section v-else-if="section === 7" class="mouse">
+          <h3>{{ uiText('启动时恢复') }}</h3>
+          <label class="switch">
+            {{ uiText('恢复上次打开的标签') }}
+            <input type="checkbox" v-model="draft.restoreLastTabs" />
+          </label>
+          <p>
+            {{
+              uiText(
+                '记住标签顺序、活动标签、分屏和文件面板。重启后恢复为离线标签，按 Enter 或双击重新连接。',
+              )
+            }}
+          </p>
           <h3>{{ uiText('面板停靠与尺寸') }}</h3>
           <p>
             {{

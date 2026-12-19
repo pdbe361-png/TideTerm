@@ -41,7 +41,7 @@ await filesTest(async ({ p, start, remote, press }) => {
   await p.getByText(/字节 65536.*只读/).waitFor()
   await press('关闭')
   await press('编辑 external.txt')
-  await press('记事本编辑副本')
+  await press('在本地编辑器中打开')
   const path = await p.locator('.work-note code').innerText()
   writeFileSync(path, 'two')
   await press('载入外部修改')
@@ -51,7 +51,7 @@ await filesTest(async ({ p, start, remote, press }) => {
   await press('确认保存')
   await p.getByText('已保存并校验').waitFor()
   assert.equal(readFileSync(txt, 'utf8'), 'two')
-  await press('记事本编辑副本')
+  await press('在本地编辑器中打开')
   const next = await p.locator('.work-note code').innerText()
   assert.equal(existsSync(path), false)
   writeFileSync(next, 'three')
@@ -60,6 +60,7 @@ await filesTest(async ({ p, start, remote, press }) => {
   await p.getByText(/未回传/).waitFor()
   assert.equal(readFileSync(txt, 'utf8'), 'remote edit')
   await press('关闭')
+  await press('放弃修改')
   console.log(
     'T105 UTF-8 cross-block edit, read-only over 16 MiB, external staging, explicit return, stale remote blocked and temp cleanup OK',
   )

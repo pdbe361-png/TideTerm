@@ -34,7 +34,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   file: [entry: Entry]
-  edit: [name: string]
+  edit: [name: string, external?: boolean]
   batch: []
   actions: [name: string, operation?: 'rename' | 'delete' | 'touch' | 'mkdir']
   copy: [path: string]
@@ -95,8 +95,8 @@ function activate(item: Entry) {
       : props.preferences.remoteFileAction
     if (action === 'select') {
       if (props.dual) state.checked = [item.name]
-    } else if (action === 'edit') {
-      if (!props.running) emit('edit', item.name)
+    } else if (action === 'edit' || action === 'external') {
+      if (!props.running) emit('edit', item.name, action === 'external')
     } else emit('file', item)
   }
 }
@@ -133,7 +133,11 @@ const menuItems = computed<MenuEntry[]>(() => {
     if (!props.local) rows.push({ id: 'cd', label: '在终端切换到此目录' })
   } else {
     rows.unshift({ id: 'transfer', label: props.local ? '上传文件' : '下载文件' })
-    if (!props.local) rows.push({ id: 'edit', label: '编辑文本', disabled: props.running })
+    if (!props.local)
+      rows.push(
+        { id: 'edit', label: '编辑文本', disabled: props.running },
+        { id: 'external', label: '使用本地编辑器打开', disabled: props.running },
+      )
   }
   if (props.dual)
     rows.push({ id: 'select', label: state.checked.includes(item.name) ? '取消选择' : '选择此项' })
@@ -195,7 +199,8 @@ function selectAction(id: string) {
     if (id === 'cd' && (!item || item.dir)) emit('cd', path)
     else if (id === 'terminal' && item) emit('terminalPath', path)
     else if (!props.running) {
-      if (id === 'edit' && item && !item.dir) emit('edit', item.name)
+      if ((id === 'edit' || id === 'external') && item && !item.dir)
+        emit('edit', item.name, id === 'external')
       else if ((id === 'rename' || id === 'delete') && item) emit('actions', item.name, id)
       else if (id === 'details' && item) emit('actions', item.name)
       else if ((id === 'touch' || id === 'mkdir') && !item) emit('actions', '', id)

@@ -48,7 +48,7 @@ export function useRecovery(restore: Restore, toast: (s: string) => void) {
   }
   async function check() {
     try {
-      windows.value = await invoke<Previous[]>('pending_windows')
+      windows.value = (await invoke<Previous[]>('pending_windows')) ?? []
     } catch {
       toast('无法读取上次窗口布局')
     }

@@ -44,6 +44,37 @@ pub struct Rule {
 pub fn short(value: &str, max: usize) -> bool {
     !value.trim().is_empty() && value.chars().count() <= max && !value.chars().any(char::is_control)
 }
+pub(crate) fn valid_layout(detail: &Detail, limit: usize) -> bool {
+    let Detail::Layout {
+        tabs,
+        active,
+        split,
+        axis,
+        ratio,
+        secondary,
+    } = detail
+    else {
+        return false;
+    };
+    tabs.len() <= limit
+        && *active < tabs.len()
+        && (25..=75).contains(ratio)
+        && secondary.is_none_or(|n| (25..=75).contains(&n))
+        && matches!(axis.as_str(), "vertical" | "horizontal")
+        && (split.is_empty()
+            || (2..=4).contains(&split.len())
+                && split
+                    .iter()
+                    .enumerate()
+                    .all(|(i, n)| !split[..i].contains(n))
+                && split.contains(active)
+                && split.iter().all(|i| *i < tabs.len()))
+        && tabs.iter().all(|key| {
+            matches!(key.as_str(), "cmd" | "wsl" | "powershell" | "echo")
+                || key.strip_prefix("ssh:").is_some_and(|v| short(v, 128))
+                || key.strip_prefix("ssh-ro:").is_some_and(|v| short(v, 128))
+        })
+}
 impl Item {
     pub fn validate(&self) -> Result {
         if Uuid::parse_str(&self.id).is_err()
@@ -62,33 +93,7 @@ impl Item {
                             && matches!(r.level.as_str(), "错误" | "警告" | "成功")
                     })
             }
-            Detail::Layout {
-                tabs,
-                active,
-                split,
-                axis,
-                ratio,
-                secondary,
-            } => {
-                tabs.len() <= 256
-                    && *active < tabs.len()
-                    && (25..=75).contains(ratio)
-                    && secondary.is_none_or(|n| (25..=75).contains(&n))
-                    && matches!(axis.as_str(), "vertical" | "horizontal")
-                    && (split.is_empty()
-                        || (2..=4).contains(&split.len())
-                            && split
-                                .iter()
-                                .enumerate()
-                                .all(|(i, n)| !split[..i].contains(n))
-                            && split.contains(active)
-                            && split.iter().all(|i| *i < tabs.len()))
-                    && tabs.iter().all(|key| {
-                        matches!(key.as_str(), "cmd" | "wsl" | "powershell" | "echo")
-                            || key.strip_prefix("ssh:").is_some_and(|v| short(v, 128))
-                            || key.strip_prefix("ssh-ro:").is_some_and(|v| short(v, 128))
-                    })
-            }
+            Detail::Layout { .. } => valid_layout(&self.detail, 256),
             Detail::Script { body } => {
                 !body.trim().is_empty()
                     && body.chars().count() <= 32768

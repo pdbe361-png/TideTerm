@@ -9,12 +9,16 @@ export type WorkspaceState = {
   history: DockState
   snippets: DockState
   files: DockState
+  filesDual: boolean
+  filesLocalDirectory: string
 }
 export type WorkspaceChange =
   | { op: 'group'; path: string; collapsed: boolean }
   | { op: 'quick'; section: QuickSection; collapsed: boolean }
   | { op: 'sidebar'; width: number }
   | ({ op: 'dock'; panel: PanelName } & Partial<DockState>)
+  | { op: 'fileMode'; dual: boolean }
+  | { op: 'localDirectory'; path: string }
   | { op: 'resetLayout' }
 
 export const defaultWorkspace = (): WorkspaceState => ({
@@ -24,6 +28,8 @@ export const defaultWorkspace = (): WorkspaceState => ({
   history: { side: 'dialog', width: 405, height: 280, open: false },
   snippets: { side: 'dialog', width: 350, height: 245, open: false },
   files: { side: 'right', width: 330, height: 270, open: false },
+  filesDual: false,
+  filesLocalDirectory: '',
 })
 const integer = (value: unknown, min: number, max: number, fallback: number) =>
   typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
@@ -35,6 +41,13 @@ const sides: DockSide[] = ['dialog', 'left', 'right', 'bottom']
 export function readWorkspace(raw: unknown): WorkspaceState {
   const v = object(raw)
   const next = defaultWorkspace()
+  next.filesDual = v.filesDual === true
+  if (
+    typeof v.filesLocalDirectory === 'string' &&
+    v.filesLocalDirectory.length <= 4096 &&
+    !/[\x00-\x1f\x7f]/.test(v.filesLocalDirectory)
+  )
+    next.filesLocalDirectory = v.filesLocalDirectory
   if (Array.isArray(v.closedGroups))
     next.closedGroups = [
       ...new Set(
@@ -70,6 +83,8 @@ export function changeWorkspace(current: WorkspaceState, change: WorkspaceChange
   else if (change.op === 'quick')
     next.closedQuick = toggle(next.closedQuick, change.section, change.collapsed)
   else if (change.op === 'sidebar') next.sidebarWidth = change.width
+  else if (change.op === 'fileMode') next.filesDual = change.dual
+  else if (change.op === 'localDirectory') next.filesLocalDirectory = change.path
   else if (change.op === 'dock') {
     const { op, panel, ...patch } = change
     next[panel] = { ...next[panel], ...patch }
@@ -79,6 +94,7 @@ export function changeWorkspace(current: WorkspaceState, change: WorkspaceChange
     next.history = defaults.history
     next.snippets = defaults.snippets
     next.files = defaults.files
+    next.filesDual = defaults.filesDual
   }
   return readWorkspace(next)
 }

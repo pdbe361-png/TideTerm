@@ -99,7 +99,14 @@ pub async fn init(db: &sqlx::SqlitePool) -> sqlx::Result<()> {
 }
 
 async fn read(store: &Storage) -> Result<Policy> {
-    type LockRecord = (i64, u16, Option<Vec<u8>>, Option<Vec<u8>>, Option<Vec<u8>>, Option<Vec<u8>>);
+    type LockRecord = (
+        i64,
+        u16,
+        Option<Vec<u8>>,
+        Option<Vec<u8>>,
+        Option<Vec<u8>>,
+        Option<Vec<u8>>,
+    );
     let (revision, idle, salt, verifier, hello_fingerprint, hello_binding): LockRecord =
         sqlx::query_as("SELECT l.revision,l.idle,l.salt,l.verifier,h.fingerprint,h.binding FROM application_lock l LEFT JOIN application_hello h ON h.id=l.id WHERE l.id=1")
             .fetch_one(&store.db)
@@ -356,7 +363,10 @@ pub async fn security_configure(
         sqlx::query("INSERT INTO application_hello(id,fingerprint,binding) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET fingerprint=excluded.fingerprint,binding=excluded.binding")
             .bind(fingerprint.to_vec()).bind(binding).execute(&mut *transaction).await.map_err(|_|"storage")?;
     } else {
-        sqlx::query("DELETE FROM application_hello WHERE id=1").execute(&mut *transaction).await.map_err(|_|"storage")?;
+        sqlx::query("DELETE FROM application_hello WHERE id=1")
+            .execute(&mut *transaction)
+            .await
+            .map_err(|_| "storage")?;
     }
     transaction.commit().await.map_err(|_| "storage")?;
     let updated = read(&s).await?;
@@ -393,6 +403,7 @@ pub fn allowed_while_locked(command: &str) -> bool {
             | "monitor_stop"
             | "shutdown_sessions"
             | "checkpoint_window"
+            | "remember_window_layout"
     )
 }
 

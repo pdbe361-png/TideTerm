@@ -5,14 +5,22 @@ use crate::{
     storage::Storage,
 };
 use serde::{Deserialize, Serialize};
-use std::{fs, path::Path};
+use std::{fs, io::Read, path::Path};
 use tauri::State;
 
 #[derive(Serialize, Deserialize)]
 struct Draft {
     folder: String,
+    #[serde(default = "legacy_name")]
+    file: String,
     stamp: String,
     text: Option<String>,
+}
+
+const LEGACY_PREFIX: &str = "TideTerm-edit-";
+const EXTERNAL_PREFIX: &str = "TideTerm-local-edit-";
+fn legacy_name() -> String {
+    "draft.txt".into()
 }
 
 fn key(scope: &str, path: &str) -> String {
@@ -48,14 +56,23 @@ pub async fn register(
     scope: &str,
     path: &str,
     stamp: &str,
+    name: &str,
 ) -> Result<(fs::File, tempfile::TempDir, String)> {
+    if !crate::local_editor::valid_copy_name(name) {
+        return Err("unsafe".into());
+    }
     let root = &db.editor_root;
     fs::create_dir_all(root).map_err(|_| "local")?;
     if !ordinary(root, true) {
         return Err("local".into());
     }
+    // Older releases keep unfamiliar registrations for recovery by a newer release.
     let dir = tempfile::Builder::new()
-        .prefix("TideTerm-edit-")
+        .prefix(if name == "draft.txt" {
+            LEGACY_PREFIX
+        } else {
+            EXTERNAL_PREFIX
+        })
         .tempdir_in(root)
         .map_err(|_| "local")?;
     let lock = lease(dir.path())?;
@@ -67,6 +84,7 @@ pub async fn register(
             .ok_or("local")?
             .to_string_lossy()
             .into_owned(),
+        file: name.into(),
         stamp: stamp.into(),
         text: None,
     };
@@ -93,49 +111,55 @@ async fn recover(db: &Storage, k: &str, body: &[u8]) -> Result {
     if draft.folder.is_empty() {
         return Ok(());
     }
-    if !draft.folder.starts_with("TideTerm-edit-") || !crate::plan::safe_name(&draft.folder) {
-        return Err("unsafe".into());
-    }
-    let dir = db.editor_root.join(&draft.folder);
-    if !dir.try_exists().map_err(|_| "local")? {
-        if draft.text.is_none() {
-            return remove(db, k).await;
-        }
-        return Ok(());
-    }
-    if !ordinary(&db.editor_root, true)
-        || !ordinary(&dir, true)
-        || !ordinary(&dir.join("active"), false)
+    if !(draft.folder.starts_with(EXTERNAL_PREFIX)
+        || (draft.folder.starts_with(LEGACY_PREFIX) && draft.file == "draft.txt"))
+        || !crate::plan::safe_name(&draft.folder)
+        || !crate::local_editor::valid_copy_name(&draft.file)
     {
         return Err("unsafe".into());
     }
-    let lock = lease(&dir)?;
-    let file = dir.join("draft.txt");
-    if file.try_exists().map_err(|_| "local")? {
-        if !ordinary(&file, false) || fs::metadata(&file).map_err(|_| "local")?.len() > 1048576 {
-            return Err("local".into());
+    let dir = db.editor_root.join(&draft.folder);
+    if dir.try_exists().map_err(|_| "local")? {
+        if !ordinary(&db.editor_root, true)
+            || !ordinary(&dir, true)
+            || !ordinary(&dir.join("active"), false)
+        {
+            return Err("unsafe".into());
         }
-        let text = fs::read_to_string(&file).map_err(|_| "binary")?;
-        if text.contains('\0') {
-            return Err("binary".into());
+        let lock = lease(&dir)?;
+        let file = dir.join(&draft.file);
+        if file.try_exists().map_err(|_| "local")? {
+            if !ordinary(&file, false) || fs::metadata(&file).map_err(|_| "local")?.len() > 1048576
+            {
+                return Err("local".into());
+            }
+            let mut text = String::new();
+            fs::File::open(&file)
+                .map_err(|_| "local")?
+                .take(1048577)
+                .read_to_string(&mut text)
+                .map_err(|_| "binary")?;
+            if text.contains('\0') || text.len() > 1048576 {
+                return Err("binary".into());
+            }
+            if !draft.stamp.starts_with(&format!(
+                "{:x}:",
+                <sha2::Sha256 as sha2::Digest>::digest(text.as_bytes())
+            )) {
+                draft.text = Some(text);
+                sqlx::query("UPDATE edit_drafts SET body=?,updated=unixepoch() WHERE id=?")
+                    .bind(protect(k, &draft)?)
+                    .bind(k)
+                    .execute(&db.db)
+                    .await
+                    .map_err(|_| "storage")?;
+            }
+            fs::remove_file(&file).map_err(|_| "local")?;
         }
-        if !draft.stamp.starts_with(&format!(
-            "{:x}:",
-            <sha2::Sha256 as sha2::Digest>::digest(text.as_bytes())
-        )) {
-            draft.text = Some(text);
-            sqlx::query("UPDATE edit_drafts SET body=?,updated=unixepoch() WHERE id=?")
-                .bind(protect(k, &draft)?)
-                .bind(k)
-                .execute(&db.db)
-                .await
-                .map_err(|_| "storage")?;
-        }
-        fs::remove_file(&file).map_err(|_| "local")?;
+        drop(lock);
+        let _ = fs::remove_file(dir.join("active"));
+        let _ = fs::remove_dir(dir);
     }
-    drop(lock);
-    let _ = fs::remove_file(dir.join("active"));
-    let _ = fs::remove_dir(dir);
     if draft.text.is_none() {
         return remove(db, k).await;
     }
@@ -147,6 +171,50 @@ async fn recover(db: &Storage, k: &str, body: &[u8]) -> Result {
         .await
         .map_err(|_| "storage")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn older_draft_records_default_to_original_filename() {
+        let old: Draft =
+            serde_json::from_str(r#"{"folder":"TideTerm-edit-old","stamp":"old","text":null}"#)
+                .unwrap();
+        assert_eq!(old.file, "draft.txt");
+    }
+
+    #[tokio::test]
+    async fn interrupted_cleanup_keeps_the_already_encrypted_draft_recoverable() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = Storage::new(temp.path()).await.unwrap();
+        let k = key("fixture", "/config.yaml");
+        let draft = Draft {
+            folder: format!("{EXTERNAL_PREFIX}fixture"),
+            file: "config.yaml".into(),
+            stamp: "fixture".into(),
+            text: Some("saved draft".into()),
+        };
+        let body = protect(&k, &draft).unwrap();
+        sqlx::query("INSERT INTO edit_drafts(id,body,updated) VALUES(?,?,unixepoch())")
+            .bind(&k)
+            .bind(&body)
+            .execute(&db.db)
+            .await
+            .unwrap();
+        // The directory was removed before the process could finish updating its database row.
+        recover(&db, &k, &body).await.unwrap();
+        let stored: Vec<u8> = sqlx::query_scalar("SELECT body FROM edit_drafts WHERE id=?")
+            .bind(&k)
+            .fetch_one(&db.db)
+            .await
+            .unwrap();
+        let restored = decode(&k, &stored).unwrap();
+        assert!(restored.folder.is_empty());
+        assert_eq!(restored.text.as_deref(), Some("saved draft"));
+        db.db.close().await;
+    }
 }
 pub async fn init(db: &Storage) -> sqlx::Result<()> {
     sqlx::query("CREATE TABLE IF NOT EXISTS edit_drafts(id TEXT PRIMARY KEY,body BLOB NOT NULL,updated INTEGER NOT NULL)").execute(&db.db).await?;

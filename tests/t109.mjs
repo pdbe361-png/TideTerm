@@ -36,11 +36,17 @@ await fixture(async (env) => {
         await p.waitForFunction(() => document.querySelector('.files progress')?.value > 1024 * 512)
         await click(p, '暂停传输')
       }
-      await p.locator('.directory.local').getByTitle(name, { exact: true }).click()
+      await p
+        .locator('.directory.local')
+        .getByRole('button', { name: '上传 ' + name, exact: true })
+        .click()
       await click(p, '开始上传')
       await pause()
       await p.locator('.task[data-status=paused]').first().waitFor()
-      await p.locator('.directory:not(.local)').getByTitle(bad, { exact: true }).click()
+      await p
+        .locator('.directory:not(.local)')
+        .getByRole('button', { name: '下载 ' + bad, exact: true })
+        .click()
       await p.getByPlaceholder('填写完整路径或点击选择').fill(join(local, bad))
       await click(p, '开始下载')
       await pause()
@@ -60,7 +66,12 @@ await fixture(async (env) => {
   await env.cmd('fastFiles')
   await desktop(
     async function restoreTransfer(p) {
-      await p.locator('.profile').filter({ hasText: 'recovery' }).locator('button').first().dblclick()
+      await p
+        .locator('.profile')
+        .filter({ hasText: 'recovery' })
+        .locator('button')
+        .first()
+        .dblclick()
       await p.locator('form input[type=password]').fill(env.password)
       await click(p, '登录')
       await output(p, 'TEST password READY')

@@ -9,7 +9,10 @@ await filesTest(async ({ p, local, remote, env, start, press }) => {
   await start()
   await env.cmd('slowFiles')
   const add = async (name, label = '加入队列') => {
-    await p.locator('.directory.local').getByTitle(name, { exact: true }).click()
+    await p
+      .locator('.directory.local')
+      .getByRole('button', { name: '上传 ' + name, exact: true })
+      .click()
     await press(label)
   }
   await add(names[0], '开始上传')

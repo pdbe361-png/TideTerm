@@ -6,8 +6,17 @@ import { invoke } from '@tauri-apps/api/core'
 import { FilePenLine, X } from 'lucide-vue-next'
 import { useSessions } from '../sessions/store'
 import { isReadOnly, type Id } from '../ipc'
+import ExternalEditorSelect from './ExternalEditorSelect.vue'
+import { configuredEditor, type ExternalEditor } from './external-editor'
 const props = defineProps<{
-  doc: Id & { label: string; path: string; hit?: { offset: number; matched: string; line: number } }
+  doc: Id & {
+    label: string
+    path: string
+    external?: boolean
+    hit?: { offset: number; matched: string; line: number }
+  }
+  editor: ExternalEditor
+  rememberEditor: (value: ExternalEditor) => Promise<void>
 }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const s = useSessions()
@@ -23,7 +32,13 @@ const online = computed(() =>
 const readOnly = computed(() =>
   s.tabs.some((t) => t.connectionId === props.doc.connectionId && isReadOnly(t.target)),
 )
-const changed = computed(() => body.value !== baseline.value)
+const originalText = ref('')
+const externalRaw = ref<string>()
+const changed = computed(
+  () =>
+    body.value !== baseline.value ||
+    (externalRaw.value !== undefined && serialize() !== originalText.value),
+)
 const backup = ref(false),
   tools = ref(false),
   needle = ref(''),
@@ -96,6 +111,7 @@ const large = ref(false),
   page = ref<DocumentData>(),
   previous = ref<number[]>([]),
   copyPath = ref('')
+const selectedEditor = ref<ExternalEditor>({ ...props.editor })
 const jump = ref(0),
   enable = ref(false),
   draft = ref(false),
@@ -105,6 +121,20 @@ const canEdit = computed(
     !readOnly.value &&
     !staleDraft.value &&
     (page.value?.total ?? 0) <= (enable.value ? 128 : 16) * 1024 * 1024,
+)
+const editableBody = computed(
+  () => canEdit.value && (!copyPath.value || externalRaw.value !== undefined),
+)
+const canOpenExternal = computed(
+  () =>
+    ready.value &&
+    !page.value &&
+    !copyPath.value &&
+    !draft.value &&
+    !changed.value &&
+    online.value &&
+    !busy.value &&
+    !question.value,
 )
 async function recover(action: string) {
   try {
@@ -117,14 +147,14 @@ async function recover(action: string) {
     draft.value = !!data
     if (data?.text != null) {
       staleDraft.value = data.stale
-      body.value = data.text.replace(/\r\n?|\n/g, '\n')
+      loadExternalText(data.text)
       comparing.value = changed.value
       message.value = data.stale
         ? '远程版本已变化，只能复制草稿。'
         : '已恢复本机草稿，请对比后保存。'
     }
   } catch {
-    message.value = '有外部副本正在使用或未完成清理，请关闭记事本后重新启动。'
+    message.value = '有外部副本正在使用或未完成清理，请关闭本地编辑器中的文件后重新启动。'
   }
 }
 async function enableRange() {
@@ -148,51 +178,95 @@ async function findAcross() {
   }
 }
 let copyStamp = ''
-async function external(action: string) {
+async function external(action: 'open' | 'pull') {
   if (!online.value || busy.value || changed.value) return
+  if (action === 'open' && !canOpenExternal.value) return
+  const choice = { ...selectedEditor.value }
+  if (action === 'open' && !configuredEditor(choice)) {
+    message.value = '请选择编辑器 EXE 程序'
+    return
+  }
   busy.value = true
+  message.value = ''
   try {
     const res = await invoke<{ path: string; text: string | null }>('external_text', {
       id: props.doc,
       path: props.doc.path,
       action,
       stamp: action === 'open' ? stamp : copyStamp,
+      editor: action === 'open' ? choice : null,
     })
     copyPath.value = res.path
     copyStamp = stamp
     if (res.text != null) {
-      body.value = res.text.replace(/\r\n?|\n/g, '\n')
+      loadExternalText(res.text)
       comparing.value = changed.value
       message.value = changed.value ? '已载入草稿，请核对差异再保存' : '内容没有变化'
     }
-  } catch {
-    message.value = '连接、远端版本、权限或本机副本已变化，未回传。'
+    if (action === 'open') {
+      await props.rememberEditor(choice).catch(() => {
+        message.value = '已打开本地副本，无法记住编辑器选择。'
+      })
+    }
+  } catch (error) {
+    const reason = String(error)
+    if (reason === 'editorUnavailable') message.value = '未找到所选编辑器，请选择已安装的程序。'
+    else if (reason === 'editorLaunch') message.value = '本地编辑器启动失败，请检查程序路径。'
+    else message.value = '连接、远端版本、权限或本机副本已变化，未回传。'
   } finally {
     busy.value = false
   }
 }
-function discard() {
-  if (copyPath.value)
-    void invoke('external_text', {
-      id: props.doc,
-      path: props.doc.path,
-      action: 'discard',
-      stamp: copyStamp,
-    }).catch(() => {})
+async function discard() {
+  if (!copyPath.value) return true
   copyPath.value = ''
+  return invoke('external_text', {
+    id: props.doc,
+    path: props.doc.path,
+    action: 'discard',
+    stamp: copyStamp,
+  }).then(
+    () => true,
+    () => false,
+  )
 }
-onBeforeUnmount(discard)
+onBeforeUnmount(() => void discard())
 let stamp = '',
   newline = '\n'
 let endings: string[] = []
+function rememberEndings(text: string) {
+  endings = text.match(/\r\n|\r|\n/g) ?? []
+  newline = endings.at(-1) ?? '\n'
+}
+function normalized(text: string) {
+  return text.replace(/\r\n|\r/g, '\n')
+}
+function loadExternalText(text: string) {
+  externalRaw.value = text
+  rememberEndings(text)
+  body.value = normalized(text)
+}
 function serialize() {
+  if (externalRaw.value !== undefined && body.value === normalized(externalRaw.value))
+    return externalRaw.value
   let index = 0
   return body.value.replace(/\r\n|\r|\n/g, () => endings[index++] ?? newline)
 }
 function close() {
   if (busy.value) return
-  if (changed.value) question.value = 'drop'
+  if (changed.value || copyPath.value) question.value = 'drop'
   else emit('close')
+}
+async function abandon() {
+  if (busy.value) return
+  busy.value = true
+  const cleaned = await discard()
+  busy.value = false
+  if (cleaned) emit('close')
+  else {
+    question.value = undefined
+    message.value = '有外部副本正在使用或未完成清理，请关闭本地编辑器中的文件后重新启动。'
+  }
 }
 async function update(saving: boolean, offset?: number, search?: string) {
   if (busy.value || !online.value || (saving && !canEdit.value)) return
@@ -230,19 +304,22 @@ async function update(saving: boolean, offset?: number, search?: string) {
       top.value = left.value = 0
       if (input.value) input.value.scrollTop = input.value.scrollLeft = 0
     }
+    let cleaned = true
     if (saving) {
-      discard()
+      cleaned = await discard()
       if (draft.value) await recover('discard')
     }
     stamp = data.stamp
-    endings = data.text.match(/\r\n|\r|\n/g) ?? []
-    newline = endings.at(-1) ?? '\n'
-    baseline.value = body.value = data.text.replace(/\r\n|\r/g, '\n')
+    originalText.value = data.text
+    externalRaw.value = undefined
+    rememberEndings(data.text)
+    baseline.value = body.value = normalized(data.text)
     if (!block && !saving) await recover('probe')
     ready.value = true
     if (saving) {
       comparing.value = false
       message.value = backup.value ? '已保存并校验 · 原内容备份为 ' + path + '.bak' : '已保存并校验'
+      if (!cleaned) message.value = '已保存并校验，本地副本尚待清理。'
       emit('saved')
     }
   } catch (e) {
@@ -274,6 +351,7 @@ onMounted(async () => {
   const hit = props.doc.hit
   await update(false)
   if (hit && large.value) await update(false, hit.offset)
+  if (props.doc.external && canOpenExternal.value) await external('open')
   await nextTick()
   const el = input.value
   el?.focus()
@@ -369,20 +447,26 @@ onMounted(async () => {
       <div class="work-note" v-if="copyPath">
         {{ uiText('本机临时副本 ·') }}
         <code>{{ copyPath }}</code>
-        {{ uiText('。在记事本中保存并关闭，再载入草稿。关闭本编辑器时将清理副本。') }}
+        {{ uiText('。在本地编辑器保存并关闭该文件，再载入修改。关闭本编辑器时将清理副本。') }}
       </div>
       <template v-if="ready">
-        <div class="edit-tools">
-          <button
-            v-if="!page && !copyPath && !draft"
+        <div class="edit-tools external-actions" v-if="!page && !copyPath && !draft">
+          <ExternalEditorSelect
+            v-model="selectedEditor"
             :disabled="busy || !!question || changed || !online"
-            :title="uiText('在临时目录创建明文副本并用系统记事本打开')"
+          />
+          <button
+            class="ghost"
+            :disabled="!canOpenExternal || !configuredEditor(selectedEditor)"
+            :title="uiText('在临时目录创建明文副本并用本地编辑器打开')"
             @click="external('open')"
           >
-            {{ uiText('记事本编辑副本') }}
+            {{ uiText('在本地编辑器中打开') }}
           </button>
+        </div>
+        <div class="edit-tools">
           <button
-            v-else-if="copyPath"
+            v-if="copyPath"
             :disabled="busy || !!question || changed || !online"
             @click="external('pull')"
           >
@@ -420,11 +504,12 @@ onMounted(async () => {
           <button v-if="page" :disabled="busy || changed || !needle" @click="findAcross">
             {{ uiText('跨块查找') }}
           </button>
-          <button :disabled="busy || !online || !canEdit" @click="replaceAll">
+          <button :disabled="busy || !online || !editableBody" @click="replaceAll">
             {{ uiText('全部替换') }}
           </button>
         </div>
         <div v-if="comparing" class="difference">
+          <p v-if="body === baseline">{{ uiText('仅行尾格式变化') }}</p>
           <p>
             {{ uiText('从第') }} {{ diff.line }} {{ uiText('行开始 · 原文') }}
             {{ diff.removed.length }} {{ uiText('行 · 新内容') }} {{ diff.added.length }}
@@ -463,7 +548,7 @@ onMounted(async () => {
             ref="input"
             :aria-label="uiText('远程文本')"
             v-model="body"
-            :readonly="busy || !online || !!question || !canEdit"
+            :readonly="busy || !online || !!question || !editableBody"
             spellcheck="false"
             wrap="off"
             :class="{ paint: color }"
@@ -480,14 +565,18 @@ onMounted(async () => {
           {{
             question === 'save'
               ? uiText('重新校验内容并替换远程文件？')
-              : uiText('关闭后将丢失未保存的内容。')
+              : copyPath
+                ? uiText('关闭会清理本地临时副本，未回传的改动将丢失。')
+                : uiText('关闭后将丢失未保存的内容。')
           }}
         </p>
         <button class="ghost" @click="question = undefined">{{ uiText('取消') }}</button>
         <button v-if="question === 'save'" class="primary" @click="update(true)">
           {{ uiText('确认保存') }}
         </button>
-        <button v-else class="primary" @click="emit('close')">{{ uiText('放弃修改') }}</button>
+        <button v-else class="primary" :disabled="busy" @click="abandon">
+          {{ uiText('放弃修改') }}
+        </button>
       </div>
       <div class="actions" v-else>
         <p class="grow">UTF-8 · {{ page ? uiText('分块模式') : uiText('最多 1 MiB') }}</p>
@@ -535,6 +624,12 @@ onMounted(async () => {
   padding: 7px 0;
   color: light-dark(#14654d, #9ee6da);
   font-size: 13px;
+}
+.external-actions {
+  align-items: flex-end;
+}
+.external-actions > .external-editor-select {
+  flex: 1;
 }
 .edit-tools input:not([type='checkbox']) {
   flex: 1;

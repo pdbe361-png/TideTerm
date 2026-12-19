@@ -17,6 +17,8 @@ export type Tab = Id & {
   transfer?: string
   cwd?: string
   fileManager?: boolean
+  fileLayoutDual?: boolean
+  fileLocalDirectory?: string
   fileQueue?: FileQueue
   name: string
   target: Target

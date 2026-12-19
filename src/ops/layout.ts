@@ -1,6 +1,6 @@
 import { provide, type InjectionKey } from 'vue'
 import type { Target, LocalShell } from '../ipc'
-import { useSessions } from '../sessions/store'
+import { useSessions, type Tab } from '../sessions/store'
 import type { useSplit } from '../terminal/split'
 export type Layout = {
   kind: 'layout'
@@ -11,12 +11,16 @@ export type Layout = {
   secondary?: number
   ratio: number
 }
+export type LastWindow = {
+  layout: Layout
+  files: { index: number; open: boolean; dual: boolean; localDirectory?: string }[]
+}
 type LayoutAPI = { snapshot: () => Layout; restore: (layout: Layout) => number }
 export const layoutKey: InjectionKey<LayoutAPI> = Symbol('layout')
 export function layouts(view: ReturnType<typeof useSplit>) {
   const s = useSessions()
   const shells: Record<LocalShell, string> = { powershell: 'PowerShell', cmd: 'CMD', wsl: 'WSL' }
-  function snapshot(): Layout {
+  function capture() {
     const tabs: string[] = [],
       ids: string[] = []
     const known = new Set(s.profiles.map((p) => p.id))
@@ -33,7 +37,7 @@ export function layouts(view: ReturnType<typeof useSplit>) {
       )
     }
     const indices = view.slots.value.map((id) => ids.indexOf(id))
-    return {
+    const layout: Layout = {
       kind: 'layout',
       tabs,
       active: Math.max(0, ids.indexOf(s.activeId)),
@@ -42,8 +46,31 @@ export function layouts(view: ReturnType<typeof useSplit>) {
       ratio: Math.round(view.ratio.value),
       secondary: indices.length >= 3 ? Math.round(view.secondary.value) : undefined,
     }
+    return { layout, ids }
   }
-  function restore(layout: Layout) {
+  function snapshot() {
+    return capture().layout
+  }
+  function snapshotLast(open: ReadonlySet<string>): LastWindow | null {
+    const { layout, ids } = capture()
+    if (!layout.tabs.length || (layout.tabs.length === 1 && layout.tabs[0] === 'echo')) return null
+    const byId = new Map(s.tabs.map((tab) => [tab.tabId, tab]))
+    const files = ids.flatMap((id, index) => {
+      const tab = byId.get(id)
+      if (!tab || tab.target.type !== 'ssh' || (!open.has(id) && tab.fileLayoutDual === undefined))
+        return []
+      return [
+        {
+          index,
+          open: open.has(id),
+          dual: !!tab.fileLayoutDual,
+          localDirectory: tab.fileLocalDirectory,
+        },
+      ]
+    })
+    return { layout, files }
+  }
+  function restore(layout: Layout, opened?: (index: number, tab: Tab) => void) {
     const ids = new Map<number, string>()
     for (const [i, key] of layout.tabs.entries()) {
       let target: Target, name: string
@@ -63,6 +90,7 @@ export function layouts(view: ReturnType<typeof useSplit>) {
       if (!ids.size) view.exit()
       s.open(target, name, true)
       ids.set(i, s.activeId)
+      if (s.active) opened?.(i, s.active)
     }
     if (!ids.size) return 0
     s.activeId = ids.get(layout.active) ?? s.activeId
@@ -75,6 +103,16 @@ export function layouts(view: ReturnType<typeof useSplit>) {
     }
     return ids.size
   }
+  function restoreLast(state: LastWindow, open: Set<string>) {
+    const files = new Map(state.files.map((file) => [file.index, file]))
+    return restore(state.layout, (index, tab) => {
+      const file = files.get(index)
+      if (!file) return
+      tab.fileLayoutDual = file.dual
+      tab.fileLocalDirectory = file.localDirectory
+      if (file.open) open.add(tab.tabId)
+    })
+  }
   provide(layoutKey, { snapshot, restore })
-  return Object.assign(restore, { snapshot })
+  return Object.assign(restore, { snapshot, snapshotLast, restoreLast })
 }

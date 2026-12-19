@@ -14,10 +14,22 @@ const version = process.env.TIDE_INSTALL_VERSION
 const [major, minor, patch] = version.split('.').map(Number)
 const supportsEnglish = major > 1 || (major === 1 && (minor > 0 || patch >= 3))
 const supportsMonitoring = major > 1 || (major === 1 && minor >= 1)
+const supportsEditorSelection =
+  major > 1 || (major === 1 && (minor > 1 || (minor === 1 && patch >= 1)))
 const currentVersion = JSON.parse(readFileSync('package.json', 'utf8'))
   .version.split('.')
   .map(Number)
 const monitorUpgrade = currentVersion[0] > 1 || (currentVersion[0] === 1 && currentVersion[1] >= 1)
+const editorUpgrade =
+  currentVersion[0] > 1 ||
+  (currentVersion[0] === 1 &&
+    (currentVersion[1] > 1 || (currentVersion[1] === 1 && currentVersion[2] >= 1)))
+function checkEditorPreferences(raw) {
+  const stored = JSON.parse(raw)
+  assert.equal(stored.remoteFileAction, 'external')
+  assert.deepEqual(stored.externalEditor, { kind: 'vscode', path: '' })
+  assert.equal(stored.restoreLastTabs, true)
+}
 function checkMonitorPreferences(raw) {
   const stored = JSON.parse(raw).monitor
   assert.equal(stored.interval, 15)
@@ -66,10 +78,11 @@ function validateStored() {
         .map((r) => r.body),
       expected,
     )
-    if (phase === 'uninstalled' && monitorUpgrade)
-      checkMonitorPreferences(
-        db.prepare('SELECT body FROM terminal_preferences WHERE id=1').get().body,
-      )
+    if (phase === 'uninstalled' && (monitorUpgrade || editorUpgrade)) {
+      const raw = db.prepare('SELECT body FROM terminal_preferences WHERE id=1').get().body
+      if (monitorUpgrade) checkMonitorPreferences(raw)
+      if (editorUpgrade) checkEditorPreferences(raw)
+    }
   } finally {
     db.close()
   }
@@ -124,6 +137,13 @@ if (phase === 'uninstalled') {
         }
         await click(p, '终端设置')
         await p.getByLabel('界面语言').selectOption('en-US')
+        if (supportsEditorSelection) {
+          await click(p, '文件管理')
+          await p.getByLabel('本地编辑器', { exact: true }).selectOption('vscode')
+          await p.getByLabel('远程文件激活操作').selectOption('external')
+          await click(p, '工作区布局')
+          await p.getByLabel('恢复上次打开的标签').check()
+        }
         await click(p, '保存设置')
         await p.getByRole('button', { name: 'New SSH connection' }).waitFor()
         assert.equal(await ipc(p, 'ui_language'), 'en-US')
@@ -132,6 +152,7 @@ if (phase === 'uninstalled') {
         const stored = await ipc(p, 'terminal_preferences')
         assert.equal(JSON.parse(stored).uiLanguage, 'en-US')
         if (monitorUpgrade) checkMonitorPreferences(stored)
+        if (editorUpgrade) checkEditorPreferences(stored)
         if (phase === 'reupgrade' && supportsMonitoring) {
           assert.equal((await ipc(p, 'monitor_status')).run, null)
           await click(p, 'Open monitoring overview')
@@ -146,6 +167,15 @@ if (phase === 'uninstalled') {
           console.log(
             'T196 monitoring settings preserved across Windows upgrade and rollback, sampling inactive',
           )
+        }
+        if (phase === 'reupgrade' && supportsEditorSelection) {
+          await click(p, 'Terminal settings')
+          await click(p, 'File management')
+          assert.equal(await p.getByLabel('Local editor', { exact: true }).inputValue(), 'vscode')
+          await click(p, 'Workspace layout')
+          assert.equal(await p.getByLabel('Restore last open tabs').isChecked(), true)
+          await click(p, 'Cancel')
+          console.log('T200 editor preferences preserved across Windows upgrade and rollback')
         }
       }
       console.log(

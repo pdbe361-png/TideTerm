@@ -125,6 +125,7 @@ import Composer from './terminal/Composer.vue'
 import Snippets, { type Snippet } from './terminal/Snippets.vue'
 import { actionFor, label as keyLabel, type Action } from './terminal/shortcuts'
 import type { FindOptions } from './terminal/finder'
+import type { ExternalEditor } from './files/external-editor'
 import PreferencesDialog from './terminal/PreferencesDialog.vue'
 import {
   defaults,
@@ -911,7 +912,12 @@ function approve(yes: boolean) {
 }
 
 const documentOpen = ref<
-  Id & { path: string; label: string; hit?: { offset: number; matched: string; line: number } }
+  Id & {
+    path: string
+    label: string
+    external?: boolean
+    hit?: { offset: number; matched: string; line: number }
+  }
 >()
 const savedFile = ref('')
 const filesByConnection = new Map<string, InstanceType<typeof Files>>()
@@ -1124,6 +1130,7 @@ function report(message: string) {
   interrupted.value = [...interrupted.value.slice(-4), message]
 }
 const closeRequest = ref<Id | 'window'>()
+const startupReady = ref(false)
 const rememberingClose = ref(false)
 const pendingMaintenance = ref<MaintenanceRequest>()
 const maintenanceBusy = ref(false)
@@ -1160,6 +1167,7 @@ async function exitWindow() {
   if (exiting) return
   exiting = true
   try {
+    await rememberWindowLayout()
     // Active workers have a bounded opportunity to save transfer checkpoints.
     await monitor.stop().catch(() => {})
     await invoke('shutdown_sessions').catch(() => {})
@@ -1169,15 +1177,30 @@ async function exitWindow() {
     toast('窗口关闭失败，请重试')
   }
 }
+async function rememberWindowLayout() {
+  await workspace.flush()
+  if (!isTauri() || !startupReady.value) return
+  try {
+    const layout = preferences.value.restoreLastTabs
+      ? restoreLayout.snapshotLast(filePanels.value)
+      : null
+    await invoke('remember_window_layout', { layout })
+  } catch {
+    toast('无法保存上次窗口布局')
+  }
+}
+defineExpose({ rememberWindowLayout })
 if (isTauri()) {
   const listener = getCurrentWindow()
     .onCloseRequested((event) => {
       event.preventDefault()
+      if (exiting) return
       if (isLocked.value) {
-        window.dispatchEvent(new Event('tideterm-locked-close'))
+        if (!windowRisk.value && !closeRequest.value) void exitWindow()
+        else window.dispatchEvent(new Event('tideterm-locked-close'))
         return
       }
-      if (closeRequest.value || exiting) return
+      if (closeRequest.value) return
       if (!windowRisk.value) void exitWindow()
       else closeRequest.value = 'window'
     })
@@ -1368,7 +1391,7 @@ watch(
   },
   { flush: 'sync' },
 )
-void invoke<string | null>('terminal_preferences')
+const preferencesLoad = invoke<string | null>('terminal_preferences')
   .then((raw) => {
     preferences.value = parsePreferences(raw)
     setLanguage(preferences.value.uiLanguage)
@@ -1387,12 +1410,24 @@ async function savePreferences(model: Preferences, size: number) {
   if (fontSize.value !== size) persistedSize = size
   fontSize.value = size
 }
-watch(() => preferences.value.monitor, (value) => monitor.configure(value), { immediate: true })
-watch(() => monitor.alertRevision, () => {
-  if (!isLocked.value) toast('收到监控告警，请在综合监控查看。')
-})
+watch(
+  () => preferences.value.monitor,
+  (value) => monitor.configure(value),
+  { immediate: true },
+)
+watch(
+  () => monitor.alertRevision,
+  () => {
+    if (!isLocked.value) toast('收到监控告警，请在综合监控查看。')
+  },
+)
 async function saveMonitorSettings(value: MonitorSettings) {
   await savePreferences({ ...preferences.value, monitor: { ...value } }, fontSize.value)
+}
+async function rememberExternalEditor(value: ExternalEditor) {
+  const currentEditor = preferences.value.externalEditor
+  if (currentEditor.kind === value.kind && currentEditor.path === value.path) return
+  await savePreferences({ ...preferences.value, externalEditor: { ...value } }, fontSize.value)
 }
 function closePreferences() {
   showPreferences.value = false
@@ -1872,8 +1907,9 @@ void Promise.all([
   ops.refresh(),
   ops.readStartup(),
   isTauri() ? invoke<string | null>('window_entry') : null,
+  preferencesLoad,
 ])
-  .then(([, , , entry]) => {
+  .then(async ([, , , entry]) => {
     if (sessions.tabs.length) return
     if (entry != null) {
       const profile = sessions.profiles.find((p) => p.id === entry)
@@ -1884,19 +1920,34 @@ void Promise.all([
       }
       return
     }
-    if (isTauri()) void recovery.check()
+    if (isTauri()) await recovery.check()
+    if (sessions.tabs.length) return
     const boot = ops.items.find((i) => i.id === ops.startup)
     if (boot?.detail.kind === 'layout') {
       const count = restoreLayout(boot.detail)
       if (count < boot.detail.tabs.length) toast('部分会话已删除，已跳过')
       if (count) return
     }
-    sessions.open()
+    if (isTauri() && preferences.value.restoreLastTabs && !recovery.windows.value.length) {
+      const last = await invoke<import('./ops/layout').LastWindow | null>(
+        'last_window_layout',
+      ).catch(() => {
+        toast('无法读取上次窗口布局')
+        return null
+      })
+      if (last && !sessions.tabs.length) {
+        const count = restoreLayout.restoreLast(last, filePanels.value)
+        if (count < last.layout.tabs.length) toast('部分会话已删除，已跳过')
+        if (count) return
+      }
+    }
+    if (!sessions.tabs.length) sessions.open()
   })
   .catch(() => {
     toast('启动布局或会话读取失败')
     if (!sessions.tabs.length) sessions.open()
   })
+  .finally(() => (startupReady.value = true))
 </script>
 
 <template>
@@ -1924,7 +1975,7 @@ void Promise.all([
       <div class="brand flex items-center gap-2.5">
         <img src="../src-tauri/icons/mark.svg" width="30" height="30" alt="" />
         TideTerm
-        <small class="text-xs font-normal text-slate-400">1.1.0</small>
+        <small class="text-xs font-normal text-slate-400">1.1.1</small>
         <button
           v-if="securityStatus?.enabled"
           class="icon ml-auto"
@@ -2140,6 +2191,7 @@ void Promise.all([
             )
           "
           @click="nav.select(t.tabId)"
+          @dblclick="t.phase === 'offline' && reconnect(t)"
           @contextmenu.prevent="showTabContext(t, $event.clientX, $event.clientY)"
           @keydown="tabOrderKey(t, $event, false)"
         >
@@ -2207,6 +2259,7 @@ void Promise.all([
               @keydown.esc="cancelTabInteraction"
               @keydown="tabOrderKey(t, $event)"
               @click="selectTab(t, $event)"
+              @dblclick="t.phase === 'offline' && reconnect(t)"
             >
               <i class="dot" :class="t.dormant ? 'idle' : t.phase"></i>
               <span class="tab-stack">
@@ -2989,6 +3042,10 @@ void Promise.all([
               :ref="bindGeneration(filesByConnection, t.connectionId)"
               :saved-file="savedFile"
               :preferences="preferences"
+              :default-dual="workspaceState.filesDual"
+              :local-directory="workspaceState.filesLocalDirectory"
+              @file-mode="workspace.change({ op: 'fileMode', dual: $event })"
+              @local-directory="workspace.change({ op: 'localDirectory', path: $event })"
               @terminal="t === sessions.active && panes.get(t.connectionId)?.paste($event)"
               @edit="documentOpen = $event"
               @notify="toast"
@@ -3264,6 +3321,8 @@ void Promise.all([
     <RemoteEditor
       v-if="documentOpen"
       :doc="documentOpen"
+      :editor="preferences.externalEditor"
+      :remember-editor="rememberExternalEditor"
       @saved="savedFile = uid()"
       @close="documentOpen = undefined"
     />

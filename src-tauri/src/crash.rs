@@ -4,6 +4,7 @@ use crate::{
     session::Result,
     storage::Storage,
 };
+use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
     io::Write,
@@ -23,6 +24,51 @@ pub struct Pending {
     key: String,
     layout: Detail,
 }
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LastWindow {
+    layout: Detail,
+    files: Vec<RememberedFiles>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RememberedFiles {
+    index: usize,
+    open: bool,
+    dual: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    local_directory: Option<String>,
+}
+
+impl LastWindow {
+    fn validate(&self) -> Result {
+        let Detail::Layout { tabs, .. } = &self.layout else {
+            return Err("layout".into());
+        };
+        if !crate::organizer::valid_layout(&self.layout, 1000)
+            || self.files.len() > tabs.len()
+            || self.files.iter().enumerate().any(|(i, file)| {
+                file.index >= tabs.len()
+                    || !(tabs[file.index].starts_with("ssh:")
+                        || tabs[file.index].starts_with("ssh-ro:"))
+                    || self.files[..i]
+                        .iter()
+                        .any(|before| before.index == file.index)
+                    || file
+                        .local_directory
+                        .as_deref()
+                        .is_some_and(|path| !crate::workspace::valid_local_directory(path))
+            })
+        {
+            return Err("layout".into());
+        }
+        Ok(())
+    }
+}
+
+const LAST_LIMIT: u64 = 1024 * 1024;
+const LAST_KEY: &str = "last-window-layout";
 fn validate(detail: Detail) -> Result<Detail> {
     if !matches!(detail, Detail::Layout { .. }) {
         return Err("layout".into());
@@ -65,6 +111,54 @@ impl Windows {
     }
     fn marker(&self, id: Uuid) -> PathBuf {
         self.folder.join(format!("{id}.lock"))
+    }
+    fn last_path(&self) -> PathBuf {
+        self.folder.join("last.layout")
+    }
+    fn last(&self) -> Result<Option<LastWindow>> {
+        let path = self.last_path();
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err("storage".into()),
+        };
+        if !meta.is_file() || crate::browse::linked(&meta) || meta.len() > LAST_LIMIT {
+            return Err("layout".into());
+        }
+        let sealed = fs::read(path).map_err(|_| "storage")?;
+        let data = protection::open(LAST_KEY, &sealed).map_err(|_| "storage")?;
+        let state: LastWindow = serde_json::from_slice(&data).map_err(|_| "layout")?;
+        state.validate()?;
+        Ok(Some(state))
+    }
+    fn remember(&self, layout: Option<LastWindow>) -> Result {
+        let guard = self.guard.lock().map_err(|_| "busy")?;
+        if guard.is_none() {
+            return Err("closed".into());
+        }
+        let folder = fs::symlink_metadata(&self.folder).map_err(|_| "storage")?;
+        if !folder.is_dir() || crate::browse::linked(&folder) {
+            return Err("storage".into());
+        }
+        let path = self.last_path();
+        let Some(layout) = layout else {
+            return match fs::remove_file(path) {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(_) => Err("storage".into()),
+            };
+        };
+        layout.validate()?;
+        let data = serde_json::to_vec(&layout).map_err(|_| "layout")?;
+        let sealed = protection::seal(LAST_KEY, &data).map_err(|_| "storage")?;
+        if sealed.len() as u64 > LAST_LIMIT {
+            return Err("layout".into());
+        }
+        let mut temp = tempfile::NamedTempFile::new_in(&self.folder).map_err(|_| "storage")?;
+        temp.write_all(&sealed).map_err(|_| "storage")?;
+        temp.as_file().sync_all().map_err(|_| "storage")?;
+        temp.persist(path).map_err(|_| "storage")?;
+        Ok(())
     }
     pub fn finish(&self) {
         if let Ok(mut guard) = self.guard.lock() {
@@ -200,6 +294,29 @@ pub async fn pending_windows(
     }
     state.pending()
 }
+
+#[tauri::command]
+pub fn last_window_layout(
+    state: State<'_, Windows>,
+    scope: State<'_, crate::scope::Scope>,
+) -> Result<Option<LastWindow>> {
+    if scope.options.entry.is_some() {
+        return Ok(None);
+    }
+    state.last()
+}
+
+#[tauri::command]
+pub fn remember_window_layout(
+    state: State<'_, Windows>,
+    scope: State<'_, crate::scope::Scope>,
+    layout: Option<LastWindow>,
+) -> Result {
+    if scope.options.entry.is_some() {
+        return Ok(());
+    }
+    state.remember(layout)
+}
 #[cfg(all(windows, test))]
 #[test]
 fn t117_live_clean_unclean() {
@@ -227,5 +344,55 @@ fn t117_live_clean_unclean() {
     assert_eq!(list.len(), 1);
     b.forget(&list[0].key).unwrap();
     assert!(b.pending().unwrap().is_empty());
+    b.finish();
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn remembered_window_is_encrypted_and_independent_of_crash_checkpoints() {
+    let temp = tempfile::tempdir().unwrap();
+    let a = Windows::new(temp.path());
+    let layout = || Detail::Layout {
+        tabs: vec!["echo".into(), "ssh:fixture-id".into()],
+        active: 1,
+        split: vec![0, 1],
+        axis: "vertical".into(),
+        ratio: 45,
+        secondary: None,
+    };
+    assert!(a
+        .remember(Some(LastWindow {
+            layout: layout(),
+            files: vec![RememberedFiles {
+                index: 0,
+                open: true,
+                dual: true,
+                local_directory: None,
+            }],
+        }))
+        .is_err());
+    a.remember(Some(LastWindow {
+        layout: layout(),
+        files: vec![RememberedFiles {
+            index: 1,
+            open: true,
+            dual: true,
+            local_directory: None,
+        }],
+    }))
+    .unwrap();
+    let raw = fs::read(a.last_path()).unwrap();
+    assert!(!raw
+        .windows(b"fixture-id".len())
+        .any(|bytes| bytes == b"fixture-id"));
+    a.save(Some(layout())).unwrap();
+    a.finish();
+    let b = Windows::new(temp.path());
+    assert!(b.pending().unwrap().is_empty());
+    let previous = b.last().unwrap().unwrap();
+    assert_eq!(previous.files[0].index, 1);
+    assert!(previous.files[0].open && previous.files[0].dual);
+    b.remember(None).unwrap();
+    assert!(b.last().unwrap().is_none());
     b.finish();
 }

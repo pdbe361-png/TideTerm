@@ -2,6 +2,11 @@ import { defaultsForKeys, readKeys, type KeyMap } from './shortcuts'
 import type { ITheme } from '@xterm/xterm'
 import { readLanguage, type UiLanguage } from '../i18n'
 import { defaultMonitorSettings, readMonitorSettings, type MonitorSettings } from '../monitor/model'
+import {
+  defaultExternalEditor,
+  readExternalEditor,
+  type ExternalEditor,
+} from '../files/external-editor'
 
 const tide = {
   background: '#0c1016',
@@ -171,6 +176,7 @@ export type Preferences = {
   wakeShortcut: string
   checkUpdatesOnStart: boolean
   rememberWindowPlacement: boolean
+  restoreLastTabs: boolean
   customTheme: boolean
   customColors: Partial<Record<ColorField, string>>
   opacity: number
@@ -212,8 +218,9 @@ export type Preferences = {
   autoReconnect: boolean
   directoryActivation: 'single' | 'double'
   fileActivation: 'single' | 'double'
-  remoteFileAction: 'download' | 'edit' | 'select'
+  remoteFileAction: 'download' | 'edit' | 'external' | 'select'
   localFileAction: 'upload' | 'select'
+  externalEditor: ExternalEditor
 }
 export function defaults(): Preferences {
   return {
@@ -226,6 +233,7 @@ export function defaults(): Preferences {
     wakeShortcut: '',
     checkUpdatesOnStart: false,
     rememberWindowPlacement: true,
+    restoreLastTabs: false,
     customTheme: false,
     customColors: {},
     opacity: 100,
@@ -266,9 +274,10 @@ export function defaults(): Preferences {
     confirmInactiveClose: false,
     autoReconnect: true,
     directoryActivation: 'single',
-    fileActivation: 'single',
-    remoteFileAction: 'download',
+    fileActivation: 'double',
+    remoteFileAction: 'edit',
     localFileAction: 'upload',
+    externalEditor: defaultExternalEditor(),
   }
 }
 export function parsePreferences(raw: string | null): Preferences {
@@ -278,6 +287,7 @@ export function parsePreferences(raw: string | null): Preferences {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw Error('preferences')
   next.uiLanguage = readLanguage(v.uiLanguage)
   next.monitor = readMonitorSettings(v.monitor)
+  next.externalEditor = readExternalEditor(v.externalEditor)
   if (typeof v.theme === 'string' && Object.hasOwn(palettes, v.theme)) next.theme = v.theme
   if (['dark', 'light', 'system'].includes(v.uiTheme)) next.uiTheme = v.uiTheme
   if ([0, 30, 60, 120, 300].includes(v.clipboardExpiry)) next.clipboardExpiry = v.clipboardExpiry
@@ -286,6 +296,7 @@ export function parsePreferences(raw: string | null): Preferences {
   if (typeof v.checkUpdatesOnStart === 'boolean') next.checkUpdatesOnStart = v.checkUpdatesOnStart
   if (typeof v.rememberWindowPlacement === 'boolean')
     next.rememberWindowPlacement = v.rememberWindowPlacement
+  if (typeof v.restoreLastTabs === 'boolean') next.restoreLastTabs = v.restoreLastTabs
   if (fonts.includes(v.font)) next.font = v.font
   if (typeof v.customTheme === 'boolean') next.customTheme = v.customTheme
   if (v.customColors && typeof v.customColors === 'object' && !Array.isArray(v.customColors)) {
@@ -346,9 +357,15 @@ export function parsePreferences(raw: string | null): Preferences {
   next.keys = readKeys(v.keys)
   if (['single', 'double'].includes(v.directoryActivation))
     next.directoryActivation = v.directoryActivation
-  if (['single', 'double'].includes(v.fileActivation)) next.fileActivation = v.fileActivation
-  if (['download', 'edit', 'select'].includes(v.remoteFileAction))
-    next.remoteFileAction = v.remoteFileAction
+  const legacyFileDefaults =
+    !Object.hasOwn(v, 'externalEditor') &&
+    (v.fileActivation === undefined || v.fileActivation === 'single') &&
+    (v.remoteFileAction === undefined || v.remoteFileAction === 'download')
+  if (!legacyFileDefaults) {
+    if (['single', 'double'].includes(v.fileActivation)) next.fileActivation = v.fileActivation
+    if (['download', 'edit', 'external', 'select'].includes(v.remoteFileAction))
+      next.remoteFileAction = v.remoteFileAction
+  }
   if (['upload', 'select'].includes(v.localFileAction)) next.localFileAction = v.localFileAction
   if (['hover', 'always'].includes(v.closeButton)) next.closeButton = v.closeButton
   if (typeof v.autoCopy === 'boolean') next.autoCopy = v.autoCopy

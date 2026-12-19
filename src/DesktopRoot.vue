@@ -27,7 +27,9 @@ const started = ref(false),
   busy = ref(false)
 const dialog = ref<HTMLDialogElement>(),
   input = ref<HTMLInputElement>()
+const application = ref<InstanceType<typeof App>>()
 const closePrompt = ref(false)
+const exiting = ref(false)
 const helloAvailability = ref<HelloAvailability>()
 let timer: number | undefined,
   unlisten: (() => void) | undefined,
@@ -80,7 +82,7 @@ watch(
 )
 
 async function unlock() {
-  if (busy.value || !password.value || securityStatus.value?.retrySeconds) return
+  if (busy.value || exiting.value || !password.value || securityStatus.value?.retrySeconds) return
   busy.value = true
   const value = password.value
   password.value = ''
@@ -96,7 +98,7 @@ async function unlock() {
   }
 }
 async function unlockHello() {
-  if (busy.value || helloAvailability.value !== 'available') return
+  if (busy.value || exiting.value || helloAvailability.value !== 'available') return
   busy.value = true
   password.value = ''
   error.value = ''
@@ -114,11 +116,16 @@ function requestExit() {
   closePrompt.value = true
 }
 async function exitLocked() {
+  if (exiting.value) return
+  exiting.value = true
+  error.value = ''
   try {
+    await application.value?.rememberWindowLayout()
     await invoke('shutdown_sessions').catch(() => {})
     await getCurrentWindow().destroy()
   } catch {
     error.value = '窗口关闭失败，请重试。'
+    exiting.value = false
   }
 }
 onMounted(() => {
@@ -152,7 +159,7 @@ onUnmounted(() => {
       :inert="isLocked"
     >
       <div id="workspace-overlays" />
-      <App />
+      <App ref="application" />
     </div>
     <div v-if="!started && !securityStatus" class="lock-loading">
       <span>{{ uiMessage(error) || uiText('正在读取安全设置…') }}</span>
@@ -176,7 +183,7 @@ onUnmounted(() => {
             v-model="password"
             type="password"
             autocomplete="current-password"
-            :disabled="busy"
+            :disabled="busy || exiting"
           />
         </label>
         <p v-if="error" role="alert" class="lock-error">{{ uiMessage(error) }}</p>
@@ -186,7 +193,7 @@ onUnmounted(() => {
         <button
           class="primary"
           type="submit"
-          :disabled="busy || !password || !!securityStatus?.retrySeconds"
+          :disabled="busy || exiting || !password || !!securityStatus?.retrySeconds"
         >
           {{ busy ? uiText('正在验证…') : uiText('解锁') }}
         </button>
@@ -194,7 +201,7 @@ onUnmounted(() => {
           <button
             type="button"
             class="ghost"
-            :disabled="busy || helloAvailability !== 'available'"
+            :disabled="busy || exiting || helloAvailability !== 'available'"
             @click="unlockHello"
           >
             {{ uiText('使用 Windows Hello 解锁') }}
@@ -209,11 +216,11 @@ onUnmounted(() => {
         <template v-else>
           <p>{{ uiText('退出将断开当前窗口的连接，并结束后台任务。') }}</p>
           <div class="flex gap-2">
-            <button class="ghost" type="button" @click="closePrompt = false">
+            <button class="ghost" type="button" :disabled="exiting" @click="closePrompt = false">
               {{ uiText('取消') }}
             </button>
-            <button class="ghost" type="button" @click="exitLocked">
-              {{ uiText('确认退出') }}
+            <button class="ghost" type="button" :disabled="exiting" @click="exitLocked">
+              {{ exiting ? uiText('正在退出…') : uiText('确认退出') }}
             </button>
           </div>
         </template>

@@ -19,7 +19,10 @@ await fixture((a) =>
       await login(p, a, 'password', true, false, true, 'server-A')
       await login(p, b, 'password', true, false, true, 'server-B')
       await press('远程文件')
-      await p.locator('.directory:not(.local)').getByTitle('other.txt', { exact: true }).click()
+      await p
+        .locator('.directory:not(.local)')
+        .getByRole('button', { name: '下载 other.txt', exact: true })
+        .click()
       await p.getByPlaceholder('填写完整路径或点击选择').fill(join(root, 'other.txt'))
       await press('开始下载')
       await p.locator('.task[data-status=done]').waitFor()

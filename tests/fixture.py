@@ -220,7 +220,9 @@ def monitor_reply(server,channel,part):
             server.monitor_samples+=1
         n=server.monitor_samples
     try:
-        until=time.monotonic()+(12 if fault=='stall' else delay)
+        # The timeout test targets the nine-second base sample deadline. A separate
+        # details sample may already be queued when that fault is enabled.
+        until=time.monotonic()+(12 if fault=='stall' and part=='base' else delay)
         while time.monotonic()<until and not channel.closed:
             time.sleep(.03)
         if channel.closed:

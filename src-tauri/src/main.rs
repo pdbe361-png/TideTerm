@@ -20,6 +20,7 @@ mod journal;
 mod library;
 mod links;
 mod local;
+mod local_editor;
 mod locale;
 mod lock;
 mod maintenance;
@@ -230,6 +231,8 @@ fn main() {
                 ssh::probe_connections,
                 crash::checkpoint_window,
                 crash::pending_windows,
+                crash::last_window_layout,
+                crash::remember_window_layout,
                 window::window_entry,
                 scope::scope_info,
                 scope::open_scope,
@@ -288,6 +291,8 @@ fn main() {
                 monitor::monitor_status,
                 remote::remote_text,
                 remote::external_text,
+                local_editor::local_editors,
+                local_editor::choose_local_editor,
                 drafts::editor_draft,
                 remote::remote_block,
                 browse::ls_local,

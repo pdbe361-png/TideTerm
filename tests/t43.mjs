@@ -33,12 +33,18 @@ await filesTest(async ({ p, local, remote, env, start, press }) => {
   }
   const upload = async (filename) => {
     await slow()
-    await p.locator('.directory.local').getByTitle(filename, { exact: true }).click()
+    await p
+      .locator('.directory.local')
+      .getByRole('button', { name: '上传 ' + filename, exact: true })
+      .click()
     await press('开始上传')
   }
   const download = async (file) => {
     await slow()
-    await p.locator('.directory:not(.local)').getByTitle(name, { exact: true }).click()
+    await p
+      .locator('.directory:not(.local)')
+      .getByRole('button', { name: '下载 ' + name, exact: true })
+      .click()
     await p.getByPlaceholder('填写完整路径或点击选择').fill(file)
     await press('开始下载')
     await pause()
@@ -96,7 +102,10 @@ await filesTest(async ({ p, local, remote, env, start, press }) => {
   )
   await upload(broken)
   await p.waitForFunction(() => document.querySelector('.files progress')?.value > 2 * 1024 * 1024)
-  await p.locator('.directory.local').getByTitle(pending, { exact: true }).click()
+  await p
+    .locator('.directory.local')
+    .getByRole('button', { name: '上传 ' + pending, exact: true })
+    .click()
   await press('加入队列')
   await p.locator('.task[data-status=waiting]').waitFor()
   await env.cmd('drop')

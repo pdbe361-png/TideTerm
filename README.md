@@ -4,14 +4,14 @@ TideTerm 是面向 Windows 的桌面 SSH 客户端。它提供多会话终端、
 
 TideTerm is a desktop SSH client for Windows with multi-session terminals, command suggestions, file transfers, and operations tooling.
 
-当前源码版本为 **1.1.0**。综合监控提供多主机资源曲线、Linux 进程及端口、Docker 容器资源、systemd 服务和告警。运维中心的「配置与版本」提供在线更新、已签名历史版本回退和本地安装管理。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
+当前源码版本为 **1.1.1**。本版加入可选本机编辑器、远程文件默认双击编辑、文件布局记忆和可选的上次标签恢复，并完善锁定窗口退出。综合监控提供多主机资源曲线、Linux 进程及端口、Docker 容器资源、systemd 服务和告警。运维中心的「配置与版本」提供在线更新、已签名历史版本回退和本地安装管理。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
 
 ## 功能
 
 - SSH 密码、私钥、键盘交互及 Windows OpenSSH Agent 认证，主机指纹管理、跳板连接和本机端口转发。
 - 会话多选、批量普通或只读连接、分组与收藏、标签右键批量关闭、离线 Enter 重连、拖动排序、分屏、独立窗口和工作区恢复。
 - Windows 托盘、可配置全局唤起热键、中英文界面、界面主题与缩放、窗口位置记忆、可选启动版本提醒、快捷命令和历史提示。
-- SFTP 文件浏览、上传下载、双栏管理、远程文本编辑、文件搜索、目录同步与断点续传。
+- SFTP 文件浏览、上传下载、双栏管理、远程文本编辑、VS Code 和其他本机编辑器、文件搜索、目录同步与断点续传，支持单击选中、双击编辑和文件布局记忆。
 - 自动重连、输入及网络延迟诊断、可选预测回显和分批输出渲染。
 - 综合监控可选择现有 SSH 标签，查看 CPU、内存、Swap、磁盘、网络、负载、延迟、系统信息、进程、端口、容器和服务，支持暂停、后台监控、采样限流及可配置告警。
 - 主密码、Windows Hello 与离机锁定、生产命令确认、只读连接、脱敏操作审计、加密配置备份和自动快照。
@@ -33,7 +33,7 @@ npm run desktop
 ./run.ps1 package
 ```
 
-产物保存在 `artifacts/1.1.0/`，包括 NSIS 安装包、便携 ZIP、SHA-256 校验清单、版本绑定的签名与 `latest.json`。GitHub Actions 在推送对应版本标签后构建、测试和验证 Release 草稿，并发布验证通过的五项资产。
+产物保存在 `artifacts/1.1.1/`，包括 NSIS 安装包、便携 ZIP、SHA-256 校验清单、版本绑定的签名与 `latest.json`。GitHub Actions 在推送对应版本标签后构建、测试和验证 Release 草稿，并发布验证通过的五项资产。
 
 如当前 Windows 用户具有受信任的代码签名证书及私钥，可设置环境变量 `TIDETERM_SIGN_THUMBPRINT` 和 `TIDETERM_SIGN_TIMESTAMP`，分别提供证书指纹及 RFC 3161 时间戳服务，再构建签名包。
 
@@ -48,6 +48,12 @@ npm run desktop
 在运维中心 → 配置与版本 → 安装与版本管理中选择本地安装包或历史归档。校验可信发布渠道的 SHA-256 后，可确认安装、升级、重装或回退；已安装程序可进入 Windows 卸载流程。
 
 在运维中心 → 配置与版本 → 在线更新与回退中检查新版、查询历史 Release、下载安装包或取消下载。验证签名和目标版本通过后，确认安装及关闭会话。1.0.5 起支持应用内在线更新。
+
+### 外部编辑与工作区记忆
+
+终端设置 → 文件管理可选择 Windows 记事本、VS Code、Notepad++ 或自定义 Windows EXE，并设置远程文件激活操作。默认单击文件选中、双击进入内置编辑。可右键直接调用本机编辑器，编辑器中保存并关闭文件后回到 TideTerm 载入修改，核对差异并确认回传。外部编辑适用于 1 MiB 以内的 UTF-8 普通文本，冲突和目标权限仍会重新校验。
+
+文件面板记住单栏或双栏、停靠位置和尺寸、本地目录以及已保存会话的远程目录。终端设置 → 工作区布局中可开启恢复上次打开的标签，正常退出记录已保存会话、标签顺序、活动标签、分屏和文件面板，启动后以离线标签恢复，重新连接后显示对应文件面板。空闲锁定窗口右上角直接退出，需保护的工作仍使用退出确认。
 
 ### 综合监控
 
@@ -68,9 +74,10 @@ python -m pip install -r tests/requirements.txt
 ./run.ps1 phase104-test
 ./run.ps1 phase105-test
 ./run.ps1 phase110-test
+./run.ps1 phase111-test
 ```
 
-原生集成测试需要 Microsoft Edge WebView2 和 Python，使用临时数据目录、合成会话及本机回环 SSH 服务。`tests/verify-package.ps1` 可核对安装包、ZIP、版本、更新清单及校验值。在线更新专项需要上一版归档及 Tauri NSIS 编译工具，测试使用临时签名密钥和本机发布服务。执行 `./tests/verify-install.ps1 -PreviousVersion 1.0.5` 可进行独立 QA 安装、升级、回退和卸载测试，`./tests/verify-maintenance-launch.ps1` 使用 Release 应用及隔离 NSIS 测试程序核验真实的退出交接。
+原生集成测试需要 Microsoft Edge WebView2 和 Python，使用临时数据目录、合成会话及本机回环 SSH 服务。`tests/verify-package.ps1` 可核对安装包、ZIP、版本、更新清单及校验值。在线更新专项需要上一版归档及 Tauri NSIS 编译工具，测试使用临时签名密钥和本机发布服务。执行 `./tests/verify-install.ps1 -PreviousVersion 1.1.0` 可进行独立 QA 安装、升级、回退和卸载测试，`./tests/verify-maintenance-launch.ps1` 使用 Release 应用及隔离 NSIS 测试程序核验真实的退出交接。已安装 VS Code 时，还可执行 `node tests/verify-external-editor-release.mjs` 验证实际外部编辑器调用。
 
 监控专项覆盖多路 SSH、并发、暂停、断连、超时、超限、告警、锁定、页面重载及曲线主题。已有 WSL Linux 发行版时，可执行 `python tests/verify-monitor-linux.py Ubuntu-22.04`（使用本机实际发行版名），再设置 `TIDETERM_MONITOR_LINUX_FIXTURES` 为 `test-results` 的绝对路径并运行 Rust 测试，验证真实 Linux 输出。Windows Hello 真机验收和混合缩放物理显示器验收取决于本机硬件及系统设置。
 

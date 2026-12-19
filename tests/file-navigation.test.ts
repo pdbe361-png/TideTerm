@@ -31,8 +31,20 @@ it('T156 treats drive roots and UNC shares as indivisible, including extended pa
   ])
   expect(paths('\\\\?\\C:\\dir', true)).toEqual(['\\\\?\\C:\\', '\\\\?\\C:\\dir'])
 })
-it('T156 retains legacy clicks and validates new double-click settings', () => {
-  expect(defaults().fileActivation).toBe('single')
+it('T201 defaults to double-click editing and retains deliberate file actions', () => {
+  expect(defaults().fileActivation).toBe('double')
+  expect(defaults().remoteFileAction).toBe('edit')
+  expect(
+    parsePreferences('{"fileActivation":"single","remoteFileAction":"download"}'),
+  ).toMatchObject({ fileActivation: 'double', remoteFileAction: 'edit' })
+  expect(
+    parsePreferences('{"fileActivation":"double","remoteFileAction":"download"}'),
+  ).toMatchObject({ fileActivation: 'double', remoteFileAction: 'download' })
+  expect(
+    parsePreferences(
+      '{"externalEditor":{"kind":"notepad","path":""},"fileActivation":"single","remoteFileAction":"download"}',
+    ),
+  ).toMatchObject({ fileActivation: 'single', remoteFileAction: 'download' })
   expect(
     parsePreferences(
       '{"fileActivation":"double","directoryActivation":"double","remoteFileAction":"edit","localFileAction":"select"}',
@@ -46,4 +58,19 @@ it('T156 retains legacy clicks and validates new double-click settings', () => {
   expect(parsePreferences('{"remoteFileAction":"exec","localFileAction":"delete"}')).toEqual(
     defaults(),
   )
+})
+
+it('T197 retains the editor preference and validates remote file activation', () => {
+  expect(parsePreferences('{}').externalEditor).toEqual({ kind: 'notepad', path: '' })
+  const externalEditor = { kind: 'custom', path: 'C:\\Program Files\\Editor\\editor.exe' }
+  expect(
+    parsePreferences(JSON.stringify({ remoteFileAction: 'external', externalEditor })),
+  ).toMatchObject({
+    remoteFileAction: 'external',
+    externalEditor,
+  })
+  expect(parsePreferences('{"externalEditor":{"kind":"shell","path":42}}').externalEditor).toEqual({
+    kind: 'notepad',
+    path: '',
+  })
 })

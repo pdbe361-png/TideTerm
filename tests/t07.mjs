@@ -31,7 +31,7 @@ await fixture(async (env) =>
     }
     const start = async (upload = true) => {
       if (upload) await click('上传文件')
-      else await page.locator('.files').getByTitle(name, { exact: true }).click()
+      else await click('下载 ' + name)
       await page.getByPlaceholder('填写完整路径或点击选择').fill(upload ? local : out)
       await click(upload ? '开始上传' : '开始下载')
     }

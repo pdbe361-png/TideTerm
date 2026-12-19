@@ -38,6 +38,8 @@ pub struct WorkspaceState {
     history: DockState,
     snippets: DockState,
     files: DockState,
+    files_dual: bool,
+    files_local_directory: String,
 }
 impl Default for WorkspaceState {
     fn default() -> Self {
@@ -48,6 +50,8 @@ impl Default for WorkspaceState {
             history: DockState::new(DockSide::Dialog, 405, 280),
             snippets: DockState::new(DockSide::Dialog, 350, 245),
             files: DockState::new(DockSide::Right, 330, 270),
+            files_dual: false,
+            files_local_directory: String::new(),
         }
     }
 }
@@ -85,6 +89,12 @@ pub enum WorkspaceChange {
         height: Option<u16>,
         open: Option<bool>,
     },
+    FileMode {
+        dual: bool,
+    },
+    LocalDirectory {
+        path: String,
+    },
     ResetLayout,
 }
 fn set_closed(list: &mut Vec<String>, key: String, closed: bool) {
@@ -93,6 +103,12 @@ fn set_closed(list: &mut Vec<String>, key: String, closed: bool) {
     } else if !list.contains(&key) {
         list.push(key);
     }
+}
+pub(crate) fn valid_local_directory(path: &str) -> bool {
+    path.is_empty()
+        || (path.len() <= 4096
+            && !path.chars().any(char::is_control)
+            && std::path::Path::new(path).is_absolute())
 }
 impl WorkspaceState {
     pub(crate) fn valid_backup(&self) -> bool {
@@ -112,6 +128,7 @@ impl WorkspaceState {
                 .all(|p| (220..=960).contains(&p.width) && (110..=560).contains(&p.height))
             && self.files.side != DockSide::Dialog
             && !self.files.open
+            && valid_local_directory(&self.files_local_directory)
     }
     fn apply(&mut self, change: WorkspaceChange) -> Result {
         match change {
@@ -174,12 +191,20 @@ impl WorkspaceState {
                     place.open = false;
                 }
             }
+            WorkspaceChange::FileMode { dual } => self.files_dual = dual,
+            WorkspaceChange::LocalDirectory { path } => {
+                if !valid_local_directory(&path) {
+                    return Err("path".into());
+                }
+                self.files_local_directory = path;
+            }
             WorkspaceChange::ResetLayout => {
                 let defaults = Self::default();
                 self.sidebar_width = defaults.sidebar_width;
                 self.history = defaults.history;
                 self.snippets = defaults.snippets;
                 self.files = defaults.files;
+                self.files_dual = defaults.files_dual;
             }
         }
         Ok(())
@@ -227,6 +252,40 @@ pub async fn update_workspace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn file_panel_mode_and_local_directory_are_preserved_independently() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Storage::new(directory.path()).await.unwrap();
+        let local = directory.path().to_string_lossy().into_owned();
+        update(&db.db, WorkspaceChange::FileMode { dual: true })
+            .await
+            .unwrap();
+        update(
+            &db.db,
+            WorkspaceChange::LocalDirectory {
+                path: local.clone(),
+            },
+        )
+        .await
+        .unwrap();
+        let state = read(&db.db).await.unwrap();
+        assert!(state.files_dual);
+        assert_eq!(state.files_local_directory, local);
+        assert!(state.valid_backup());
+        assert!(update(
+            &db.db,
+            WorkspaceChange::LocalDirectory {
+                path: "relative".into()
+            }
+        )
+        .await
+        .is_err());
+        let reset = update(&db.db, WorkspaceChange::ResetLayout).await.unwrap();
+        assert!(!reset.files_dual);
+        assert_eq!(reset.files_local_directory, local);
+        db.db.close().await;
+    }
     #[tokio::test]
     async fn t153_workspace_groups_merge_and_reopen() {
         let folder = tempfile::tempdir().unwrap();

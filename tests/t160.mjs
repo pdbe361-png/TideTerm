@@ -33,13 +33,13 @@ await fixture((env) =>
         if (uploading) {
           await p
             .locator('.directory.local:visible')
-            .getByTitle('upload.bin', { exact: true })
+            .getByRole('button', { name: '上传 upload.bin', exact: true })
             .click()
           await click(p, '开始上传')
         } else {
           await p
             .locator('.directory:not(.local):visible')
-            .getByTitle('download.bin', { exact: true })
+            .getByRole('button', { name: '下载 download.bin', exact: true })
             .click()
           await p.getByPlaceholder('填写完整路径或点击选择').fill(join(local, 'received.bin'))
           await click(p, '开始下载')

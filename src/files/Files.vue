@@ -31,11 +31,14 @@ const props = defineProps<{
   savedFile: string
   report: (text: string) => void
   preferences: Preferences
+  defaultDual: boolean
+  localDirectory: string
 }>()
 const emit = defineEmits<{
   edit: [
     doc: {
       hit?: { offset: number; matched: string; line: number }
+      external?: boolean
       path: string
       label: string
       tabId: string
@@ -45,12 +48,15 @@ const emit = defineEmits<{
   terminal: [text: string]
   close: []
   notify: [message: string]
+  fileMode: [dual: boolean]
+  localDirectory: [path: string]
 }>()
 const id = { tabId: props.tab.tabId, connectionId: props.tab.connectionId }
 const readOnly = computed(() => isReadOnly(props.tab.target))
 const remote = useDirectory(id),
   local = useDirectory(),
-  dual = ref(false)
+  dual = ref(props.tab.fileLayoutDual ?? props.defaultDual)
+props.tab.fileLayoutDual = dual.value
 const action = ref<{
   path: string
   create: boolean
@@ -121,7 +127,30 @@ const preview = ref<{ upload: boolean; destination: string; jobs?: Job[]; error?
 const q = useTransfers(props.tab, id, props.report, async () => {
   await Promise.all([refresh(), local.load(local.state.listing.path)])
 })
-watch(dual, (on) => (props.tab.fileManager = on), { flush: 'sync' })
+watch(dual, (on) => (props.tab.fileManager = on), { flush: 'sync', immediate: true })
+function toggleDual() {
+  dual.value = !dual.value
+  props.tab.fileLayoutDual = dual.value
+  emit('fileMode', dual.value)
+}
+watch(
+  [dual, () => props.localDirectory],
+  ([on, path]) => {
+    const remembered = props.tab.fileLocalDirectory || path
+    if (on && remembered && !local.state.listing.path && !local.state.busy)
+      void local.load(remembered)
+  },
+  { immediate: true },
+)
+watch(
+  () => local.state.listing.path,
+  (path) => {
+    if (path) {
+      props.tab.fileLocalDirectory = path
+      if (path !== props.localDirectory) emit('localDirectory', path)
+    }
+  },
+)
 const panel = ref<HTMLElement>()
 let off: (() => void) | undefined,
   disposed = false
@@ -214,8 +243,8 @@ watch(
 )
 const comparing = ref(false)
 const searchRoot = ref('')
-function editFile(name: string) {
-  if (currentTarget()) viewText(dest(name))
+function editFile(name: string, external = false) {
+  if (currentTarget()) viewText(dest(name), undefined, external)
 }
 function fillPath(path: string) {
   if (currentTarget() && acceptable(path)) {
@@ -233,12 +262,16 @@ watch(
     }
   },
 )
-function viewText(path: string, hit?: { offset: number; matched: string; line: number }) {
+function viewText(
+  path: string,
+  hit?: { offset: number; matched: string; line: number },
+  external = false,
+) {
   searchRoot.value = ''
   const target = props.tab.target
   if (target.type !== 'ssh' || props.tab.connectionId !== id.connectionId || !props.active) return
   const p = target.profile
-  emit('edit', { ...id, hit, label: p.user + '@' + p.host + ':' + p.port, path })
+  emit('edit', { ...id, hit, external, label: p.user + '@' + p.host + ':' + p.port, path })
 }
 function begin(item?: Entry, local = '') {
   if (!props.active || editing.value || q.conflict || !remote.state.listing.path.startsWith('/'))
@@ -411,7 +444,7 @@ onBeforeUnmount(() => {
         :aria-pressed="dual"
         :aria-label="uiText('双栏文件管理')"
         :title="uiText('本地与远程双栏')"
-        @click="dual = !dual"
+        @click="toggleDual"
       >
         <Columns2 />
       </button>

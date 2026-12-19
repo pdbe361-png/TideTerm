@@ -114,7 +114,7 @@ await fixture((a) =>
           await pathTo(p, '本地', local)
           await p
             .locator('.directory.local:visible')
-            .getByTitle('interrupted.bin', { exact: true })
+            .getByRole('button', { name: '上传 interrupted.bin', exact: true })
             .click()
           await click(p, '开始上传')
           await p.waitForFunction(() =>

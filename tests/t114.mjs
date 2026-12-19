@@ -16,7 +16,7 @@ await fixture((a) =>
       }
       const active = p.locator('.files:visible')
       async function send(host) {
-        await active.getByTitle('test.bin', { exact: true }).click()
+        await active.getByRole('button', { name: '下载 test.bin', exact: true }).click()
         await p.getByPlaceholder('填写完整路径或点击选择').fill(join(host.root, 'target.bin'))
         await click(p, '开始下载')
       }

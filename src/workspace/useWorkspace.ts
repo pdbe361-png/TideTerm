@@ -36,5 +36,5 @@ export function useWorkspace(notify: (message: string) => void) {
         }
       })
   }
-  return { state, change }
+  return { state, change, flush: () => queue }
 }
