@@ -584,6 +584,10 @@ onMounted(() => box.value?.showModal())
             {{ uiText('自动高亮 JSON 输出') }}
           </label>
           <label class="switch">
+            <input type="checkbox" v-model="draft.commandHighlight" />
+            {{ uiText('命令语法高亮') }}
+          </label>
+          <label class="switch">
             <input type="checkbox" v-model="draft.showLineTimestamps" />
             {{ uiText('显示输出时间') }}
           </label>

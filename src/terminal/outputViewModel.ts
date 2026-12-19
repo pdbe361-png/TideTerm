@@ -14,13 +14,23 @@ export type ViewGroup = { head: ViewRow; body: ViewRow[]; command: boolean }
 
 // Conservative display-only boundaries from common prompts already recognized by
 // TideTerm. A solitary dollar sign, comment or log prefix is not a command header.
-export function commandPrompt(text: string) {
+export function commandPrompt(text: string, previous = '') {
   const local = text.match(/^(?:TideTerm>|PS [^>\r\n]{1,240}>|[A-Za-z]:\\[^>\r\n]{0,240}>) ?/)
   if (local) return local[0]
+  const named = text.match(/^(?:[\w.-]{2,40})[#$%] /)
+  if (named) return named[0]
+  if (/^(?:\([\w.-]+\) +)?➜ /.test(text)) {
+    const candidates = [...text.slice(0, 256).matchAll(/ +/g)]
+    for (const match of candidates.reverse()) {
+      const prefix = text.slice(0, match.index! + match[0].length)
+      if (isPrompt(prefix, previous)) return prefix
+    }
+  }
   for (const match of text.slice(0, 256).matchAll(/[#$%❯](?: |$)/gu)) {
     const prefix = text.slice(0, match.index! + match[0].length)
+    if (/^(?:╰[─━]{1,6} ?)?❯ /.test(prefix) && isPrompt(prefix, previous)) return prefix
     if (prefix.length < 4 || !/[@:/~]|^\[|^(?:ba|z|a|da)?sh(?:-|[#$%])/.test(prefix)) continue
-    if (isPrompt(prefix)) return prefix
+    if (isPrompt(prefix, previous)) return prefix
   }
 }
 
@@ -29,7 +39,7 @@ export function commandPrompt(text: string) {
 // be folded manually and remains expanded by default.
 export function groupOutput(rows: ViewRow[]): ViewGroup[] {
   const groups: ViewGroup[] = []
-  const boundaries = rows.map((row) => commandPrompt(row.text))
+  const boundaries = rows.map((row, index) => commandPrompt(row.text, rows[index - 1]?.text))
   for (let index = 0; index < rows.length;) {
     const head = rows[index],
       prefix = boundaries[index]

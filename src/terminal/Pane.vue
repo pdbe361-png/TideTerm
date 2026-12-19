@@ -34,7 +34,13 @@ import { Terminal, type IDisposable } from '@xterm/xterm'
 import type { WebglAddon } from '@xterm/addon-webgl'
 import { capture } from '../ops/analysis'
 import { highlight } from './highlight'
-import { LineTimeline, displayTime, type LineMetadata } from './lineTimeline'
+import {
+  LineTimeline,
+  displayTime,
+  lineNumberDigits,
+  gutterColumns,
+  type LineMetadata,
+} from './lineTimeline'
 import { recentOutput, outputFrom, type RecentOutput } from './outputLines'
 import { commandPrompt, type ViewRow } from './outputViewModel'
 import OutputView from './OutputView.vue'
@@ -165,11 +171,13 @@ function syncHighlight() {
     term.element &&
     props.visible &&
     !hidden.value &&
-    (props.tab.highlight || props.preferences.jsonHighlight)
+    (props.tab.highlight || props.preferences.jsonHighlight || props.preferences.commandHighlight)
       ? highlight(term, props.preferences.keywords, props.preferences.accent, {
           words: !!props.tab.highlight,
           json: props.preferences.jsonHighlight,
+          commands: props.preferences.commandHighlight,
           theme: colors.value,
+          inputAnchor: shell.inputAnchor,
         })
       : undefined
 }
@@ -210,12 +218,15 @@ let expected = 0
 const subs: IDisposable[] = []
 let timeline: LineTimeline | undefined
 type GutterRow = { row: number; meta?: LineMetadata; fold: boolean }
-const gutterWidth = computed(() => {
-  const width =
-    Number(props.preferences.showLineTimestamps) * 70 +
-    Number(props.preferences.showLineNumbers) * 49
-  return width ? width + 21 : 0
-})
+const gutterDigits = ref(2)
+const gutter = computed(() =>
+  gutterColumns(
+    props.preferences.showLineTimestamps,
+    props.preferences.showLineNumbers,
+    gutterDigits.value,
+  ),
+)
+const gutterWidth = computed(() => gutter.value.width)
 const gutterRows = shallowRef<GutterRow[]>([])
 const gutterGeometry = shallowRef({ top: 0, rowHeight: 0 })
 let gutterDirty = true,
@@ -241,6 +252,10 @@ const gutterWork = frameTask(() => {
   }
   const buffer = term.buffer.active,
     cursor = buffer.baseY + buffer.cursorY
+  // Grow only when a connection crosses a digit boundary. Scrolling back to
+  // smaller numbers keeps its terminal columns and gutter width stable.
+  const digits = lineNumberDigits(timeline.lastNumber)
+  if (digits > gutterDigits.value) gutterDigits.value = digits
   const rows = timeline.visible().map((meta, index) => {
     const row = buffer.viewportY + index
     let fold = false
@@ -919,7 +934,11 @@ defineExpose({
     :style="{
       '--terminal-bg': colors.background,
       '--viewport-bg': preferences.opacity < 100 ? 'transparent' : colors.background,
-      '--line-gutter-space': gutterWidth + 'px',
+      '--terminal-left': (gutterWidth ? gutterWidth + 12 : 20) + 'px',
+      '--terminal-split-left': (gutterWidth ? gutterWidth + 8 : 10) + 'px',
+      '--gutter-time-width': gutter.time + 'px',
+      '--gutter-number-width': gutter.number + 'px',
+      '--gutter-fold-width': gutter.fold + 'px',
       '--gutter-muted': colorValue(preferences, 'brightBlack'),
       '--gutter-number': colorValue(preferences, 'cyan'),
       backgroundColor: backdrop,
@@ -1240,9 +1259,9 @@ defineExpose({
 <style scoped>
 .terminal-gutter {
   position: absolute;
-  left: 10px;
+  left: 8px;
   font:
-    11px Consolas,
+    12px Consolas,
     'Microsoft YaHei UI',
     monospace;
   font-variant-numeric: tabular-nums;
@@ -1263,19 +1282,19 @@ defineExpose({
 }
 .gutter-time {
   flex: none;
-  width: 70px;
+  width: var(--gutter-time-width);
 }
 .gutter-number {
   flex: none;
-  width: 49px;
-  padding-right: 5px;
+  width: var(--gutter-number-width);
+  padding-right: 2px;
   text-align: right;
   color: var(--gutter-number);
 }
 .gutter-fold,
 .gutter-fold-placeholder {
   flex: none;
-  width: 19px;
+  width: var(--gutter-fold-width);
 }
 .gutter-fold {
   height: 100%;

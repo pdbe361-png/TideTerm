@@ -556,19 +556,31 @@ export function useShell(
   }
   function key(e: KeyboardEvent) {
     if (
-      e.type === 'keydown' && e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 &&
-      !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && normal() && opts.active &&
-      tab.target.type === 'ssh' && tab.target.profile.meta?.env === '生产' && !tab.target.readOnly &&
+      e.type === 'keydown' &&
+      e.key === 'Enter' &&
+      !e.isComposing &&
+      e.keyCode !== 229 &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      !e.shiftKey &&
+      !e.metaKey &&
+      normal() &&
+      opts.active &&
+      tab.target.type === 'ssh' &&
+      tab.target.profile.meta?.env === '生产' &&
+      !tab.target.readOnly &&
       (!!start || tab.nativeReady)
     ) {
       const line = readLine()
       if (line === undefined || (echoLength && line.length < echoLength)) {
-        e.preventDefault(); e.stopPropagation()
+        e.preventDefault()
+        e.stopPropagation()
         notify('请等待回显并将光标移至命令行末尾后再提交')
         return false
       }
       if (line && riskyCommand(line)) {
-        e.preventDefault(); e.stopPropagation()
+        e.preventDefault()
+        e.stopPropagation()
         risk(line)
         return false
       }
@@ -739,6 +751,12 @@ export function useShell(
   return {
     remote,
     previewText: preview.suffix,
+    inputAnchor: () => {
+      if (!normal() || !opts.active || !opts.visible) return
+      if (start && !start.isDisposed && readLine() !== undefined)
+        return { row: start.line, column: col }
+      return tab.nativeReady ? native.inputAnchor() : undefined
+    },
     layout: () => {
       if (list.value.length || argumentHelp.value || preview.suffix.value) position(true)
     },

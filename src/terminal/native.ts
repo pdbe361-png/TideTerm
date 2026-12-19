@@ -153,6 +153,10 @@ export function nativeInput(term: Terminal, record: (text: string) => void) {
   }
   return {
     read,
+    inputAnchor: () =>
+      active && !active.mark.isDisposed && read() !== undefined
+        ? { row: active.mark.line, column: active.col }
+        : undefined,
     observe,
     clear,
     submit,

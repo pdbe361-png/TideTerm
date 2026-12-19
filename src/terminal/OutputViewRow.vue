@@ -58,7 +58,7 @@ const parts = computed<DisplayPart[]>(() => {
   display: flex;
   align-items: flex-start;
   min-height: 24px;
-  gap: 6px;
+  gap: 4px;
   padding: 2px 12px 2px 8px;
   font:
     12px/20px Consolas,
@@ -77,16 +77,18 @@ const parts = computed<DisplayPart[]>(() => {
 }
 .received-time {
   color: var(--output-muted);
-  width: 64px;
+  width: var(--gutter-time-width, 70px);
+  font-size: 12px;
 }
 .line-number {
   text-align: right;
-  width: 48px;
+  width: var(--gutter-number-width, 16px);
+  font-size: 12px;
   color: var(--output-key);
 }
 .fold-placeholder,
 .fold-toggle {
-  width: 20px;
+  width: 16px;
   height: 20px;
 }
 .fold-toggle {

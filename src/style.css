@@ -569,7 +569,7 @@ footer {
 }
 .terminal-host {
   position: absolute;
-  inset: 17px 7px 6px calc(20px + var(--line-gutter-space, 0px));
+  inset: 17px 7px 6px var(--terminal-left, 20px);
   overflow: hidden;
 }
 .terminal-host .xterm {

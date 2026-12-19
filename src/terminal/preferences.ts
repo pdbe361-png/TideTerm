@@ -210,6 +210,7 @@ export type Preferences = {
   keywords: string
   accent: string
   jsonHighlight: boolean
+  commandHighlight: boolean
   showLineTimestamps: boolean
   showLineNumbers: boolean
   zoom: number
@@ -270,6 +271,7 @@ export function defaults(): Preferences {
     keywords: '',
     accent: '#69dcff',
     jsonHighlight: true,
+    commandHighlight: true,
     showLineTimestamps: true,
     showLineNumbers: true,
     zoom: 100,
@@ -346,6 +348,7 @@ export function parsePreferences(raw: string | null): Preferences {
     'systemNotify',
     'notifyDone',
     'jsonHighlight',
+    'commandHighlight',
     'showLineTimestamps',
     'showLineNumbers',
     'autoComplete',

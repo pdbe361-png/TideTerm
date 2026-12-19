@@ -6,12 +6,25 @@ type Anchor = { marker: IMarker; number: number }
 const anchorStep = 64
 const scanLimit = 4096
 
+export function lineNumberDigits(number: number) {
+  return Math.max(2, String(Math.max(0, Math.floor(number))).length)
+}
+
+export function gutterColumns(showTime: boolean, showNumber: boolean, digits: number) {
+  const time = showTime ? 70 : 0
+  const number = showNumber ? Math.max(2, digits) * 7 + 2 : 0
+  const fold = time || number ? 14 : 0
+  const width = time + number + fold + Number(!!fold)
+  return { time, number, fold, width }
+}
+
 export function displayTime(time: number | undefined) {
   if (time === undefined) return '·'
   const date = new Date(time)
-  return [date.getHours(), date.getMinutes(), date.getSeconds()]
+  const value = [date.getHours(), date.getMinutes(), date.getSeconds()]
     .map((value) => String(value).padStart(2, '0'))
     .join(':')
+  return '[' + value + ']'
 }
 
 // One marker per small group of logical lines. Individual timestamps stay in a
@@ -32,6 +45,10 @@ export class LineTimeline implements IDisposable {
       term.onLineFeed(() => this.stamp(true)),
       term.onWriteParsed(() => this.stamp(false)),
     ]
+  }
+
+  get lastNumber() {
+    return this.highest
   }
 
   private anchor(buffer: IBuffer, row: number, number: number) {

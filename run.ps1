@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('dev','test','build','run','package','package-signed','desktop-test','phase2-test','phase3-test','phase4-test','phase5-test','phase6-test','phase6-extra-test','phase61-test','phase7-test','phase8-test','phase9-test','phase91-test','phase91r2-test','phase92-test','phase93-test','phase94-test','phase94r2-test','phase95-test','phase100-test','phase102-test','phase103-test','phase104-test','phase105-test','phase110-test','phase111-test','phase112-test','soak95-smoke','soak95-short','soak95-24','soak95-72','soak24','soak72','stress9','stress')][string]$Action='run',
+    [ValidateSet('dev','test','build','run','package','package-signed','desktop-test','phase2-test','phase3-test','phase4-test','phase5-test','phase6-test','phase6-extra-test','phase61-test','phase7-test','phase8-test','phase9-test','phase91-test','phase91r2-test','phase92-test','phase93-test','phase94-test','phase94r2-test','phase95-test','phase100-test','phase102-test','phase103-test','phase104-test','phase105-test','phase110-test','phase111-test','phase112-test','phase113-test','soak95-smoke','soak95-short','soak95-24','soak95-72','soak24','soak72','stress9','stress')][string]$Action='run',
     [string]$SigningThumbprint = $env:TIDETERM_SIGN_THUMBPRINT,
     [string]$TimestampUrl = $env:TIDETERM_SIGN_TIMESTAMP
 )
@@ -126,6 +126,7 @@ if ($Action -eq 'test') {
 }
 Invoke-ToolStep cargo @('build','--locked','--manifest-path','src-tauri/Cargo.toml','--features','custom-protocol')
 if ($Action -eq 'desktop-test') { Invoke-ToolStep npm.cmd @('run','test:desktop'); return }
+if ($Action -eq 'phase113-test') { Invoke-ToolStep npm.cmd @('run','test:phase113'); return }
 if ($Action -eq 'phase112-test') { Invoke-ToolStep npm.cmd @('run','test:phase112'); return }
 if ($Action -eq 'phase111-test') { Invoke-ToolStep npm.cmd @('run','test:phase111'); return }
 if ($Action -eq 'phase110-test') { Invoke-ToolStep npm.cmd @('run','test:phase110'); return }

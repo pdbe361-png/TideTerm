@@ -6,9 +6,8 @@ import { startDrag, endDrag, breadcrumbs, acceptable } from './paths'
 import ContextMenu, { type MenuEntry } from '../workspace/ContextMenu.vue'
 import type { Preferences } from '../terminal/preferences'
 import { sorted } from './listing'
+import FileKindIcon from './FileKindIcon.vue'
 import {
-  Folder,
-  File,
   FilePenLine,
   Upload,
   Download,
@@ -342,8 +341,7 @@ function selectAction(id: string) {
           @dblclick.prevent="fileDouble(item)"
           @keydown="rowKey($event, item)"
         >
-          <Folder v-if="item.dir" :size="16" color="#83aaed" />
-          <File v-else :size="15" color="#98adc4" />
+          <FileKindIcon :entry="item" />
           <span class="truncate">{{ item.name }}</span>
         </button>
         <button

@@ -16,6 +16,8 @@ await fixture((env) =>
         .filter({ has: p.locator('.split-head', { hasText: '本地回显' }) })
       await log.locator('.xterm-screen').waitFor()
       await foreground.locator('.xterm-screen').waitFor()
+      const initialGutter = (await log.locator('.terminal-gutter').boundingBox()).width
+      assert.ok(initialGutter <= 103)
       await p.evaluate(() => {
         const panes = [...document.querySelectorAll('.pane')]
         const log = panes
@@ -96,6 +98,13 @@ await fixture((env) =>
       await output(p, 'JSON_STREAM_END')
       await log.locator('[data-json-token]').first().waitFor({ state: 'attached' })
       assert.ok((await log.locator('[data-json-token]').count()) <= 320)
+      const finalGutter = (await log.locator('.terminal-gutter').boundingBox()).width
+      assert.equal(finalGutter - initialGutter, 21)
+      assert.ok(
+        (await log.locator('.terminal-gutter .gutter-number').allTextContents()).some((text) =>
+          /^160\d\d$/.test(text),
+        ),
+      )
       const state = await p.evaluate(() => window.outputStress)
       const p95 = state.samples.sort((a, b) => a - b)[Math.ceil(state.samples.length * 0.95) - 1]
       const peak = await ipc(p, 'output_peak')

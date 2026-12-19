@@ -1976,7 +1976,7 @@ void Promise.all([
       <div class="brand flex items-center gap-2.5">
         <img src="../src-tauri/icons/mark.svg" width="30" height="30" alt="" />
         TideTerm
-        <small class="text-xs font-normal text-slate-400">1.1.2</small>
+        <small class="text-xs font-normal text-slate-400">1.1.3</small>
         <button
           v-if="securityStatus?.enabled"
           class="icon ml-auto"

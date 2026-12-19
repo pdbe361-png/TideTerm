@@ -94,7 +94,7 @@ html[lang='en-US'] .shell-select select {
   border-color: light-dark(#bdcedd, #3b8d80);
 }
 .divided .terminal-host {
-  inset: 38px 5px 5px calc(10px + var(--line-gutter-space, 0px));
+  inset: 38px 5px 5px var(--terminal-split-left, 10px);
 }
 .split-head {
   position: absolute;

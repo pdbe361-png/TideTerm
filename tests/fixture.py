@@ -466,6 +466,8 @@ def session(sock):
                             ch.sendall(b'\x1b[?1049hFULLSCREEN JSON FIXTURE')
                             time.sleep(1.4)
                             ch.sendall(b'\x1b[?1049l')
+                        if cmd==b'multiline-highlight':
+                            ch.sendall(plain_prompt+b'cd /root &&\r\n> echo \'continued sample\' --check | sha256sum -c\r\nORDINARY_CONTINUATION_OUTPUT\r\n')
                         status=b'' if cmd==b'unknown' else b'7' if cmd==b'fail' else b'0'
                         if not assisted:
                             ch.sendall(b'sample output\r\n'+prompt)

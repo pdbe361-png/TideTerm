@@ -3,7 +3,7 @@ import type { Terminal } from '@xterm/xterm'
 import { jsonRanges, displayJson, structuredLog } from '../src/terminal/jsonOutput'
 import { outputLine, cellSpans } from '../src/terminal/outputLines'
 import { commandPrompt, copyFormatted, groupOutput } from '../src/terminal/outputViewModel'
-import { LineTimeline } from '../src/terminal/lineTimeline'
+import { LineTimeline, gutterColumns, lineNumberDigits } from '../src/terminal/lineTimeline'
 import { parsePreferences } from '../src/terminal/preferences'
 import { level } from '../src/ops/analysis'
 import { changeWorkspace, readWorkspace } from '../src/workspace/model'
@@ -212,4 +212,17 @@ it('T207 hidden-items preferences persist independently in workspace settings', 
   expect(local).toMatchObject({ filesDual: true, filesRemoteHidden: false, filesLocalHidden: true })
   expect(readWorkspace(local).filesLocalHidden).toBe(true)
   expect(changeWorkspace(local, { op: 'resetLayout' }).filesLocalHidden).toBe(true)
+})
+
+it('T209 compact terminal gutter reserves only the necessary columns and grows by digit count', () => {
+  expect(lineNumberDigits(1)).toBe(2)
+  expect(lineNumberDigits(999)).toBe(3)
+  expect(lineNumberDigits(1000)).toBe(4)
+  expect(lineNumberDigits(16000)).toBe(5)
+  expect(gutterColumns(true, true, 2)).toEqual({ time: 70, number: 16, fold: 14, width: 101 })
+  expect(gutterColumns(true, true, 4).width).toBe(115)
+  expect(gutterColumns(true, true, 5).width).toBe(122)
+  expect(gutterColumns(true, false, 5).width).toBe(85)
+  expect(gutterColumns(false, true, 3).width).toBe(38)
+  expect(gutterColumns(false, false, 5).width).toBe(0)
 })

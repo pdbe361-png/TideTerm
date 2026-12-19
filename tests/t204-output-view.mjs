@@ -25,6 +25,7 @@ await fixture(async (env) => {
       const index = rows.findIndex((row) => row.dataset.continuation === 'true')
       const wrapped = rows[index],
         original = rows[index - 1]
+      const gutterRect = el.querySelector('.terminal-gutter').getBoundingClientRect()
       return {
         sameNumber: wrapped?.dataset.outputLine === original?.dataset.outputLine,
         sameTime:
@@ -35,12 +36,18 @@ await fixture(async (env) => {
         screenY: screen.top,
         lastY: rows.at(-1).getBoundingClientRect().bottom,
         screenBottom: screen.bottom,
+        gutterWidth: gutterRect.width,
+        contentGap: screen.left - gutterRect.right,
       }
     })
     assert.ok(geometry.sameNumber && geometry.sameTime)
-    assert.match(geometry.time, /^\d\d:\d\d:\d\d$/)
+    assert.match(geometry.time, /^\[\d\d:\d\d:\d\d\]$/)
     assert.ok(Math.abs(geometry.firstY - geometry.screenY) < 3, JSON.stringify(geometry))
     assert.ok(Math.abs(geometry.lastY - geometry.screenBottom) < 3, JSON.stringify(geometry))
+    assert.ok(
+      geometry.gutterWidth <= 103 && geometry.contentGap >= 0 && geometry.contentGap < 8,
+      JSON.stringify(geometry),
+    )
     await toolbar.getByRole('button', { name: '日志高亮', exact: true }).click()
     await visible.locator('[data-match=error]').first().waitFor({ state: 'attached' })
     assert.equal(await visible.locator('[data-match=error]').count(), 1)

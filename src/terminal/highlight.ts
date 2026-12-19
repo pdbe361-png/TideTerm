@@ -1,6 +1,8 @@
 import type { Terminal, IDisposable, IMarker, ITheme } from '@xterm/xterm'
 import { cellSpans, logicalStart, outputLine, outputPart, type OutputPart } from './outputLines'
 import { jsonRanges, type JsonTone } from './jsonOutput'
+import { commandSyntax, type CommandContinuation, type CommandTone } from './commandSyntax'
+import { commandPrompt } from './outputViewModel'
 
 type Span = {
   from: number
@@ -9,6 +11,7 @@ type Span = {
   background?: string
   label: string
   json?: boolean
+  command?: boolean
 }
 type Decoration = Span & { x: number; width: number }
 type Painted = { marker: IMarker; signature: string; decorations: IDisposable[] }
@@ -29,13 +32,34 @@ export function jsonColor(tone: JsonTone, theme: ITheme = {}) {
   return colors[tone]
 }
 
+function commandColor(tone: CommandTone, theme: ITheme = {}) {
+  const colors: Record<CommandTone, string> = {
+    command: theme.cyan || '#75bbff',
+    option: theme.magenta || '#d899ff',
+    quoted: theme.yellow || '#eec484',
+    path: theme.blue || '#88aaff',
+    variable: theme.magenta || '#d899ff',
+    operator: theme.green || '#67e2ba',
+    number: theme.magenta || '#d899ff',
+    comment: theme.brightBlack || '#93a3ba',
+    assignment: theme.cyan || '#75bbff',
+  }
+  return colors[tone]
+}
+
 // Decoration-only highlighting: terminal bytes, cursor positions and selection
 // never pass through a formatter. Reuse unchanged physical rows on screen.
 export function highlight(
   term: Terminal,
   keywords = '',
   accent = '#69dcff',
-  options: { words?: boolean; json?: boolean; theme?: ITheme } = { words: true },
+  options: {
+    words?: boolean
+    json?: boolean
+    commands?: boolean
+    theme?: ITheme
+    inputAnchor?: () => { row: number; column: number } | undefined
+  } = { words: true },
 ): IDisposable {
   const literal = new Set(
     keywords
@@ -55,6 +79,8 @@ export function highlight(
     'gi',
   )
   let timer: ReturnType<typeof setTimeout> | undefined
+  let due = 0,
+    lastInput = -Infinity
   let painted: Painted[] = []
   const spanCache = new Map<string, Span[]>()
 
@@ -66,8 +92,8 @@ export function highlight(
     painted.forEach(remove)
     painted = []
   }
-  function spans(text: string, allowJson: boolean): Span[] {
-    const key = (allowJson ? 'J' : 'R') + text
+  function spans(text: string, allowJson: boolean, commandOffset?: number): Span[] {
+    const key = (allowJson ? 'J' : 'R') + (commandOffset ?? '-') + ':' + text
     const cached = spanCache.get(key)
     if (cached) return cached
     const ranges = options.json && allowJson ? jsonRanges(text, false) : []
@@ -91,7 +117,12 @@ export function highlight(
           to = from + word.length
         const custom = literal.has(word.toLowerCase())
         // A JSON level field is authoritative. Custom keywords are still honored.
-        if (!custom && ranges.some((range) => from >= range.start && to <= range.end)) continue
+        if (
+          !custom &&
+          ((commandOffset !== undefined && from >= commandOffset) ||
+            ranges.some((range) => from >= range.start && to <= range.end))
+        )
+          continue
         const good = /^(ok|success|passed|成功)$/i.test(word)
         const warn = /^(warn|警告)/i.test(word)
         const label = custom ? 'custom' : good ? 'good' : warn ? 'warn' : 'error'
@@ -172,6 +203,7 @@ export function highlight(
         if (!registered) continue
         registered.onRender((element) => {
           if (decoration.json) element.dataset.jsonToken = decoration.label
+          else if (decoration.command) element.dataset.commandToken = decoration.label
           else element.dataset.match = decoration.label
         })
         item.decorations.push(registered)
@@ -179,29 +211,85 @@ export function highlight(
       painted.push(item)
     }
 
-    const start = logicalStart(buffer, top) ?? top
-    for (let first = start; first < bottom && remaining;) {
+    let start = logicalStart(buffer, top) ?? top
+    if (options.commands) {
+      // Recover a short multiline command whose first hard line is just above
+      // the viewport. This never scans the entire scrollback for a prompt.
+      for (let n = 0; n < 8 && start > 0; n++) {
+        const earlier = logicalStart(buffer, start - 1)
+        if (earlier === undefined) break
+        start = earlier
+      }
+    }
+    const anchor = options.commands ? options.inputAnchor?.() : undefined
+    let continuation: CommandContinuation | undefined,
+      previousText = ''
+    const priority: { part: OutputPart; matches: Span[] }[] = []
+    const ordinary: { part: OutputPart; matches: Span[] }[] = []
+    for (let first = start; first < bottom;) {
       const line = outputLine(buffer, first, term.cols)
       if (line) {
-        const matches = spans(line.text, true)
-        for (const part of line.parts) row(part, matches)
+        let offset: number | undefined,
+          commandMatches: Span[] = []
+        if (options.commands) {
+          const prompt = commandPrompt(line.text, previousText)
+          const part = anchor && line.parts.find((item) => item.row === anchor.row)
+          const input = part && buffer.getLine(part.row)
+          if (part && input && anchor)
+            offset = part.offset + input.translateToString(false, 0, anchor.column).length
+          else if (prompt) offset = prompt.length
+          else if (continuation) offset = /^> ?/.exec(line.text)?.[0].length ?? 0
+          if (offset !== undefined && offset <= line.text.length) {
+            const syntax = commandSyntax(
+              line.text.slice(offset),
+              part || prompt ? undefined : continuation,
+            )
+            commandMatches = syntax.tokens.map((token) => ({
+              from: offset! + token.from,
+              to: offset! + token.to,
+              foreground: commandColor(token.tone, options.theme),
+              label: token.tone,
+              command: true,
+            }))
+            continuation = syntax.continuation
+          } else continuation = undefined
+          previousText = line.text
+        }
+        if (line.last >= top) {
+          const matches = [...commandMatches, ...spans(line.text, offset === undefined, offset)]
+          const target = commandMatches.length ? priority : ordinary
+          for (const part of line.parts) {
+            if (part.row >= top && part.row < bottom && matches.length)
+              target.push({ part, matches })
+          }
+        }
         first = line.last + 1
       } else {
         // Oversized or heavily wrapped logs still get ordinary keyword highlighting.
+        continuation = undefined
+        previousText = ''
         do {
           if (first >= top && options.words) {
             const part = { row: first, offset: 0, ...outputPart(buffer, first, term.cols) }
-            row(part, spans(part.text, false))
+            ordinary.push({ part, matches: spans(part.text, false) })
           }
           first++
-        } while (first < bottom && remaining && buffer.getLine(first)?.isWrapped)
+        } while (first < bottom && buffer.getLine(first)?.isWrapped)
       }
     }
+    // Current command rows receive the decoration budget before older log rows.
+    for (const item of priority.reverse()) row(item.part, item.matches)
+    for (const item of ordinary) row(item.part, item.matches)
     for (const item of previous.values()) remove(item)
   }
 
   const schedule = () => {
-    if (!timer) timer = setTimeout(paint, 120)
+    const now = performance.now()
+    const delay = options.commands && now - lastInput < 1200 ? 32 : 120
+    if (timer && due <= now + delay) return
+    clearTimeout(timer)
+    due = now + delay
+    timer = setTimeout(paint, delay)
   }
   const events = [
     term.onWriteParsed(schedule),
@@ -209,6 +297,12 @@ export function highlight(
     term.onResize(schedule),
     term.buffer.onBufferChange(schedule),
   ]
+  if (options.commands)
+    events.push(
+      term.onData(() => {
+        lastInput = performance.now()
+      }),
+    )
   document.addEventListener('visibilitychange', schedule)
   schedule()
   return {

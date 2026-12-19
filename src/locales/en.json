@@ -2414,6 +2414,7 @@
   "镜像": "Image",
   "阈值设为 0 可关闭对应告警。服务和容器告警基于相邻有效明细的状态变化。": "Set a threshold to 0 to disable that alert. Service and container alerts use state changes across valid inventory samples.",
   "自动高亮 JSON 输出": "Highlight JSON output automatically",
+  "命令语法高亮": "Command syntax highlighting",
   "显示输出时间": "Show output time",
   "显示逻辑行号": "Show logical line numbers",
   "左栏显示本机接收输出时间和逻辑行号，软换行沿用原行号。工具栏输出视图可美化 JSON、折叠命令输出。": "The gutter shows the local output time and logical line number. Soft wraps keep the same number. Open the output view to format JSON and fold command output.",
