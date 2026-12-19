@@ -449,6 +449,23 @@ def session(sock):
                         if cmd==b'sudo':ch.sendall(b'Password: ')
                         if cmd in [b'alt',b'sudo']:continue
                         if cmd==b'long':ch.sendall(b'output\r\n'*2100)
+                        if cmd==b'jsonlog':
+                            logs=[
+                                {'level':'info','message':'Generating types (no error)','timestamp':'2026-12-19 03:29:40'},
+                                {'level':'warn','message':'中文测试 '+('wrapped data '*16)+'done','timestamp':'2026-12-19 03:29:42','id':900719925474099312345},
+                            ]
+                            for item in logs:
+                                data=(json.dumps(item,ensure_ascii=False,separators=(',',':'))+'\r\n').encode()
+                                for offset in range(0,len(data),13):ch.sendall(data[offset:offset+13])
+                            ch.sendall(b'BUILD_READY {"boot":12,"enabled":false,"mode":"verify"}\r\nERROR ordinary fixture\r\n')
+                        if cmd==b'jsonlive':
+                            ch.sendall(b'{"level":"info","message":"LIVE FIRST"}\r\n')
+                            time.sleep(1.6)
+                            ch.sendall(b'{"level":"error","message":"LIVE SECOND"}\r\n')
+                        if cmd==b'json-alt':
+                            ch.sendall(b'\x1b[?1049hFULLSCREEN JSON FIXTURE')
+                            time.sleep(1.4)
+                            ch.sendall(b'\x1b[?1049l')
                         status=b'' if cmd==b'unknown' else b'7' if cmd==b'fail' else b'0'
                         if not assisted:
                             ch.sendall(b'sample output\r\n'+prompt)
@@ -458,6 +475,12 @@ def session(sock):
             if data==b'BURST':
                 for _ in range(128):ch.sendall((b'x'*62+b'\r\n')*256)
                 ch.sendall(b'END_BURST\r\n')
+            elif data==b'JSONBURST':
+                start=time.monotonic()
+                for batch in range(160):
+                    ch.sendall(b''.join((json.dumps({'seq':n,'level':'warn' if n%8==0 else 'info','message':'json streaming fixture','ok':n%8!=0},separators=(',',':'))+'\r\n').encode() for n in range(batch*100,(batch+1)*100)))
+                    time.sleep(max(0,start+(batch+1)*.05-time.monotonic()))
+                ch.sendall(b'JSON_STREAM_END\r\n')
             elif data in (b'REPLAY',b'HALFLOG',b'R2LOG'):
                 start=time.monotonic()
                 for i in range(400 if data==b'R2LOG' else 36000 if data==b'HALFLOG' else 12000):

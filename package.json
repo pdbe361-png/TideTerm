@@ -1,7 +1,7 @@
 {
   "name": "tideterm",
   "private": true,
-  "version": "1.1.1",
+  "version": "1.1.2",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -18,6 +18,7 @@
     "test:phase105": "node tests/t187-online-update.mjs",
     "test:phase110": "node tests/t191-monitoring.mjs && node tests/t192-monitor-stress.mjs && node tests/t193-monitor-chart.mjs",
     "test:phase111": "node tests/t197-external-editor.mjs && node tests/t199-locked-close.mjs && node tests/t201-file-defaults.mjs && node tests/t202-remember-layout.mjs",
+    "test:phase112": "node tests/t204-output-view.mjs && node tests/t207-hidden-items.mjs && node tests/t208-output-stress.mjs",
     "test:bash-wsl": "node tests/integrated-bash.mjs",
     "test:phase95": "node tests/t159.mjs && node tests/t161.mjs && node tests/t160.mjs && node tests/t162.mjs && node tests/t163-soak.mjs --smoke && node tests/t164-ipc.mjs && node tests/upgrade.mjs && node tests/t99.mjs",
     "test:soak95": "node tests/t163-soak.mjs",

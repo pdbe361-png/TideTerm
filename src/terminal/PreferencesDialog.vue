@@ -580,6 +580,25 @@ onMounted(() => box.value?.showModal())
           </p>
           <h3>{{ uiText('日志与布局') }}</h3>
           <label class="switch">
+            <input type="checkbox" v-model="draft.jsonHighlight" />
+            {{ uiText('自动高亮 JSON 输出') }}
+          </label>
+          <label class="switch">
+            <input type="checkbox" v-model="draft.showLineTimestamps" />
+            {{ uiText('显示输出时间') }}
+          </label>
+          <label class="switch">
+            <input type="checkbox" v-model="draft.showLineNumbers" />
+            {{ uiText('显示逻辑行号') }}
+          </label>
+          <p>
+            {{
+              uiText(
+                '左栏显示本机接收输出时间和逻辑行号，软换行沿用原行号。工具栏输出视图可美化 JSON、折叠命令输出。',
+              )
+            }}
+          </p>
+          <label class="switch">
             {{ uiText('关键字') }}
             <input
               v-model="draft.keywords"

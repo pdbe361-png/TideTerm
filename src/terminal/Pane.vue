@@ -2,11 +2,11 @@
 import { uiText, uiMessage } from '../i18n'
 import { displayTabName } from '../sessions/navigation'
 import { displayHintHelp } from './catalog'
-import { computed, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { computed, ref, shallowRef, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { InputTiming } from '../stability/inputTiming'
 import { isLocked } from '../stability/security'
 import { copyText } from '../stability/clipboard'
-import { EyeOff } from 'lucide-vue-next'
+import { ChevronRight, EyeOff } from 'lucide-vue-next'
 import { AdaptivePrediction } from '../stability/adaptivePrediction'
 import { frameTask } from '../stability/frameTask'
 import { lineBudget, OutputQueue } from '../stability/output'
@@ -16,6 +16,7 @@ import {
   terminalOptions,
   terminalColors,
   terminalBackground,
+  colorValue,
   type Preferences,
 } from './preferences'
 import { loadJournal } from './journal'
@@ -33,6 +34,10 @@ import { Terminal, type IDisposable } from '@xterm/xterm'
 import type { WebglAddon } from '@xterm/addon-webgl'
 import { capture } from '../ops/analysis'
 import { highlight } from './highlight'
+import { LineTimeline, displayTime, type LineMetadata } from './lineTimeline'
+import { recentOutput, outputFrom, type RecentOutput } from './outputLines'
+import { commandPrompt, type ViewRow } from './outputViewModel'
+import OutputView from './OutputView.vue'
 import { FitAddon } from '@xterm/addon-fit'
 import { createFinder, containsText, type FindOptions } from './finder'
 import { Connection, explain, isReadOnly, type Prompt, type Event } from '../ipc'
@@ -157,11 +162,18 @@ let highlights: IDisposable | undefined
 function syncHighlight() {
   highlights?.dispose()
   highlights =
-    props.visible && props.tab.highlight
-      ? highlight(term, props.preferences.keywords, props.preferences.accent)
+    term.element &&
+    props.visible &&
+    !hidden.value &&
+    (props.tab.highlight || props.preferences.jsonHighlight)
+      ? highlight(term, props.preferences.keywords, props.preferences.accent, {
+          words: !!props.tab.highlight,
+          json: props.preferences.jsonHighlight,
+          theme: colors.value,
+        })
       : undefined
 }
-watch(() => props.visible && props.tab.highlight, syncHighlight)
+watch(() => [props.visible, hidden.value, props.tab.highlight], syncHighlight)
 const fit = new FitAddon()
 const search = createFinder(term, (text) => {
   if (props.active) emit('matches', text)
@@ -196,6 +208,155 @@ let disposed = false,
   frame = 0
 let expected = 0
 const subs: IDisposable[] = []
+let timeline: LineTimeline | undefined
+type GutterRow = { row: number; meta?: LineMetadata; fold: boolean }
+const gutterWidth = computed(() => {
+  const width =
+    Number(props.preferences.showLineTimestamps) * 70 +
+    Number(props.preferences.showLineNumbers) * 49
+  return width ? width + 21 : 0
+})
+const gutterRows = shallowRef<GutterRow[]>([])
+const gutterGeometry = shallowRef({ top: 0, rowHeight: 0 })
+let gutterDirty = true,
+  gutterSignature = ''
+const gutterWork = frameTask(() => {
+  if (
+    disposed ||
+    !props.visible ||
+    hidden.value ||
+    document.hidden ||
+    !gutterWidth.value ||
+    !timeline
+  )
+    return
+  if (gutterDirty) {
+    const screen = host.value?.querySelector<HTMLElement>('.xterm-screen')
+    if (!host.value || !screen?.clientHeight || !term.rows) return
+    gutterGeometry.value = {
+      top: host.value.offsetTop + screen.offsetTop,
+      rowHeight: screen.clientHeight / term.rows,
+    }
+    gutterDirty = false
+  }
+  const buffer = term.buffer.active,
+    cursor = buffer.baseY + buffer.cursorY
+  const rows = timeline.visible().map((meta, index) => {
+    const row = buffer.viewportY + index
+    let fold = false
+    if (meta && !meta.continuation && row < cursor) {
+      const text = buffer.getLine(row)?.translateToString(true) ?? ''
+      const prompt = commandPrompt(text)
+      fold = !!prompt && !!text.slice(prompt.length).trim()
+    }
+    return { row, meta, fold }
+  })
+  const signature = JSON.stringify(rows)
+  if (signature !== gutterSignature) {
+    gutterSignature = signature
+    gutterRows.value = rows
+  }
+})
+function scheduleGutter(geometry = false) {
+  if (geometry) gutterDirty = true
+  if (props.visible && gutterWidth.value && !hidden.value) gutterWork.schedule()
+}
+
+const outputRows = shallowRef<ViewRow[]>([])
+const outputLimited = ref(false),
+  outputFollowing = ref(true),
+  outputSelection = ref(false)
+const initialFold = ref<string>()
+let outputTimer: ReturnType<typeof setTimeout> | undefined
+function assignOutput(sample: RecentOutput) {
+  const seen = new Set<string>()
+  const rows = sample.lines.map(({ first, text }) => {
+    const meta = timeline?.metadata(first)
+    let key = meta ? 'line-' + meta.number : 'row-' + first
+    if (seen.has(key)) key += '-' + first
+    seen.add(key)
+    return { key, text, meta }
+  })
+  outputRows.value = rows
+  outputLimited.value = sample.limited
+}
+function refreshOutput() {
+  if (!props.tab.outputView || !outputFollowing.value || hidden.value || disposed) return
+  assignOutput(recentOutput(term))
+}
+function scheduleOutput() {
+  if (
+    !props.tab.outputView ||
+    !outputFollowing.value ||
+    !props.visible ||
+    document.hidden ||
+    outputTimer
+  )
+    return
+  outputTimer = setTimeout(() => {
+    outputTimer = undefined
+    refreshOutput()
+  }, 240)
+}
+function closeOutput(restoreFocus = true) {
+  clearTimeout(outputTimer)
+  outputTimer = undefined
+  props.tab.outputView = false
+  outputRows.value = []
+  initialFold.value = undefined
+  if (restoreFocus) void nextTick(focus)
+}
+function openOutput(row?: number) {
+  if (disposed || hidden.value || !props.active || term.buffer.active.type !== 'normal') return
+  if (props.tab.outputView) return closeOutput()
+  outputFollowing.value = row === undefined
+  outputSelection.value = false
+  initialFold.value = undefined
+  props.tab.outputView = true
+  if (row !== undefined) {
+    assignOutput(outputFrom(term, row))
+    initialFold.value = outputRows.value[0]?.key
+    return
+  }
+  const selection = term.getSelection()
+  if (selection) {
+    const selected = selection.slice(-256 * 1024).split(/\r?\n/)
+    outputRows.value = selected
+      .slice(-500)
+      .map((text, index) => ({ key: 'selection-' + index, text }))
+    outputLimited.value = selection.length > 256 * 1024 || selected.length > 500
+    outputSelection.value = true
+    outputFollowing.value = false
+  } else refreshOutput()
+}
+function followOutput(following: boolean) {
+  outputFollowing.value = following
+  if (following) {
+    outputSelection.value = false
+    refreshOutput()
+  }
+}
+watch(
+  () => [props.active, props.visible, hidden.value],
+  () => {
+    if (!props.active || !props.visible || hidden.value) {
+      if (props.tab.outputView) closeOutput(false)
+    }
+    if (!props.visible || hidden.value) {
+      gutterWork.clear()
+      gutterRows.value = []
+      gutterSignature = ''
+    } else scheduleGutter(true)
+  },
+)
+watch(
+  gutterWidth,
+  () => {
+    scheduleGutter(true)
+    measure()
+  },
+  { flush: 'post' },
+)
 const syncScrollWork = frameTask(() => {
   if (!props.active || !props.visible || !props.split || disposed) return
   const b = term.buffer.active
@@ -222,6 +383,7 @@ function paste(text: string) {
   if (
     !disposed &&
     !hidden.value &&
+    !props.tab.outputView &&
     !readOnly.value &&
     props.active &&
     props.tab.phase === 'online'
@@ -243,7 +405,15 @@ function onPaste(e: ClipboardEvent) {
   checkPaste(e.clipboardData?.getData('text/plain') ?? '')
 }
 function checkPaste(text: string) {
-  if (!text || disposed || hidden.value || !props.active || props.tab.phase !== 'online') return
+  if (
+    !text ||
+    disposed ||
+    hidden.value ||
+    props.tab.outputView ||
+    !props.active ||
+    props.tab.phase !== 'online'
+  )
+    return
   if (readOnly.value) {
     emit('notify', '当前连接已启用只读保护')
     return
@@ -287,7 +457,7 @@ function copySelection() {
   }
 }
 async function clipboardPaste() {
-  if (disposed || !props.active || props.tab.phase !== 'online') return
+  if (disposed || props.tab.outputView || !props.active || props.tab.phase !== 'online') return
   if (readOnly.value) {
     emit('notify', '当前连接已启用只读保护')
     return
@@ -449,6 +619,7 @@ function measure() {
     if (!props.visible || !host.value?.clientWidth || !host.value.clientHeight || disposed) return
     fit.fit()
     adjustHistory()
+    scheduleGutter(true)
     props.tab.cols = term.cols
     props.tab.rows = term.rows
     shell.layout()
@@ -507,7 +678,14 @@ async function syncRenderer() {
 }
 watch(() => props.active && props.accelerate, syncRenderer, { flush: 'post' })
 const focus = () => {
-  if (disposed || hidden.value || !props.active || document.querySelector('dialog[open]')) return
+  if (
+    disposed ||
+    hidden.value ||
+    props.tab.outputView ||
+    !props.active ||
+    document.querySelector('dialog[open]')
+  )
+    return
   if (question.value) answerForm.value?.querySelector<HTMLElement>('input,button')?.focus()
   else term.focus()
 }
@@ -562,8 +740,14 @@ watch(
   },
 )
 function wakeOutput() {
-  if (document.hidden) timing.cancel()
-  else if (props.visible) writer.foreground()
+  if (document.hidden) {
+    timing.cancel()
+    gutterWork.clear()
+  } else if (props.visible) {
+    writer.foreground()
+    scheduleGutter(true)
+    scheduleOutput()
+  }
 }
 onMounted(() => {
   removeVisibility = watchTerminalVisibility(wakeOutput)
@@ -571,6 +755,8 @@ onMounted(() => {
   term.loadAddon(fit)
   term.open(host.value!)
   adjustHistory()
+  timeline = new LineTimeline(term)
+  props.tab.outputView = false
   shell.mount()
   props.tab.cwd = undefined
   subs.push(
@@ -599,6 +785,16 @@ onMounted(() => {
   subs.push(
     term.onScroll(() => {
       if (props.active && props.visible && props.split && !disposed) syncScrollWork.schedule()
+      scheduleGutter()
+    }),
+    term.onWriteParsed(() => {
+      scheduleGutter()
+      scheduleOutput()
+    }),
+    term.onResize(() => scheduleGutter(true)),
+    term.buffer.onBufferChange(() => {
+      if (term.buffer.active.type !== 'normal' && props.tab.outputView) closeOutput()
+      scheduleGutter(true)
     }),
     term.onKey(({ domEvent: e }) => {
       if (
@@ -623,7 +819,12 @@ onMounted(() => {
       if (sample && automatic()) props.tab.predicting = adaptive.sample(sample.first)
     }),
     term.onData((data) => {
-      if (!hidden.value && !readOnly.value && props.tab.phase === 'online') {
+      if (
+        !hidden.value &&
+        !props.tab.outputView &&
+        !readOnly.value &&
+        props.tab.phase === 'online'
+      ) {
         if (Date.now() - (props.tab.activity || 0) > 500) props.tab.activity = Date.now()
         conn?.send(encoder.encode(data))
       }
@@ -631,7 +832,7 @@ onMounted(() => {
   )
   subs.push(
     term.onBinary((data) => {
-      if (!hidden.value && !readOnly.value && props.tab.phase === 'online')
+      if (!hidden.value && !props.tab.outputView && !readOnly.value && props.tab.phase === 'online')
         conn?.send(Uint8Array.from(data, (c) => c.charCodeAt(0)))
     }),
   )
@@ -643,6 +844,9 @@ onBeforeUnmount(() => {
   removeVisibility?.()
   releaseHistory?.()
   writer.dispose()
+  gutterWork.clear()
+  closeOutput(false)
+  timeline?.dispose()
   syncScrollWork.clear()
   window.removeEventListener('mouseup', selectedByMouse)
   removeHostObserver?.()
@@ -656,6 +860,7 @@ onBeforeUnmount(() => {
   term.dispose()
 })
 defineExpose({
+  toggleOutput: () => openOutput(),
   showRemote: () => {
     remoteOpen.value = true
   },
@@ -688,6 +893,7 @@ defineExpose({
   paste,
   command: (text: string, run: boolean) => {
     if (disposed || hidden.value || props.tab.phase !== 'online' || readOnly.value) return
+    if (props.tab.outputView) closeOutput()
     if (props.tab.nativeReady && (run || /[\r\n]/.test(text))) shell.forget()
     term.paste(text)
     if (run && (term.modes.bracketedPasteMode || !/[\n\r]$/.test(text)))
@@ -696,6 +902,8 @@ defineExpose({
   disconnect: () => conn?.close(),
   clear: () => {
     term.clear()
+    scheduleGutter(true)
+    scheduleOutput()
     focus()
   },
   contains: (word: string, options: FindOptions, cancelled: () => boolean) =>
@@ -711,6 +919,9 @@ defineExpose({
     :style="{
       '--terminal-bg': colors.background,
       '--viewport-bg': preferences.opacity < 100 ? 'transparent' : colors.background,
+      '--line-gutter-space': gutterWidth + 'px',
+      '--gutter-muted': colorValue(preferences, 'brightBlack'),
+      '--gutter-number': colorValue(preferences, 'cyan'),
       backgroundColor: backdrop,
     }"
   >
@@ -742,6 +953,41 @@ defineExpose({
       <button class="ghost" @click="revealTerminal">{{ uiText('显示终端') }}</button>
     </div>
     <div
+      v-if="gutterWidth && visible && !hidden && gutterRows.length"
+      class="terminal-gutter"
+      :style="{ top: gutterGeometry.top + 'px', width: gutterWidth + 'px' }"
+      :aria-label="uiText('终端时间与行号')"
+    >
+      <div
+        v-for="item in gutterRows"
+        :key="item.row"
+        class="terminal-gutter-row"
+        :style="{
+          height: gutterGeometry.rowHeight + 'px',
+          lineHeight: gutterGeometry.rowHeight + 'px',
+        }"
+        :data-output-line="item.meta?.number"
+        :data-continuation="item.meta?.continuation || undefined"
+      >
+        <span v-if="preferences.showLineTimestamps" class="gutter-time">
+          {{ item.meta ? displayTime(item.meta.time) : '' }}
+        </span>
+        <span v-if="preferences.showLineNumbers" class="gutter-number">
+          {{ item.meta ? (item.meta.continuation ? '↳' : item.meta.number) : '' }}
+        </span>
+        <button
+          v-if="item.fold"
+          class="gutter-fold"
+          :aria-label="uiText('折叠命令输出')"
+          :title="uiText('在输出视图中折叠此命令')"
+          @click="openOutput(item.row)"
+        >
+          <ChevronRight :size="13" />
+        </button>
+        <span v-else class="gutter-fold-placeholder"></span>
+      </div>
+    </div>
+    <div
       ref="host"
       @mousedown.capture="beginSelect"
       @contextmenu.capture="context"
@@ -749,8 +995,22 @@ defineExpose({
       @drop.prevent.stop.capture="dropPath"
       @paste.capture="onPaste"
       class="terminal-host"
-      :inert="hidden"
+      :inert="hidden || tab.outputView"
       :aria-label="displayTabName(tab)"
+    />
+    <OutputView
+      v-if="tab.outputView && visible && active && !hidden"
+      :class="{ 'output-in-split': split }"
+      :rows="outputRows"
+      :limited="outputLimited"
+      :following="outputFollowing"
+      :selection="outputSelection"
+      :numbers="preferences.showLineNumbers"
+      :timestamps="preferences.showLineTimestamps"
+      :initial-fold="initialFold"
+      @close="closeOutput()"
+      @follow="followOutput"
+      @notify="emit('notify', $event)"
     />
     <span v-if="previewText" class="ghost-hint echo-preview" :style="ghostStyle" aria-hidden="true">
       {{ previewText }}
@@ -978,6 +1238,59 @@ defineExpose({
   </div>
 </template>
 <style scoped>
+.terminal-gutter {
+  position: absolute;
+  left: 10px;
+  font:
+    11px Consolas,
+    'Microsoft YaHei UI',
+    monospace;
+  font-variant-numeric: tabular-nums;
+  color: var(--gutter-muted);
+  border-right: 1px solid color-mix(in srgb, var(--gutter-muted) 22%, transparent);
+  pointer-events: none;
+  user-select: none;
+  overflow: hidden;
+}
+.divided .terminal-gutter {
+  left: 4px;
+}
+.terminal-gutter-row {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.gutter-time {
+  flex: none;
+  width: 70px;
+}
+.gutter-number {
+  flex: none;
+  width: 49px;
+  padding-right: 5px;
+  text-align: right;
+  color: var(--gutter-number);
+}
+.gutter-fold,
+.gutter-fold-placeholder {
+  flex: none;
+  width: 19px;
+}
+.gutter-fold {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  color: var(--gutter-number);
+  border-radius: 4px;
+}
+.gutter-fold:hover {
+  background: color-mix(in srgb, var(--gutter-number) 17%, transparent);
+}
+.output-in-split {
+  top: 29px;
+}
 .privacy-masked > :not(.privacy-mask):not(.split-head),
 .privacy-masked > :not(.privacy-mask):not(.split-head) * {
   visibility: hidden !important;

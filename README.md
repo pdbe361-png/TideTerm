@@ -4,7 +4,7 @@ TideTerm 是面向 Windows 的桌面 SSH 客户端。它提供多会话终端、
 
 TideTerm is a desktop SSH client for Windows with multi-session terminals, command suggestions, file transfers, and operations tooling.
 
-当前源码版本为 **1.1.1**。本版加入可选本机编辑器、远程文件默认双击编辑、文件布局记忆和可选的上次标签恢复，并完善锁定窗口退出。综合监控提供多主机资源曲线、Linux 进程及端口、Docker 容器资源、systemd 服务和告警。运维中心的「配置与版本」提供在线更新、已签名历史版本回退和本地安装管理。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
+当前源码版本为 **1.1.2**。本版加入 JSON 自动着色与格式化、结构化日志视图、终端输出时间和逻辑行号、命令输出折叠、本地及远程隐藏项记忆，并优化可见终端高亮。已有的本机编辑器、远程文件布局及标签恢复、综合监控、在线更新和已签名历史版本回退继续可用。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
 
 ## 功能
 
@@ -13,6 +13,7 @@ TideTerm is a desktop SSH client for Windows with multi-session terminals, comma
 - Windows 托盘、可配置全局唤起热键、中英文界面、界面主题与缩放、窗口位置记忆、可选启动版本提醒、快捷命令和历史提示。
 - SFTP 文件浏览、上传下载、双栏管理、远程文本编辑、VS Code 和其他本机编辑器、文件搜索、目录同步与断点续传，支持单击选中、双击编辑和文件布局记忆。
 - 自动重连、输入及网络延迟诊断、可选预测回显和分批输出渲染。
+- JSON 语法与日志级别着色、终端输出时间和逻辑行号、可折叠命令输出视图，支持简洁日志、缩进文本和原文复制。
 - 综合监控可选择现有 SSH 标签，查看 CPU、内存、Swap、磁盘、网络、负载、延迟、系统信息、进程、端口、容器和服务，支持暂停、后台监控、采样限流及可配置告警。
 - 主密码、Windows Hello 与离机锁定、生产命令确认、只读连接、脱敏操作审计、加密配置备份和自动快照。
 - 敏感终端内容遮罩、可选剪贴板过期清理、浅色/深色/系统主题、独立配置和便携数据目录。
@@ -33,7 +34,7 @@ npm run desktop
 ./run.ps1 package
 ```
 
-产物保存在 `artifacts/1.1.1/`，包括 NSIS 安装包、便携 ZIP、SHA-256 校验清单、版本绑定的签名与 `latest.json`。GitHub Actions 在推送对应版本标签后构建、测试和验证 Release 草稿，并发布验证通过的五项资产。
+产物保存在 `artifacts/1.1.2/`，包括 NSIS 安装包、便携 ZIP、SHA-256 校验清单、版本绑定的签名与 `latest.json`。GitHub Actions 在推送对应版本标签后构建、测试和验证 Release 草稿，并发布验证通过的五项资产。
 
 如当前 Windows 用户具有受信任的代码签名证书及私钥，可设置环境变量 `TIDETERM_SIGN_THUMBPRINT` 和 `TIDETERM_SIGN_TIMESTAMP`，分别提供证书指纹及 RFC 3161 时间戳服务，再构建签名包。
 
@@ -55,6 +56,12 @@ npm run desktop
 
 文件面板记住单栏或双栏、停靠位置和尺寸、本地目录以及已保存会话的远程目录。终端设置 → 工作区布局中可开启恢复上次打开的标签，正常退出记录已保存会话、标签顺序、活动标签、分屏和文件面板，启动后以离线标签恢复，重新连接后显示对应文件面板。空闲锁定窗口右上角直接退出，需保护的工作仍使用退出确认。
 
+### JSON 与终端输出视图
+
+终端设置 → 终端增强，可独立开启 JSON 自动高亮、输出时间与逻辑行号。时间取本机处理输出的时间，软换行共享所属逻辑行的时间和行号。工具栏大括号按钮提供简洁日志、JSON 缩进和原始文本阅读模式。识别出常见 Shell 命令提示符时，左栏折叠按钮进入该段输出的阅读视图，支持展开、复制原文、跟随最新输出或暂停。返回终端可继续输入。阅读范围为终端选区或有限的近期普通终端内容。
+
+文件管理本地、远程隐藏项的勾选状态独立记忆，关闭面板、切换连接及重启后恢复。
+
 ### 综合监控
 
 打开左侧「综合监控」或运维中心的同名页面，选择已连接的 SSH 标签并点击开始监控。Linux 资源采样间隔可设为 5–60 秒，明细间隔为 15–120 秒，同时采样 1–4 路，单窗口可选择最多 50 个连接。查询复用现有认证连接，连接代次变化后重新选择。退出看板可以继续采样，暂停、停止或锁定应用时取消正在进行的采样。
@@ -75,6 +82,7 @@ python -m pip install -r tests/requirements.txt
 ./run.ps1 phase105-test
 ./run.ps1 phase110-test
 ./run.ps1 phase111-test
+./run.ps1 phase112-test
 ```
 
 原生集成测试需要 Microsoft Edge WebView2 和 Python，使用临时数据目录、合成会话及本机回环 SSH 服务。`tests/verify-package.ps1` 可核对安装包、ZIP、版本、更新清单及校验值。在线更新专项需要上一版归档及 Tauri NSIS 编译工具，测试使用临时签名密钥和本机发布服务。执行 `./tests/verify-install.ps1 -PreviousVersion 1.1.0` 可进行独立 QA 安装、升级、回退和卸载测试，`./tests/verify-maintenance-launch.ps1` 使用 Release 应用及隔离 NSIS 测试程序核验真实的退出交接。已安装 VS Code 时，还可执行 `node tests/verify-external-editor-release.mjs` 验证实际外部编辑器调用。

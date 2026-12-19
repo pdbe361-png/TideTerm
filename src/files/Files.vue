@@ -33,6 +33,8 @@ const props = defineProps<{
   preferences: Preferences
   defaultDual: boolean
   localDirectory: string
+  remoteHidden: boolean
+  localHidden: boolean
 }>()
 const emit = defineEmits<{
   edit: [
@@ -50,6 +52,7 @@ const emit = defineEmits<{
   notify: [message: string]
   fileMode: [dual: boolean]
   localDirectory: [path: string]
+  hiddenItems: [local: boolean, shown: boolean]
 }>()
 const id = { tabId: props.tab.tabId, connectionId: props.tab.connectionId }
 const readOnly = computed(() => isReadOnly(props.tab.target))
@@ -570,6 +573,8 @@ onBeforeUnmount(() => {
         :browser="local"
         :active="active"
         :preferences="preferences"
+        :show-hidden="localHidden"
+        @hidden-items="emit('hiddenItems', true, $event)"
         @copy="copyPath"
         @item-batch="batch(true, [local.child($event.name)])"
         @batch="batch(true)"
@@ -581,6 +586,8 @@ onBeforeUnmount(() => {
         :browser="remote"
         :active="active"
         :preferences="preferences"
+        :show-hidden="remoteHidden"
+        @hidden-items="emit('hiddenItems', false, $event)"
         :connection="id.connectionId"
         @copy="copyPath"
         @cd="showCd"

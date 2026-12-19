@@ -40,6 +40,8 @@ pub struct WorkspaceState {
     files: DockState,
     files_dual: bool,
     files_local_directory: String,
+    files_remote_hidden: bool,
+    files_local_hidden: bool,
 }
 impl Default for WorkspaceState {
     fn default() -> Self {
@@ -52,6 +54,8 @@ impl Default for WorkspaceState {
             files: DockState::new(DockSide::Right, 330, 270),
             files_dual: false,
             files_local_directory: String::new(),
+            files_remote_hidden: false,
+            files_local_hidden: false,
         }
     }
 }
@@ -94,6 +98,10 @@ pub enum WorkspaceChange {
     },
     LocalDirectory {
         path: String,
+    },
+    FileHidden {
+        local: bool,
+        shown: bool,
     },
     ResetLayout,
 }
@@ -198,6 +206,13 @@ impl WorkspaceState {
                 }
                 self.files_local_directory = path;
             }
+            WorkspaceChange::FileHidden { local, shown } => {
+                if local {
+                    self.files_local_hidden = shown;
+                } else {
+                    self.files_remote_hidden = shown;
+                }
+            }
             WorkspaceChange::ResetLayout => {
                 let defaults = Self::default();
                 self.sidebar_width = defaults.sidebar_width;
@@ -252,6 +267,50 @@ pub async fn update_workspace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn hidden_items_preference_is_independent_and_persists() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Storage::new(directory.path()).await.unwrap();
+        let legacy: WorkspaceState = serde_json::from_str(r#"{"filesDual":true}"#).unwrap();
+        assert!(!legacy.files_remote_hidden && !legacy.files_local_hidden);
+        let (remote, local) = tokio::join!(
+            update(
+                &store.db,
+                WorkspaceChange::FileHidden {
+                    local: false,
+                    shown: true
+                }
+            ),
+            update(
+                &store.db,
+                WorkspaceChange::FileHidden {
+                    local: true,
+                    shown: true
+                }
+            )
+        );
+        remote.unwrap();
+        local.unwrap();
+        update(
+            &store.db,
+            WorkspaceChange::FileHidden {
+                local: true,
+                shown: false,
+            },
+        )
+        .await
+        .unwrap();
+        store.db.close().await;
+        let reopened = Storage::new(directory.path()).await.unwrap();
+        let state = read(&reopened.db).await.unwrap();
+        assert!(state.files_remote_hidden && !state.files_local_hidden);
+        assert!(state.valid_backup());
+        let reset = update(&reopened.db, WorkspaceChange::ResetLayout)
+            .await
+            .unwrap();
+        assert!(reset.files_remote_hidden && !reset.files_local_hidden);
+    }
 
     #[tokio::test]
     async fn file_panel_mode_and_local_directory_are_preserved_independently() {

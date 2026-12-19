@@ -11,6 +11,8 @@ export type WorkspaceState = {
   files: DockState
   filesDual: boolean
   filesLocalDirectory: string
+  filesRemoteHidden: boolean
+  filesLocalHidden: boolean
 }
 export type WorkspaceChange =
   | { op: 'group'; path: string; collapsed: boolean }
@@ -19,6 +21,7 @@ export type WorkspaceChange =
   | ({ op: 'dock'; panel: PanelName } & Partial<DockState>)
   | { op: 'fileMode'; dual: boolean }
   | { op: 'localDirectory'; path: string }
+  | { op: 'fileHidden'; local: boolean; shown: boolean }
   | { op: 'resetLayout' }
 
 export const defaultWorkspace = (): WorkspaceState => ({
@@ -30,6 +33,8 @@ export const defaultWorkspace = (): WorkspaceState => ({
   files: { side: 'right', width: 330, height: 270, open: false },
   filesDual: false,
   filesLocalDirectory: '',
+  filesRemoteHidden: false,
+  filesLocalHidden: false,
 })
 const integer = (value: unknown, min: number, max: number, fallback: number) =>
   typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
@@ -42,6 +47,8 @@ export function readWorkspace(raw: unknown): WorkspaceState {
   const v = object(raw)
   const next = defaultWorkspace()
   next.filesDual = v.filesDual === true
+  next.filesRemoteHidden = v.filesRemoteHidden === true
+  next.filesLocalHidden = v.filesLocalHidden === true
   if (
     typeof v.filesLocalDirectory === 'string' &&
     v.filesLocalDirectory.length <= 4096 &&
@@ -85,7 +92,10 @@ export function changeWorkspace(current: WorkspaceState, change: WorkspaceChange
   else if (change.op === 'sidebar') next.sidebarWidth = change.width
   else if (change.op === 'fileMode') next.filesDual = change.dual
   else if (change.op === 'localDirectory') next.filesLocalDirectory = change.path
-  else if (change.op === 'dock') {
+  else if (change.op === 'fileHidden') {
+    if (change.local) next.filesLocalHidden = change.shown
+    else next.filesRemoteHidden = change.shown
+  } else if (change.op === 'dock') {
     const { op, panel, ...patch } = change
     next[panel] = { ...next[panel], ...patch }
   } else {

@@ -27,6 +27,7 @@ const props = defineProps<{
   dual: boolean
   running: boolean
   active: boolean
+  showHidden: boolean
   preferences: Pick<
     Preferences,
     'directoryActivation' | 'fileActivation' | 'remoteFileAction' | 'localFileAction'
@@ -41,12 +42,16 @@ const emit = defineEmits<{
   terminalPath: [path: string]
   cd: [path: string]
   itemBatch: [entry: Entry]
+  hiddenItems: [shown: boolean]
 }>()
 const { state, child, load } = props.browser
 const side = props.local ? '本地' : '远程'
 const query = ref(''),
-  order = ref('name'),
-  hidden = ref(false)
+  order = ref('name')
+const hidden = computed({
+  get: () => props.showHidden,
+  set: (shown: boolean) => emit('hiddenItems', shown),
+})
 const highlighted = ref('')
 const crumbs = computed(() => breadcrumbs(state.listing.path, !!props.local))
 const trail = ref<HTMLElement>()

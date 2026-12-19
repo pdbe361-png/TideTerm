@@ -117,6 +117,7 @@ export const toolbarItems = {
   tunnel: 'SSH 隧道',
   monitor: '系统监控',
   highlight: '日志高亮',
+  output: '终端输出视图',
   composer: '命令栏',
   quickCommands: '快捷命令面板',
   vertical: '垂直分屏',
@@ -208,6 +209,9 @@ export type Preferences = {
   notifyDone: boolean
   keywords: string
   accent: string
+  jsonHighlight: boolean
+  showLineTimestamps: boolean
+  showLineNumbers: boolean
   zoom: number
   autoCopy: boolean
   right: 'menu' | 'paste' | 'smart'
@@ -265,6 +269,9 @@ export function defaults(): Preferences {
     notifyDone: false,
     keywords: '',
     accent: '#69dcff',
+    jsonHighlight: true,
+    showLineTimestamps: true,
+    showLineNumbers: true,
     zoom: 100,
     autoCopy: false,
     right: 'menu',
@@ -338,6 +345,9 @@ export function parsePreferences(raw: string | null): Preferences {
     'suggestList',
     'systemNotify',
     'notifyDone',
+    'jsonHighlight',
+    'showLineTimestamps',
+    'showLineNumbers',
     'autoComplete',
     'hintHistory',
     'hintSaved',

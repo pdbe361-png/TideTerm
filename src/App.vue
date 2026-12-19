@@ -39,6 +39,7 @@ import {
   Activity,
   Gauge,
   Highlighter,
+  Braces,
   Columns2,
   LayoutGrid,
   Link2,
@@ -1975,7 +1976,7 @@ void Promise.all([
       <div class="brand flex items-center gap-2.5">
         <img src="../src-tauri/icons/mark.svg" width="30" height="30" alt="" />
         TideTerm
-        <small class="text-xs font-normal text-slate-400">1.1.1</small>
+        <small class="text-xs font-normal text-slate-400">1.1.2</small>
         <button
           v-if="securityStatus?.enabled"
           class="icon ml-auto"
@@ -2573,6 +2574,18 @@ void Promise.all([
           <Highlighter />
         </button>
         <button
+          v-if="toolVisible('output')"
+          class="icon"
+          :class="{ on: sessions.active.outputView }"
+          :disabled="sessions.active.dormant || sessions.active.masked"
+          :title="uiText('终端输出视图 · JSON 美化与命令折叠')"
+          :aria-label="uiText('终端输出视图')"
+          :aria-pressed="!!sessions.active.outputView"
+          @click="current()?.toggleOutput()"
+        >
+          <Braces />
+        </button>
+        <button
           v-if="toolVisible('privacy') && !sessions.active.dormant"
           class="icon"
           :class="{ on: sessions.active.masked }"
@@ -3044,8 +3057,11 @@ void Promise.all([
               :preferences="preferences"
               :default-dual="workspaceState.filesDual"
               :local-directory="workspaceState.filesLocalDirectory"
+              :remote-hidden="workspaceState.filesRemoteHidden"
+              :local-hidden="workspaceState.filesLocalHidden"
               @file-mode="workspace.change({ op: 'fileMode', dual: $event })"
               @local-directory="workspace.change({ op: 'localDirectory', path: $event })"
+              @hidden-items="(local, shown) => workspace.change({ op: 'fileHidden', local, shown })"
               @terminal="t === sessions.active && panes.get(t.connectionId)?.paste($event)"
               @edit="documentOpen = $event"
               @notify="toast"

@@ -43,6 +43,7 @@ export type Tab = Id & {
   renderer?: string
   forward?: { local: number; host: string; port: number }
   highlight?: boolean
+  outputView?: boolean
   shellReady?: boolean
   nativeReady?: boolean
   recentCommands?: string[]
