@@ -81,6 +81,8 @@ const RemoteEditor = defineAsyncComponent(() => import('./files/RemoteEditor.vue
 import type { Id, LocalShell } from './ipc'
 import Files from './files/Files.vue'
 const TransferCenter = defineAsyncComponent(() => import('./files/TransferCenter.vue'))
+const ExternalEditCenter = defineAsyncComponent(() => import('./files/ExternalEditCenter.vue'))
+import { useExternalEdits, editError, type EditDocument } from './files/externalEdits'
 import { layouts } from './ops/layout'
 import { captureKey } from './ops/analysis'
 import { useOps } from './ops/store'
@@ -912,16 +914,41 @@ function approve(yes: boolean) {
   void nextTick(() => current()?.focus())
 }
 
-const documentOpen = ref<
-  Id & {
-    path: string
-    label: string
-    external?: boolean
-    hit?: { offset: number; matched: string; line: number }
-  }
->()
+const documentOpen = ref<EditDocument>()
 const savedFile = ref('')
 const filesByConnection = new Map<string, InstanceType<typeof Files>>()
+const externalEdits = useExternalEdits((row) => {
+  void filesByConnection.get(row.target.connectionId)?.refreshEditedFile(row.path)
+})
+const externalRows = externalEdits.rows
+const showExternalEdits = ref(false)
+const editorConnections = computed(() => [
+  ...(documentOpen.value ? [documentOpen.value.connectionId] : []),
+  ...externalRows.value.map((row) => row.target.connectionId),
+])
+async function openAutomaticEdit(doc: EditDocument, editor: ExternalEditor) {
+  await externalEdits.open(doc, editor)
+  toast('已在本地编辑器打开，保存后自动回传。')
+  await rememberExternalEditor(editor).catch(() => toast('已打开本地副本，无法记住编辑器选择。'))
+}
+async function openDocument(doc: EditDocument) {
+  const tab = tabForGeneration(doc)
+  if (!tab || tab.phase !== 'online' || isLocked.value) return
+  if (doc.external && preferences.value.autoUploadExternalEdits && !isReadOnly(tab.target)) {
+    try {
+      await openAutomaticEdit(doc, preferences.value.externalEditor)
+    } catch (reason) {
+      toast(editError(reason))
+      if (reason === 'editOffline') showExternalEdits.value = true
+      else if (
+        ['busy', 'editorUnavailable', 'editorLaunch', 'large', 'binary'].includes(String(reason))
+      )
+        documentOpen.value = { ...doc, external: false }
+    }
+    return
+  }
+  documentOpen.value = { ...doc, external: doc.external && !isReadOnly(tab.target) }
+}
 async function locateLink(t: Tab, link: TargetLink) {
   if (t !== sessions.active) return
   if (link.kind === 'ip') {
@@ -1131,6 +1158,12 @@ function report(message: string) {
   interrupted.value = [...interrupted.value.slice(-4), message]
 }
 const closeRequest = ref<Id | 'window'>()
+const closingExternalEdit = computed(() => {
+  const target = closeRequest.value
+  return target === 'window'
+    ? !!externalRows.value.length
+    : !!target && externalRows.value.some((row) => row.target.connectionId === target.connectionId)
+})
 const startupReady = ref(false)
 const rememberingClose = ref(false)
 const pendingMaintenance = ref<MaintenanceRequest>()
@@ -1140,7 +1173,7 @@ function closeTarget(request: Id | 'window' | undefined) {
   return tabForGeneration(request)
 }
 function hasEditor(t: Tab) {
-  return documentOpen.value?.connectionId === t.connectionId
+  return editorConnections.value.includes(t.connectionId)
 }
 const rememberableClose = computed(() => {
   const t = closeTarget(closeRequest.value)
@@ -1159,6 +1192,7 @@ const windowRisk = computed(
     editing.value ||
     library.value ||
     !!documentOpen.value ||
+    !!externalRows.value.length ||
     center.value ||
     composing.value ||
     snippetsDialog.value,
@@ -1576,7 +1610,7 @@ const tabContextEntries = computed<MenuEntry[]>(() => {
   const bulk = (Object.keys(bulkCloseLabels) as CloseScope[]).map((scope) => ({
     id: scope,
     label: bulkCloseLabels[scope],
-    disabled: !candidates(sessions.tabs, t.tabId, scope, documentOpen.value?.connectionId).length,
+    disabled: !candidates(sessions.tabs, t.tabId, scope, editorConnections.value).length,
   }))
   return [
     { id: 'reconnect', label: '重新连接', disabled: t.phase !== 'offline' },
@@ -1980,7 +2014,7 @@ void Promise.all([
             TideTerm
           </span>
           <span class="brand-release">
-            <small class="brand-version">1.1.4</small>
+            <small class="brand-version">1.1.5</small>
             <button
               v-if="releaseAvailable"
               class="brand-update"
@@ -2020,6 +2054,16 @@ void Promise.all([
       <button class="ops-entry" @click="showTransfers = true">
         <ArrowRightLeft :size="16" />
         {{ uiText('传输中心') }}
+      </button>
+      <button
+        v-if="externalRows.length"
+        class="ops-entry external-edits-entry"
+        :aria-label="uiText('外部编辑')"
+        @click="showExternalEdits = true"
+      >
+        <Pencil :size="16" />
+        {{ uiText('外部编辑') }}
+        <span class="monitor-indicator">{{ externalRows.length }}</span>
       </button>
       <select
         class="project-filter"
@@ -2429,6 +2473,15 @@ void Promise.all([
           @click="hideToTray"
         >
           <Minimize2 />
+        </button>
+        <button
+          v-if="!side && externalRows.length"
+          class="icon on"
+          :title="uiText('外部编辑') + ' · ' + externalRows.length"
+          :aria-label="uiText('外部编辑')"
+          @click="showExternalEdits = true"
+        >
+          <Pencil />
         </button>
         <button
           v-if="releaseAvailable && !side"
@@ -3071,14 +3124,21 @@ void Promise.all([
               :saved-file="savedFile"
               :preferences="preferences"
               :default-dual="workspaceState.filesDual"
+              :default-expanded="workspaceState.filesExpanded"
               :local-directory="workspaceState.filesLocalDirectory"
               :remote-hidden="workspaceState.filesRemoteHidden"
               :local-hidden="workspaceState.filesLocalHidden"
+              :remote-view="workspaceState.filesRemoteView"
+              :local-view="workspaceState.filesLocalView"
+              :external-edits="externalRows"
               @file-mode="workspace.change({ op: 'fileMode', dual: $event })"
+              @file-expanded="workspace.change({ op: 'fileExpanded', expanded: $event })"
               @local-directory="workspace.change({ op: 'localDirectory', path: $event })"
               @hidden-items="(local, shown) => workspace.change({ op: 'fileHidden', local, shown })"
+              @file-view="(local, view) => workspace.change({ op: 'fileView', local, ...view })"
+              @external-center="showExternalEdits = true"
               @terminal="t === sessions.active && panes.get(t.connectionId)?.paste($event)"
-              @edit="documentOpen = $event"
+              @edit="openDocument"
               @notify="toast"
               @close="toggleFiles(t)"
             />
@@ -3289,6 +3349,7 @@ void Promise.all([
       v-if="closeRequest"
       :target="closeRequest"
       :editor="!!documentOpen"
+      :external-editor="closingExternalEdit"
       :operations="center"
       :rememberable="rememberableClose"
       :busy="rememberingClose || maintenanceBusy"
@@ -3306,7 +3367,7 @@ void Promise.all([
       v-if="tabMenu"
       :tab="tabMenu"
       :scope="tabMenuScope"
-      :editor-connection="documentOpen?.connectionId"
+      :editor-connection="editorConnections"
       @dismiss="dismissMenu"
       @close-many="closeMany"
       @detach="detach"
@@ -3317,6 +3378,16 @@ void Promise.all([
       :queue-for="queueFor"
       @locate="locateTransfer"
       @close="showTransfers = false"
+    />
+    <ExternalEditCenter
+      v-if="showExternalEdits"
+      :rows="externalRows"
+      :editor="preferences.externalEditor"
+      :finish="externalEdits.finish"
+      :retry="externalEdits.retry"
+      :reopen="externalEdits.reopen"
+      @notify="toast"
+      @close="showExternalEdits = false"
     />
     <Health
       v-if="healthOpen"
@@ -3353,6 +3424,8 @@ void Promise.all([
       v-if="documentOpen"
       :doc="documentOpen"
       :editor="preferences.externalEditor"
+      :auto-external="preferences.autoUploadExternalEdits"
+      :open-automatic="openAutomaticEdit"
       :remember-editor="rememberExternalEditor"
       @saved="savedFile = uid()"
       @close="documentOpen = undefined"

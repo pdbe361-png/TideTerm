@@ -80,7 +80,10 @@ await fixture(async (env) => {
       assert.equal((await ipc(p, 'local_editors'))[kind], true)
       await ipc(p, 'save_settings', {
         settings: { font: 15, sidebar: true },
-        terminal: JSON.stringify({ externalEditor: { kind: 'custom', path: invalid } }),
+        terminal: JSON.stringify({
+          externalEditor: { kind: 'custom', path: invalid },
+          autoUploadExternalEdits: false,
+        }),
       })
       await p.reload()
       await login(p, env, 'password', true, false, true, 'Release editor fixture')

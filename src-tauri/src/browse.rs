@@ -3,12 +3,22 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use tokio::fs;
 
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Entry {
     pub name: String,
     pub dir: bool,
     pub size: u64,
     pub special: bool,
+    pub size_known: bool,
+    pub modified: Option<u64>,
+    pub permissions: Option<u32>,
+    pub uid: Option<u32>,
+    pub gid: Option<u32>,
+    pub owner: Option<String>,
+    pub group: Option<String>,
+    pub symlink: bool,
+    pub readonly: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -57,18 +67,37 @@ pub async fn ls_local(path: PathBuf) -> Result<Listing> {
         let Ok(meta) = fs::symlink_metadata(entry.path()).await else {
             items.push(Entry {
                 name,
-                dir: false,
-                size: 0,
                 special: true,
+                ..Entry::default()
             });
             continue;
         };
-        items.push(Entry {
+        #[cfg(unix)]
+        let (permissions, uid, gid) = {
+            use std::os::unix::fs::MetadataExt;
+            (Some(meta.mode()), Some(meta.uid()), Some(meta.gid()))
+        };
+        #[cfg(not(unix))]
+        let (permissions, uid, gid) = (None, None, None);
+        let item = Entry {
             name,
             dir: meta.is_dir(),
             size: meta.len(),
             special: linked(&meta) || !(meta.is_file() || meta.is_dir()),
-        });
+            size_known: true,
+            modified: meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs()),
+            symlink: linked(&meta),
+            readonly: Some(meta.permissions().readonly()),
+            permissions,
+            uid,
+            gid,
+            ..Entry::default()
+        };
+        items.push(item);
     }
     items.sort_by(|a, b| b.dir.cmp(&a.dir).then(a.name.cmp(&b.name)));
     Ok(Listing {

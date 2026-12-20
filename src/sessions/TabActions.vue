@@ -17,7 +17,11 @@ function saved(t: Tab) {
   const target = t.target
   return target.type === 'ssh' && s.profiles.some((p) => p.id === target.profile.id)
 }
-const props = defineProps<{ tab: Tab; scope?: CloseScope; editorConnection?: string }>()
+const props = defineProps<{
+  tab: Tab
+  scope?: CloseScope
+  editorConnection?: string | readonly string[]
+}>()
 const emit = defineEmits<{ dismiss: []; detach: [tab: Tab]; closeMany: [tabs: Tab[]] }>()
 const s = useSessions(),
   dialog = ref<HTMLDialogElement>()

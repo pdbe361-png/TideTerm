@@ -105,9 +105,21 @@ impl Choice {
     }
 
     pub fn launch(&self, program: &Path, file: &Path) -> Result<()> {
+        self.launch_file(program, file, false)
+    }
+
+    pub fn launch_shared(&self, program: &Path, file: &Path) -> Result<()> {
+        self.launch_file(program, file, true)
+    }
+
+    fn launch_file(&self, program: &Path, file: &Path, reuse: bool) -> Result<()> {
         let mut command = Command::new(program);
         if matches!(self.kind, Kind::Vscode) {
-            command.arg("--new-window");
+            command.arg(if reuse {
+                "--reuse-window"
+            } else {
+                "--new-window"
+            });
         }
         command.arg(file).spawn().map_err(|_| "editorLaunch")?;
         Ok(())

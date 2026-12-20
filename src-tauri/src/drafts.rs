@@ -23,7 +23,7 @@ fn legacy_name() -> String {
     "draft.txt".into()
 }
 
-fn key(scope: &str, path: &str) -> String {
+pub(crate) fn key(scope: &str, path: &str) -> String {
     use sha2::{Digest, Sha256};
     format!("draft:{:x}", Sha256::digest(format!("{scope}|{path}")))
 }
@@ -39,6 +39,46 @@ fn decode(k: &str, body: &[u8]) -> Result<Draft> {
 fn ordinary(path: &Path, dir: bool) -> bool {
     fs::symlink_metadata(path)
         .is_ok_and(|m| !linked(&m) && if dir { m.is_dir() } else { m.is_file() })
+}
+
+pub(crate) async fn read_local(path: &Path) -> Result<String> {
+    use tokio::io::AsyncReadExt;
+    let parent = path.parent().ok_or("local")?;
+    let folder = tokio::fs::symlink_metadata(parent)
+        .await
+        .map_err(|_| "local")?;
+    let before = tokio::fs::symlink_metadata(path)
+        .await
+        .map_err(|_| "local")?;
+    if !folder.is_dir() || linked(&folder) || !before.is_file() || linked(&before) {
+        return Err("local".into());
+    }
+    if before.len() > crate::remote::LIMIT as u64 {
+        return Err("large".into());
+    }
+    let mut bytes = Vec::new();
+    tokio::fs::File::open(path)
+        .await
+        .map_err(|_| "local")?
+        .take((crate::remote::LIMIT + 1) as u64)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|_| "local")?;
+    let after = tokio::fs::symlink_metadata(path)
+        .await
+        .map_err(|_| "local")?;
+    if !after.is_file()
+        || linked(&after)
+        || before.len() != after.len()
+        || before.modified().ok() != after.modified().ok()
+        || bytes.len() as u64 != after.len()
+    {
+        return Err("localChanged".into());
+    }
+    if bytes.len() > crate::remote::LIMIT || bytes.contains(&0) {
+        return Err("binary".into());
+    }
+    String::from_utf8(bytes).map_err(|_| "binary".into())
 }
 fn lease(path: &Path) -> Result<fs::File> {
     let mut opts = fs::OpenOptions::new();
@@ -103,6 +143,107 @@ pub async fn remove(db: &Storage, k: &str) -> Result {
         .await
         .map_err(|_| "storage")?;
     Ok(())
+}
+
+async fn active_record(db: &Storage, k: &str, dir: &Path, name: &str) -> Result<(Draft, Vec<u8>)> {
+    let raw: Vec<u8> = sqlx::query_scalar("SELECT body FROM edit_drafts WHERE id=?")
+        .bind(k)
+        .fetch_optional(&db.db)
+        .await
+        .map_err(|_| "storage")?
+        .ok_or("stale")?;
+    let draft = decode(k, &raw)?;
+    if dir.parent() != Some(db.editor_root.as_path())
+        || dir.file_name().and_then(|name| name.to_str()) != Some(draft.folder.as_str())
+        || draft.file != name
+        || !ordinary(&db.editor_root, true)
+        || !ordinary(dir, true)
+    {
+        return Err("stale".into());
+    }
+    Ok((draft, raw))
+}
+
+async fn update_record(db: &Storage, k: &str, prior: Vec<u8>, draft: &Draft) -> Result<Vec<u8>> {
+    let body = protect(k, draft)?;
+    let count =
+        sqlx::query("UPDATE edit_drafts SET body=?,updated=unixepoch() WHERE id=? AND body=?")
+            .bind(&body)
+            .bind(k)
+            .bind(prior)
+            .execute(&db.db)
+            .await
+            .map_err(|_| "storage")?
+            .rows_affected();
+    if count != 1 {
+        return Err("stale".into());
+    }
+    Ok(body)
+}
+
+pub(crate) async fn mark_synced(
+    db: &Storage,
+    k: &str,
+    dir: &Path,
+    name: &str,
+    stamp: &str,
+) -> Result {
+    let (mut draft, raw) = active_record(db, k, dir, name).await?;
+    draft.stamp = stamp.into();
+    draft.text = None;
+    update_record(db, k, raw, &draft).await?;
+    Ok(())
+}
+
+// Capture the last disk save while the edit still owns its exclusive lease.
+// Encryption happens before the local copy can be removed.
+pub(crate) async fn finish_active(
+    db: &Storage,
+    k: &str,
+    dir: &Path,
+    name: &str,
+    stamp: &str,
+    copy_removed: &mut bool,
+) -> Result<bool> {
+    let (mut draft, mut raw) = active_record(db, k, dir, name).await?;
+    let file = dir.join(name);
+    if file.try_exists().map_err(|_| "local")? {
+        *copy_removed = false;
+        let text = read_local(&file).await?;
+        draft.stamp = stamp.into();
+        draft.text = (!stamp.starts_with(&format!(
+            "{:x}:",
+            <sha2::Sha256 as sha2::Digest>::digest(text.as_bytes())
+        )))
+        .then_some(text.clone());
+        raw = update_record(db, k, raw, &draft).await?;
+        if read_local(&file).await? != text {
+            return Err("localChanged".into());
+        }
+        tokio::fs::remove_file(&file).await.map_err(|_| "local")?;
+        *copy_removed = true;
+    } else if !*copy_removed {
+        // An editor may briefly remove the original while replacing it. Only
+        // resume finalizing a missing copy if this edit already removed it.
+        return Err("localChanged".into());
+    }
+    let retained = draft.text.is_some();
+    if retained {
+        draft.folder.clear();
+        update_record(db, k, raw, &draft).await?;
+    } else {
+        let count = sqlx::query("DELETE FROM edit_drafts WHERE id=? AND body=?")
+            .bind(k)
+            .bind(raw)
+            .execute(&db.db)
+            .await
+            .map_err(|_| "storage")?
+            .rows_affected();
+        if count != 1 {
+            return Err("stale".into());
+        }
+    }
+    Ok(retained)
 }
 
 // Only process registered folders. Never enumerate or recursively clean the system temp directory.
@@ -214,6 +355,71 @@ mod tests {
         assert!(restored.folder.is_empty());
         assert_eq!(restored.text.as_deref(), Some("saved draft"));
         db.db.close().await;
+    }
+
+    #[tokio::test]
+    async fn synchronized_copy_advances_the_recovery_baseline_and_finish_keeps_new_edits() {
+        use sha2::{Digest, Sha256};
+        let temp = tempfile::tempdir().unwrap();
+        let db = Storage::new(temp.path()).await.unwrap();
+        let stamp = |text: &str| format!("{:x}:fixture", Sha256::digest(text.as_bytes()));
+        let (lease, dir, key) = register(
+            &db,
+            "fixture",
+            "/config.yaml",
+            &stamp("initial"),
+            "config.yaml",
+        )
+        .await
+        .unwrap();
+        let file = dir.path().join("config.yaml");
+        fs::write(&file, "first saved").unwrap();
+        mark_synced(&db, &key, dir.path(), "config.yaml", &stamp("first saved"))
+            .await
+            .unwrap();
+        let mut copy_removed = false;
+        fs::rename(&file, dir.path().join("editor-save")).unwrap();
+        assert_eq!(
+            finish_active(
+                &db,
+                &key,
+                dir.path(),
+                "config.yaml",
+                &stamp("first saved"),
+                &mut copy_removed,
+            )
+            .await
+            .unwrap_err(),
+            "localChanged"
+        );
+        fs::rename(dir.path().join("editor-save"), &file).unwrap();
+        fs::write(&file, "new local draft").unwrap();
+        assert!(finish_active(
+            &db,
+            &key,
+            dir.path(),
+            "config.yaml",
+            &stamp("first saved"),
+            &mut copy_removed
+        )
+        .await
+        .unwrap());
+        assert!(copy_removed);
+        assert!(!file.exists());
+        let encoded: Vec<u8> = sqlx::query_scalar("SELECT body FROM edit_drafts WHERE id=?")
+            .bind(&key)
+            .fetch_one(&db.db)
+            .await
+            .unwrap();
+        assert!(!encoded
+            .windows(b"new local draft".len())
+            .any(|bytes| bytes == b"new local draft"));
+        let draft = decode(&key, &encoded).unwrap();
+        assert!(draft.folder.is_empty());
+        assert_eq!(draft.stamp, stamp("first saved"));
+        assert_eq!(draft.text.as_deref(), Some("new local draft"));
+        drop(lease);
+        dir.close().unwrap();
     }
 }
 pub async fn init(db: &Storage) -> sqlx::Result<()> {

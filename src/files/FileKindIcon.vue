@@ -23,15 +23,17 @@ import {
   Presentation,
   ScrollText,
   CodeXml,
+  Link2,
 } from 'lucide-vue-next'
 import type { Entry } from './browser'
 import { fileKind, type FileKind } from './fileKind'
 
-const props = defineProps<{ entry: Pick<Entry, 'name' | 'dir' | 'special'> }>()
+const props = defineProps<{ entry: Pick<Entry, 'name' | 'dir' | 'special' | 'symlink'> }>()
 const kind = computed(() => fileKind(props.entry))
 type IconDesign = { icon: Component; badge?: string; tone: string }
 const designs: Record<FileKind, IconDesign> = {
   folder: { icon: Folder, tone: 'blue' },
+  symlink: { icon: Link2, tone: 'cyan' },
   special: { icon: FileQuestion, tone: 'muted' },
   file: { icon: File, tone: 'muted' },
   javascript: { icon: FileCode, badge: 'JS', tone: 'gold' },

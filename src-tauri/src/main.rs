@@ -12,6 +12,7 @@ mod crash;
 mod desktop;
 mod diagnostics;
 mod drafts;
+mod external_edit;
 mod file_state;
 mod hello;
 mod identity;
@@ -24,11 +25,11 @@ mod local_editor;
 mod locale;
 mod lock;
 mod maintenance;
-mod online;
 mod metrics;
 mod monitor;
 mod monitor_data;
 mod notice;
+mod online;
 mod organizer;
 mod placement;
 mod plan;
@@ -157,6 +158,7 @@ fn main() {
             app.manage(clipboard::Clipboard::default());
             app.manage(maintenance::Maintenance::default());
             app.manage(online::OnlineState::default());
+            app.manage(external_edit::ExternalEdits::default());
             app.manage(monitor::MonitorState::default());
             tauri::async_runtime::spawn(lock::observe(app.handle().clone()));
             app.manage(session::Sessions::new(store));
@@ -201,6 +203,9 @@ fn main() {
                 }
                 if let Some(clipboard) = window.try_state::<clipboard::Clipboard>() {
                     clipboard.cleanup();
+                }
+                if let Some(edits) = window.try_state::<external_edit::ExternalEdits>() {
+                    edits.stop_all();
                 }
                 window.state::<session::Sessions>().stop_all();
                 window.state::<crash::Windows>().finish();
@@ -291,6 +296,11 @@ fn main() {
                 monitor::monitor_status,
                 remote::remote_text,
                 remote::external_text,
+                external_edit::external_edit_list,
+                external_edit::external_edit_open,
+                external_edit::external_edit_retry,
+                external_edit::external_edit_reopen,
+                external_edit::external_edit_finish,
                 local_editor::local_editors,
                 local_editor::choose_local_editor,
                 drafts::editor_draft,

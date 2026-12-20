@@ -2,6 +2,7 @@ import type { Entry } from './browser'
 
 export type FileKind =
   | 'folder'
+  | 'symlink'
   | 'special'
   | 'file'
   | 'javascript'
@@ -102,7 +103,8 @@ for (const [kind, values] of Object.entries(extensionGroups)) {
 
 // A display hint derived purely from the directory entry. No file reads or
 // remote requests are needed, and directories/special entries take precedence.
-export function fileKind(entry: Pick<Entry, 'name' | 'dir' | 'special'>): FileKind {
+export function fileKind(entry: Pick<Entry, 'name' | 'dir' | 'special' | 'symlink'>): FileKind {
+  if (entry.symlink) return 'symlink'
   if (entry.special) return 'special'
   if (entry.dir) return 'folder'
   const name = entry.name.toLowerCase()

@@ -2,7 +2,21 @@ import { reactive } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import type { Id } from '../ipc'
 
-export type Entry = { name: string; dir: boolean; size: number; special: boolean }
+export type Entry = {
+  name: string
+  dir: boolean
+  size: number
+  special: boolean
+  sizeKnown?: boolean
+  modified?: number | null
+  permissions?: number | null
+  uid?: number | null
+  gid?: number | null
+  owner?: string | null
+  group?: string | null
+  symlink?: boolean
+  readonly?: boolean | null
+}
 export type Listing = { path: string; parent: string | null; items: Entry[] }
 export const empty = (): Listing => ({ path: '', parent: null, items: [] })
 export const fmt = (size: number) => {

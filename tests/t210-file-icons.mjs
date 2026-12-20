@@ -58,7 +58,7 @@ await fixture(async (env) => {
       'TS',
     )
     await p.screenshot({ path: 'test-results/phase113-file-icons.png' })
-    await entry(remote, 'create-table.js').dblclick()
+    await remote.getByRole('button', { name: '编辑 create-table.js', exact: true }).click()
     await p.getByRole('heading', { name: '远程编辑', exact: true }).waitFor()
     assert.equal(await p.getByLabel('远程文本').inputValue(), 'const fixture = true;\n')
     await click(p, '关闭')
@@ -76,7 +76,7 @@ await fixture(async (env) => {
       )
     }
     console.log(
-      'T210 local and remote file icons, names, language badges, directory priority and default edit behavior OK',
+      'T210 local and remote file icons, names, language badges, directory priority and built-in edit behavior OK',
     )
   })
 })

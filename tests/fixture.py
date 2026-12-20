@@ -60,9 +60,15 @@ class AtomicServer(paramiko.SFTPServer):
 
 class Remote(paramiko.SFTPServerInterface):
     modes={}
+    owners={}
+    deny_owner=False
     def chattr(self,name,attr):
-        if attr.st_mode is None:return paramiko.SFTP_FAILURE
-        self.modes[str(self.local(name))]=attr.st_mode&0o777
+        target=str(self.local(name))
+        has_owner=attr.st_uid is not None and attr.st_gid is not None
+        if has_owner and self.deny_owner:return paramiko.SFTP_PERMISSION_DENIED
+        if attr.st_mode is None and not has_owner:return paramiko.SFTP_FAILURE
+        if attr.st_mode is not None:self.modes[target]=attr.st_mode&0o777
+        if has_owner:self.owners[target]=(attr.st_uid,attr.st_gid)
         return paramiko.SFTP_OK
 
     def rmdir(self,name):
@@ -80,11 +86,18 @@ class Remote(paramiko.SFTPServerInterface):
             return paramiko.SFTPServer.convert_errno(e.errno)
 
     def posix_rename(self,old,new):
-        self.local(old).replace(self.local(new))
+        source,destination=self.local(old),self.local(new)
+        source.replace(destination)
+        for mapping in (self.modes,self.owners):
+            mapping.pop(str(destination),None)
+            if str(source) in mapping:mapping[str(destination)]=mapping.pop(str(source))
         return paramiko.SFTP_OK
 
     def remove(self,name):
-        self.local(name).unlink()
+        target=self.local(name)
+        target.unlink()
+        self.modes.pop(str(target),None)
+        self.owners.pop(str(target),None)
         return paramiko.SFTP_OK
 
     def local(self, name):
@@ -96,16 +109,19 @@ class Remote(paramiko.SFTPServerInterface):
     def list_folder(self, name):
         if native:hint_requests.append("paths")
         try:
-            return [paramiko.SFTPAttributes.from_stat(p.stat(), p.name) for p in self.local(name).iterdir()]
+            return [self.attributes(p,p.name) for p in self.local(name).iterdir()]
         except OSError as e:
             return paramiko.SFTPServer.convert_errno(e.errno)
 
+    def attributes(self,target,filename=None):
+        attr=paramiko.SFTPAttributes.from_stat(target.stat(),filename)
+        if str(target) in self.modes:attr.st_mode=(attr.st_mode&~0o777)|self.modes[str(target)]
+        if str(target) in self.owners:attr.st_uid,attr.st_gid=self.owners[str(target)]
+        return attr
+
     def stat(self, name):
         try:
-            target=self.local(name)
-            attr=paramiko.SFTPAttributes.from_stat(target.stat())
-            if str(target) in self.modes:attr.st_mode=(attr.st_mode&~0o777)|self.modes[str(target)]
-            return attr
+            return self.attributes(self.local(name))
         except OSError as e:
             return paramiko.SFTPServer.convert_errno(e.errno)
     lstat = stat
@@ -534,6 +550,11 @@ for line in sys.stdin:
     if cmd=='echoFast':echo_delay=0
     if cmd=='lag':lag=True
     if cmd=='noAtomic':atomic_supported=False
+    if cmd=='autoOwner':
+        Remote.owners[str(sandbox/'auto-config.yaml')]=(1201,1202)
+        Remote.modes[str(sandbox/'auto-config.yaml')]=0o640
+    if cmd=='denyOwner':Remote.deny_owner=True
+    if cmd=='allowOwner':Remote.deny_owner=False
     if cmd=='stallFiles':stall_files=True
     if cmd=='slowFiles':slow_files=True;file_delay=.015
     if cmd=='lagFiles':slow_files=True;file_delay=.424

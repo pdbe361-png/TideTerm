@@ -708,7 +708,7 @@ onMounted(() => box.value?.showModal())
             {{ uiText('远程文件激活操作') }}
             <select v-model="draft.remoteFileAction" :aria-label="uiText('远程文件激活操作')">
               <option value="download">{{ uiText('下载预览') }}</option>
-              <option value="edit">{{ uiText('打开远程文本编辑') }}</option>
+              <option value="edit">{{ uiText('使用内置文本编辑器') }}</option>
               <option value="external">{{ uiText('使用本地编辑器打开') }}</option>
               <option value="select">{{ uiText('仅选中') }}</option>
             </select>
@@ -722,7 +722,17 @@ onMounted(() => box.value?.showModal())
           </label>
           <h3>{{ uiText('外部编辑') }}</h3>
           <ExternalEditorSelect v-model="draft.externalEditor" :disabled="busy" />
-          <p>{{ uiText('本地编辑器保存后，回到 TideTerm 载入修改并确认回传。') }}</p>
+          <label class="switch">
+            {{ uiText('本地编辑器保存后自动回传') }}
+            <input type="checkbox" v-model="draft.autoUploadExternalEdits" />
+          </label>
+          <p>
+            {{
+              uiText(
+                '自动回传适用于新打开的 UTF-8 文本副本。远程文件发生变化时暂停上传，可在外部编辑中查看状态并处理草稿。关闭自动回传可使用手动核对流程。',
+              )
+            }}
+          </p>
           <p>
             {{
               uiText(

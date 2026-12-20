@@ -5,7 +5,19 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { startDrag, endDrag, breadcrumbs, acceptable } from './paths'
 import ContextMenu, { type MenuEntry } from '../workspace/ContextMenu.vue'
 import type { Preferences } from '../terminal/preferences'
-import { sorted } from './listing'
+import {
+  sorted,
+  fileColumns,
+  columnSort,
+  fileTypeLabel,
+  fileTime,
+  filePermissions,
+  fileOwner,
+  fileGroup,
+  type FileColumn,
+  type FileView,
+} from './listing'
+import { editStatus, type ExternalEdit } from './externalEdits'
 import FileKindIcon from './FileKindIcon.vue'
 import {
   FilePenLine,
@@ -17,6 +29,10 @@ import {
   Ellipsis,
   Monitor,
   Server,
+  Table2,
+  List,
+  ChevronUp,
+  ChevronDown,
 } from 'lucide-vue-next'
 import { fmt, type Directory, type Entry } from './browser'
 const props = defineProps<{
@@ -27,6 +43,8 @@ const props = defineProps<{
   running: boolean
   active: boolean
   showHidden: boolean
+  view: FileView
+  externalEdits?: ExternalEdit[]
   preferences: Pick<
     Preferences,
     'directoryActivation' | 'fileActivation' | 'remoteFileAction' | 'localFileAction'
@@ -42,11 +60,25 @@ const emit = defineEmits<{
   cd: [path: string]
   itemBatch: [entry: Entry]
   hiddenItems: [shown: boolean]
+  fileView: [view: Partial<FileView>]
+  externalCenter: []
 }>()
 const { state, child, load } = props.browser
 const side = props.local ? '本地' : '远程'
-const query = ref(''),
-  order = ref('name')
+const query = ref('')
+const order = computed({ get: () => props.view.sort, set: (sort) => emit('fileView', { sort }) })
+const editing = computed(() => new Map((props.externalEdits ?? []).map((row) => [row.path, row])))
+const editingFile = (entry: Entry) => editing.value.get(child(entry.name))
+function sortBy(column: FileColumn) {
+  order.value = columnSort(order.value, column)
+}
+function sortDirection(column: FileColumn) {
+  return order.value === column.asc
+    ? 'ascending'
+    : order.value === column.desc
+      ? 'descending'
+      : 'none'
+}
 const hidden = computed({
   get: () => props.showHidden,
   set: (shown: boolean) => emit('hiddenItems', shown),
@@ -114,6 +146,14 @@ function fileClick(item: Entry, event: MouseEvent) {
 function fileDouble(item: Entry) {
   if (activation(item) === 'double') activate(item)
 }
+function rowClick(item: Entry, event: MouseEvent) {
+  if (event.target instanceof Element && !event.target.closest('button, input, label'))
+    fileClick(item, event)
+}
+function rowDouble(item: Entry, event: MouseEvent) {
+  if (event.target instanceof Element && !event.target.closest('button, input, label'))
+    fileDouble(item)
+}
 const menuItems = computed<MenuEntry[]>(() => {
   const item = menu.value?.item
   if (!menu.value) return []
@@ -142,6 +182,7 @@ const menuItems = computed<MenuEntry[]>(() => {
         { id: 'edit', label: '编辑文本', disabled: props.running },
         { id: 'external', label: '使用本地编辑器打开', disabled: props.running },
       )
+    if (editingFile(item)) rows.push({ id: 'editManager', label: '查看外部编辑' })
   }
   if (props.dual)
     rows.push({ id: 'select', label: state.checked.includes(item.name) ? '取消选择' : '选择此项' })
@@ -195,6 +236,7 @@ function selectAction(id: string) {
   else if (id === 'open' && item?.dir && !item.special) navigate(path)
   else if (id === 'transfer' && item && !item.dir && !item.special) emit('file', item)
   else if (id === 'batchItem' && item?.dir && !item.special && props.dual) emit('itemBatch', item)
+  else if (id === 'editManager' && item && editingFile(item)) emit('externalCenter')
   else if (id === 'select' && item && !item.special) {
     state.checked = state.checked.includes(item.name)
       ? state.checked.filter((v) => v !== item.name)
@@ -282,10 +324,21 @@ function selectAction(id: string) {
         :placeholder="uiText('筛选名称')"
       />
       <select v-model="order" :aria-label="uiAction(side, '排序')">
-        <option value="name">{{ uiText('名称 ↑') }}</option>
-        <option value="desc">{{ uiText('名称 ↓') }}</option>
-        <option value="size">{{ uiText('大小 ↓') }}</option>
+        <template v-for="column in fileColumns" :key="column.key">
+          <option :value="column.asc">{{ uiText(column.label) }} ↑</option>
+          <option :value="column.desc">{{ uiText(column.label) }} ↓</option>
+        </template>
       </select>
+      <button
+        class="icon tiny view-toggle"
+        :aria-label="view.details ? uiAction(side, '紧凑列表') : uiAction(side, '详细列表')"
+        :title="view.details ? uiText('切换紧凑列表') : uiText('切换详细列表')"
+        :aria-pressed="view.details"
+        @click="emit('fileView', { details: !view.details })"
+      >
+        <List v-if="view.details" />
+        <Table2 v-else />
+      </button>
       <label :title="uiText('显示点号开头的文件')">
         <input
           type="checkbox"
@@ -314,76 +367,159 @@ function selectAction(id: string) {
         {{ local ? uiText('上传所选') : uiText('下载所选') }}
       </button>
     </div>
-    <div class="entries" @contextmenu.prevent="openMenu($event)">
+    <div
+      class="entries"
+      :class="{ detailed: view.details }"
+      @contextmenu.prevent="openMenu($event)"
+    >
       <div
-        class="row"
-        v-for="item in shown"
-        :key="item.name"
-        :class="{ chosen: state.checked.includes(item.name) || highlighted === item.name }"
-        @contextmenu.prevent.stop="openMenu($event, item)"
+        :class="{ 'file-table': view.details && !!state.listing.path, 'with-check': dual }"
+        :role="view.details && state.listing.path ? 'table' : undefined"
       >
-        <input
-          v-if="dual"
-          type="checkbox"
-          :aria-label="uiAction('选择', side) + ' ' + item.name"
-          v-model="state.checked"
-          :value="item.name"
-          :disabled="item.special || state.busy"
-        />
-        <button
-          class="min-w-0 flex-1 justify-start!"
-          :draggable="!!connection && !dual && !item.special"
-          @dragstart="connection && startDrag($event, connection, child(item.name))"
-          @dragend="endDrag"
-          :title="item.name"
-          :disabled="state.busy || item.special"
-          @click="fileClick(item, $event)"
-          @dblclick.prevent="fileDouble(item)"
-          @keydown="rowKey($event, item)"
+        <div v-if="view.details && state.listing.path" class="column-header" role="row">
+          <span v-if="dual" aria-hidden="true"></span>
+          <div
+            v-for="column in fileColumns"
+            :key="column.key"
+            role="columnheader"
+            :aria-sort="sortDirection(column)"
+            :data-column="column.key"
+          >
+            <button :title="uiText(column.label)" @click="sortBy(column)">
+              <span>{{ uiText(column.label) }}</span>
+              <ChevronUp v-if="sortDirection(column) === 'ascending'" :size="12" />
+              <ChevronDown v-else-if="sortDirection(column) === 'descending'" :size="12" />
+            </button>
+          </div>
+          <span class="column-label">{{ uiText('操作') }}</span>
+        </div>
+        <div
+          class="row"
+          v-for="item in shown"
+          :key="item.name"
+          :class="{ chosen: state.checked.includes(item.name) || highlighted === item.name }"
+          :role="view.details ? 'row' : undefined"
+          @click="rowClick(item, $event)"
+          @dblclick="rowDouble(item, $event)"
+          @contextmenu.prevent.stop="openMenu($event, item)"
         >
-          <FileKindIcon :entry="item" />
-          <span class="truncate">{{ item.name }}</span>
-        </button>
-        <button
-          v-if="!local && !item.special"
-          class="icon tiny"
-          :aria-label="uiText('操作 ') + item.name"
-          :title="uiText('属性与操作')"
-          :disabled="state.busy || running"
-          @click="emit('actions', item.name)"
-        >
-          <Ellipsis />
-        </button>
-        <small v-if="item.special">{{ uiText('不支持') }}</small>
-        <template v-else-if="!item.dir">
-          <small
-            v-if="item.name.includes('.tideterm-') && item.name.endsWith('.part')"
-            class="text-amber-300"
-          >
-            {{ uiText('临时') }}
-          </small>
+          <input
+            v-if="dual"
+            type="checkbox"
+            :aria-label="uiAction('选择', side) + ' ' + item.name"
+            v-model="state.checked"
+            :value="item.name"
+            :disabled="item.special || state.busy"
+          />
           <button
-            v-if="!local"
-            class="icon tiny"
-            :title="uiText('编辑文本')"
-            :aria-label="uiText('编辑 ') + item.name"
-            :disabled="running || state.busy"
-            @click="emit('edit', item.name)"
+            class="file-name min-w-0 flex-1 justify-start!"
+            :draggable="!!connection && !dual && !item.special"
+            @dragstart="connection && startDrag($event, connection, child(item.name))"
+            @dragend="endDrag"
+            :title="item.name"
+            :aria-label="item.name"
+            :disabled="state.busy || item.special"
+            @click="fileClick(item, $event)"
+            @dblclick.prevent="fileDouble(item)"
+            @keydown="rowKey($event, item)"
           >
-            <FilePenLine />
+            <FileKindIcon :entry="item" />
+            <span class="truncate">{{ item.name }}</span>
+            <small
+              v-if="editingFile(item)"
+              class="row-edit-status"
+              :class="editingFile(item)?.status"
+              :title="editStatus(editingFile(item)!)"
+            >
+              {{ editStatus(editingFile(item)!) }}
+            </small>
           </button>
-          <small>{{ fmt(item.size) }}</small>
-          <button
-            class="icon tiny"
-            :title="local ? uiText('上传文件') : uiText('下载文件')"
-            :aria-label="(local ? uiText('上传 ') : uiText('下载 ')) + item.name"
-            :disabled="state.busy"
-            @click="emit('file', item)"
-          >
-            <Upload v-if="local" />
-            <Download v-else />
-          </button>
-        </template>
+          <template v-if="view.details">
+            <span
+              role="cell"
+              data-column="modified"
+              class="data-cell"
+              :title="fileTime(item.modified)"
+            >
+              {{ fileTime(item.modified) }}
+            </span>
+            <span role="cell" data-column="type" class="data-cell" :title="fileTypeLabel(item)">
+              {{ fileTypeLabel(item) }}
+            </span>
+            <span
+              role="cell"
+              data-column="size"
+              class="data-cell numeric"
+              :title="item.sizeKnown === false ? '—' : item.size + ' B'"
+            >
+              {{ item.sizeKnown === false ? '—' : fmt(item.size) }}
+            </span>
+            <span
+              role="cell"
+              data-column="permissions"
+              class="data-cell permissions"
+              :title="
+                item.permissions == null
+                  ? filePermissions(item)
+                  : filePermissions(item) +
+                    ' · ' +
+                    (item.permissions & 0o7777).toString(8).padStart(4, '0')
+              "
+            >
+              {{ filePermissions(item) }}
+            </span>
+            <span role="cell" data-column="owner" class="data-cell" :title="fileOwner(item)">
+              {{ fileOwner(item) || '—' }}
+            </span>
+            <span role="cell" data-column="group" class="data-cell" :title="fileGroup(item)">
+              {{ fileGroup(item) || '—' }}
+            </span>
+          </template>
+          <small v-else-if="!item.dir && !item.special">{{ fmt(item.size) }}</small>
+          <div class="row-actions" :role="view.details ? 'cell' : undefined">
+            <button
+              v-if="!local && !item.special"
+              class="icon tiny"
+              :aria-label="uiText('操作 ') + item.name"
+              :title="uiText('属性与操作')"
+              :disabled="state.busy || running"
+              @click="emit('actions', item.name)"
+            >
+              <Ellipsis />
+            </button>
+            <small v-if="item.special">{{ uiText('不支持') }}</small>
+            <template v-else-if="!item.dir">
+              <small
+                v-if="
+                  !view.details && item.name.includes('.tideterm-') && item.name.endsWith('.part')
+                "
+                class="text-amber-300"
+              >
+                {{ uiText('临时') }}
+              </small>
+              <button
+                v-if="!local"
+                class="icon tiny"
+                :title="uiText('编辑文本')"
+                :aria-label="uiText('编辑 ') + item.name"
+                :disabled="running || state.busy"
+                @click="emit('edit', item.name)"
+              >
+                <FilePenLine />
+              </button>
+              <button
+                class="icon tiny"
+                :title="local ? uiText('上传文件') : uiText('下载文件')"
+                :aria-label="(local ? uiText('上传 ') : uiText('下载 ')) + item.name"
+                :disabled="state.busy"
+                @click="emit('file', item)"
+              >
+                <Upload v-if="local" />
+                <Download v-else />
+              </button>
+            </template>
+          </div>
+        </div>
       </div>
       <div class="blank" v-if="!state.busy && !shown.length">
         <template v-if="local && !state.listing.path">
@@ -432,6 +568,13 @@ function selectAction(id: string) {
   color: light-dark(#225b83, #ccdeed);
   border: 1px solid var(--line);
 }
+.sort-tools select {
+  max-width: 88px;
+  flex: none;
+}
+.view-toggle {
+  flex: none;
+}
 
 .selection,
 .selection label {
@@ -475,6 +618,96 @@ input[type='checkbox'] {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+.row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  flex: none;
+}
+.row-edit-status {
+  color: var(--mint);
+  font-size: 10px;
+  flex: none;
+}
+.row-edit-status.conflict,
+.row-edit-status.error,
+.row-edit-status.localError,
+.row-edit-status.offline {
+  color: light-dark(#a05b24, #f3c384);
+}
+.file-table {
+  min-width: 940px;
+  --file-columns: minmax(192px, 1.5fr) 152px minmax(102px, 0.8fr) 82px 106px 92px 92px 82px;
+}
+.file-table.with-check {
+  min-width: 964px;
+  --file-columns: 24px minmax(192px, 1.5fr) 152px minmax(102px, 0.8fr) 82px 106px 92px 92px 82px;
+}
+.file-table .row,
+.column-header {
+  display: grid;
+  grid-template-columns: var(--file-columns);
+  align-items: center;
+  gap: 0;
+  padding: 0 4px;
+}
+.file-table .row {
+  min-height: 30px;
+  height: 30px;
+  border-radius: 3px;
+}
+.file-table .file-name {
+  height: 100%;
+  padding-right: 5px;
+}
+.file-table .row > input {
+  justify-self: center;
+}
+.column-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: 30px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  color: var(--soft);
+  font-size: 11px;
+}
+.column-header > div {
+  min-width: 0;
+}
+.column-header button {
+  width: 100%;
+  padding: 4px 7px;
+  justify-content: flex-start;
+  gap: 3px;
+}
+.column-header [aria-sort]:not([aria-sort='none']) button {
+  color: var(--mint);
+  font-weight: 600;
+}
+.column-header button:hover {
+  background: var(--highlight);
+}
+.column-label {
+  padding-left: 7px;
+}
+.data-cell {
+  padding: 0 7px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--soft);
+  font-size: 11px;
+}
+.data-cell.numeric {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.permissions {
+  font-family: Consolas, monospace;
 }
 .side-heading {
   height: 34px;

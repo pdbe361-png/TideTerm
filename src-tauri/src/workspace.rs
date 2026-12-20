@@ -29,6 +29,39 @@ impl DockState {
         }
     }
 }
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FileSort {
+    #[default]
+    Name,
+    Desc,
+    Modified,
+    ModifiedAsc,
+    Type,
+    TypeDesc,
+    Size,
+    SizeAsc,
+    Permissions,
+    PermissionsDesc,
+    Owner,
+    OwnerDesc,
+    Group,
+    GroupDesc,
+}
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct FileView {
+    details: bool,
+    sort: FileSort,
+}
+impl Default for FileView {
+    fn default() -> Self {
+        Self {
+            details: true,
+            sort: FileSort::Name,
+        }
+    }
+}
 #[derive(Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct WorkspaceState {
@@ -39,9 +72,12 @@ pub struct WorkspaceState {
     snippets: DockState,
     files: DockState,
     files_dual: bool,
+    files_expanded: bool,
     files_local_directory: String,
     files_remote_hidden: bool,
     files_local_hidden: bool,
+    files_remote_view: FileView,
+    files_local_view: FileView,
 }
 impl Default for WorkspaceState {
     fn default() -> Self {
@@ -53,9 +89,12 @@ impl Default for WorkspaceState {
             snippets: DockState::new(DockSide::Dialog, 350, 245),
             files: DockState::new(DockSide::Right, 330, 270),
             files_dual: false,
+            files_expanded: false,
             files_local_directory: String::new(),
             files_remote_hidden: false,
             files_local_hidden: false,
+            files_remote_view: FileView::default(),
+            files_local_view: FileView::default(),
         }
     }
 }
@@ -96,12 +135,20 @@ pub enum WorkspaceChange {
     FileMode {
         dual: bool,
     },
+    FileExpanded {
+        expanded: bool,
+    },
     LocalDirectory {
         path: String,
     },
     FileHidden {
         local: bool,
         shown: bool,
+    },
+    FileView {
+        local: bool,
+        details: Option<bool>,
+        sort: Option<FileSort>,
     },
     ResetLayout,
 }
@@ -200,6 +247,7 @@ impl WorkspaceState {
                 }
             }
             WorkspaceChange::FileMode { dual } => self.files_dual = dual,
+            WorkspaceChange::FileExpanded { expanded } => self.files_expanded = expanded,
             WorkspaceChange::LocalDirectory { path } => {
                 if !valid_local_directory(&path) {
                     return Err("path".into());
@@ -213,6 +261,23 @@ impl WorkspaceState {
                     self.files_remote_hidden = shown;
                 }
             }
+            WorkspaceChange::FileView {
+                local,
+                details,
+                sort,
+            } => {
+                let view = if local {
+                    &mut self.files_local_view
+                } else {
+                    &mut self.files_remote_view
+                };
+                if let Some(details) = details {
+                    view.details = details;
+                }
+                if let Some(sort) = sort {
+                    view.sort = sort;
+                }
+            }
             WorkspaceChange::ResetLayout => {
                 let defaults = Self::default();
                 self.sidebar_width = defaults.sidebar_width;
@@ -220,6 +285,7 @@ impl WorkspaceState {
                 self.snippets = defaults.snippets;
                 self.files = defaults.files;
                 self.files_dual = defaults.files_dual;
+                self.files_expanded = defaults.files_expanded;
             }
         }
         Ok(())

@@ -5,7 +5,10 @@ use crate::{
     ssh::Client,
 };
 use russh::client::Handle;
-use russh_sftp::{client::SftpSession, protocol::OpenFlags};
+use russh_sftp::{
+    client::{error::Error as SftpError, RawSftpSession, SftpSession},
+    protocol::{OpenFlags, StatusCode},
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -108,22 +111,78 @@ impl Files {
         }
     }
 }
+fn display_owners(longname: &str) -> (Option<String>, Option<String>) {
+    let mut fields = longname.split_whitespace();
+    let Some(mode) = fields.next() else {
+        return (None, None);
+    };
+    // SFTP v3 longname is server-defined; recognise the conventional POSIX form.
+    if mode.len() < 10
+        || mode.len() > 11
+        || !mode.as_bytes()[..10]
+            .iter()
+            .all(|b| b"-dlcbpsrwxstST".contains(b))
+        || fields.next().and_then(|v| v.parse::<u64>().ok()).is_none()
+    {
+        return (None, None);
+    }
+    let name = |value: Option<&str>| {
+        value
+            .filter(|v| !v.is_empty() && v.len() <= 128 && !v.chars().any(char::is_control))
+            .map(str::to_owned)
+    };
+    (name(fields.next()), name(fields.next()))
+}
+
+#[cfg(test)]
+#[test]
+fn listing_only_uses_names_from_recognized_server_longnames() {
+    assert_eq!(
+        display_owners("-rw-r--r-- 1 root app 250 Dec  4 21:00 config.yaml"),
+        (Some("root".into()), Some("app".into()))
+    );
+    assert_eq!(
+        display_owners("lrwxrwxrwx 1 1000 1001 20 Dec  4 21:00 link -> file"),
+        (Some("1000".into()), Some("1001".into()))
+    );
+    assert_eq!(display_owners("server-specific description"), (None, None));
+}
+
 #[tauri::command]
 pub async fn ls_remote(s: State<'_, Sessions>, id: Id, path: String) -> Result<Listing> {
     let files = s.files(&id)?;
     tokio::select! {
         _=files.stop.cancelled()=>Err("closed".into()),
         result=timeout(Duration::from_secs(25),async {
-            let cli=files.connect().await?;
-            let path=cli.canonicalize(path).await.map_err(|_|"path")?;
-            let entries=cli.read_dir(path.clone()).await.map_err(|_|"path")?;
-            let mut items:Vec<_>=entries.filter_map(|e|{
-                let name=e.file_name();
-                if name=="."||name==".."||name.contains('/') {return None}
-                Some(Entry{name,dir:e.file_type().is_dir(),size:e.metadata().len(),special:!(e.file_type().is_dir()||e.file_type().is_file())})
-            }).collect();
+            // The high-level directory iterator drops the server's owner/group names.
+            let handle = files.transport()?;
+            let channel = handle.channel_open_session().await.map_err(|_|"sftp")?;
+            channel.request_subsystem(true,"sftp").await.map_err(|_|"sftp")?;
+            let cli = RawSftpSession::new(channel.into_stream());
+            cli.init().await.map_err(|_|"sftp")?;
+            let path = cli.realpath(path).await.map_err(|_|"path")?.files.into_iter().next().ok_or("path")?.filename;
+            let dir = cli.opendir(path.clone()).await.map_err(|_|"path")?.handle;
+            let mut items = Vec::new();
+            loop {
+                let entries = match cli.readdir(dir.clone()).await {
+                    Ok(entries) => entries,
+                    Err(SftpError::Status(status)) if status.status_code == StatusCode::Eof => break,
+                    Err(_) => { let _ = cli.close(dir).await; return Err("path".into()); }
+                };
+                for entry in entries.files {
+                    let name = entry.filename;
+                    if name == "." || name == ".." || name.contains('/') { continue; }
+                    let meta = entry.attrs;
+                    let symlink = meta.is_symlink();
+                    let (owner, group) = display_owners(&entry.longname);
+                    items.push(Entry { name, dir: meta.is_dir(), size: meta.len(), special: !(meta.is_dir() || meta.is_regular()),
+                        size_known: meta.size.is_some(), modified: meta.mtime.map(u64::from), permissions: meta.permissions,
+                        uid: meta.uid, gid: meta.gid, owner: meta.user.or(owner), group: meta.group.or(group), symlink, readonly: None });
+                }
+            }
+            cli.close(dir).await.map_err(|_|"path")?;
             items.sort_by(|a,b|b.dir.cmp(&a.dir).then(a.name.cmp(&b.name)));
-            let _=cli.close().await;
+            let _=cli.close_session();
             let parent=(path!="/").then(||format!("{}/..",path.trim_end_matches('/')));
             Ok(Listing{path,parent,items})
         })=>result.map_err(|_|"timeout")?,

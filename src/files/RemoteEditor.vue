@@ -8,6 +8,7 @@ import { useSessions } from '../sessions/store'
 import { isReadOnly, type Id } from '../ipc'
 import ExternalEditorSelect from './ExternalEditorSelect.vue'
 import { configuredEditor, type ExternalEditor } from './external-editor'
+import { editError, type EditDocument } from './externalEdits'
 const props = defineProps<{
   doc: Id & {
     label: string
@@ -16,6 +17,8 @@ const props = defineProps<{
     hit?: { offset: number; matched: string; line: number }
   }
   editor: ExternalEditor
+  autoExternal: boolean
+  openAutomatic: (doc: EditDocument, editor: ExternalEditor) => Promise<void>
   rememberEditor: (value: ExternalEditor) => Promise<void>
 }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
@@ -189,6 +192,11 @@ async function external(action: 'open' | 'pull') {
   busy.value = true
   message.value = ''
   try {
+    if (action === 'open' && props.autoExternal && !readOnly.value) {
+      await props.openAutomatic(props.doc, choice)
+      emit('close')
+      return
+    }
     const res = await invoke<{ path: string; text: string | null }>('external_text', {
       id: props.doc,
       path: props.doc.path,
@@ -210,7 +218,10 @@ async function external(action: 'open' | 'pull') {
     }
   } catch (error) {
     const reason = String(error)
-    if (reason === 'editorUnavailable') message.value = '未找到所选编辑器，请选择已安装的程序。'
+    if (action === 'open' && props.autoExternal && !readOnly.value)
+      message.value = editError(reason)
+    else if (reason === 'editorUnavailable')
+      message.value = '未找到所选编辑器，请选择已安装的程序。'
     else if (reason === 'editorLaunch') message.value = '本地编辑器启动失败，请检查程序路径。'
     else message.value = '连接、远端版本、权限或本机副本已变化，未回传。'
   } finally {

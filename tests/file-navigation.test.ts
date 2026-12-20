@@ -31,12 +31,13 @@ it('T156 treats drive roots and UNC shares as indivisible, including extended pa
   ])
   expect(paths('\\\\?\\C:\\dir', true)).toEqual(['\\\\?\\C:\\', '\\\\?\\C:\\dir'])
 })
-it('T201 defaults to double-click editing and retains deliberate file actions', () => {
+it('T217 defaults to direct external editing and retains deliberate file actions', () => {
   expect(defaults().fileActivation).toBe('double')
-  expect(defaults().remoteFileAction).toBe('edit')
+  expect(defaults().remoteFileAction).toBe('external')
+  expect(defaults().autoUploadExternalEdits).toBe(true)
   expect(
     parsePreferences('{"fileActivation":"single","remoteFileAction":"download"}'),
-  ).toMatchObject({ fileActivation: 'double', remoteFileAction: 'edit' })
+  ).toMatchObject({ fileActivation: 'double', remoteFileAction: 'external' })
   expect(
     parsePreferences('{"fileActivation":"double","remoteFileAction":"download"}'),
   ).toMatchObject({ fileActivation: 'double', remoteFileAction: 'download' })
@@ -52,12 +53,17 @@ it('T201 defaults to double-click editing and retains deliberate file actions', 
   ).toMatchObject({
     fileActivation: 'double',
     directoryActivation: 'double',
-    remoteFileAction: 'edit',
+    remoteFileAction: 'external',
     localFileAction: 'select',
   })
   expect(parsePreferences('{"remoteFileAction":"exec","localFileAction":"delete"}')).toEqual(
     defaults(),
   )
+  expect(
+    parsePreferences(
+      '{"remoteFileAction":"edit","remoteFileActionPreferenceVersion":1,"autoUploadExternalEdits":false}',
+    ),
+  ).toMatchObject({ remoteFileAction: 'edit', autoUploadExternalEdits: false })
 })
 
 it('T197 retains the editor preference and validates remote file activation', () => {

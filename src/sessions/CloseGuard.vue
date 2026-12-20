@@ -11,6 +11,7 @@ import { maintenanceLabels, type MaintenanceRequest } from '../ops/versionManage
 const props = defineProps<{
   target: Id | 'window'
   editor: boolean
+  externalEditor?: boolean
   operations: boolean
   rememberable: boolean
   busy: boolean
@@ -120,6 +121,9 @@ onMounted(() => {
       </p>
       <strong v-if="editor" class="warning">
         {{ uiText('远程编辑器已打开，请确认文件已保存。') }}
+      </strong>
+      <strong v-if="externalEditor" class="warning">
+        {{ uiText('有文件正在外部编辑。关闭连接后自动回传暂停，已保存的本地副本可恢复为草稿。') }}
       </strong>
       <strong v-if="operations" class="warning">
         {{ uiText('运维中心已打开，退出后远端任务可能仍在运行。') }}

@@ -7,11 +7,12 @@ import { isLocked } from '../stability/security'
 import { copyText } from '../stability/clipboard'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
-import { Upload, Columns2, FolderOpen, X, Files } from 'lucide-vue-next'
+import { Upload, Columns2, FolderOpen, X, Files, Maximize2, Minimize2 } from 'lucide-vue-next'
 import type { Tab } from '../sessions/store'
 import type { Preferences } from '../terminal/preferences'
 import { useDirectory, type Entry } from './browser'
-import { pushPath, type FolderPrefs } from './listing'
+import { pushPath, type FileView, type FolderPrefs } from './listing'
+import type { ExternalEdit } from './externalEdits'
 import { quoted, acceptable } from './paths'
 import RecoveryList from './RecoveryList.vue'
 import SyncDialog from './SyncDialog.vue'
@@ -32,9 +33,13 @@ const props = defineProps<{
   report: (text: string) => void
   preferences: Preferences
   defaultDual: boolean
+  defaultExpanded: boolean
   localDirectory: string
   remoteHidden: boolean
   localHidden: boolean
+  remoteView: FileView
+  localView: FileView
+  externalEdits: ExternalEdit[]
 }>()
 const emit = defineEmits<{
   edit: [
@@ -51,15 +56,23 @@ const emit = defineEmits<{
   close: []
   notify: [message: string]
   fileMode: [dual: boolean]
+  fileExpanded: [expanded: boolean]
   localDirectory: [path: string]
   hiddenItems: [local: boolean, shown: boolean]
+  fileView: [local: boolean, view: Partial<FileView>]
+  externalCenter: []
 }>()
 const id = { tabId: props.tab.tabId, connectionId: props.tab.connectionId }
+const activeEdits = computed(() =>
+  props.externalEdits.filter((row) => row.target.connectionId === id.connectionId),
+)
 const readOnly = computed(() => isReadOnly(props.tab.target))
 const remote = useDirectory(id),
   local = useDirectory(),
-  dual = ref(props.tab.fileLayoutDual ?? props.defaultDual)
+  dual = ref(props.tab.fileLayoutDual ?? props.defaultDual),
+  expanded = ref(props.tab.fileLayoutExpanded ?? props.defaultExpanded)
 props.tab.fileLayoutDual = dual.value
+props.tab.fileLayoutExpanded = expanded.value
 const action = ref<{
   path: string
   create: boolean
@@ -112,6 +125,7 @@ function submitCd() {
   cd.value = ''
   cdTarget.value = ''
   dual.value = false
+  expanded.value = false
 }
 const conflictBox = ref<HTMLDialogElement>()
 const transferBox = ref<HTMLDialogElement>()
@@ -130,11 +144,19 @@ const preview = ref<{ upload: boolean; destination: string; jobs?: Job[]; error?
 const q = useTransfers(props.tab, id, props.report, async () => {
   await Promise.all([refresh(), local.load(local.state.listing.path)])
 })
-watch(dual, (on) => (props.tab.fileManager = on), { flush: 'sync', immediate: true })
+watch([dual, expanded], ([two, full]) => (props.tab.fileManager = two || full), {
+  flush: 'sync',
+  immediate: true,
+})
 function toggleDual() {
   dual.value = !dual.value
   props.tab.fileLayoutDual = dual.value
   emit('fileMode', dual.value)
+}
+function toggleExpanded() {
+  expanded.value = !expanded.value
+  props.tab.fileLayoutExpanded = expanded.value
+  emit('fileExpanded', expanded.value)
 }
 watch(
   [dual, () => props.localDirectory],
@@ -238,6 +260,15 @@ async function startDirectory() {
 async function refresh() {
   await remote.load(remote.state.listing.path || '.')
 }
+async function refreshEditedFile(path: string) {
+  const directory = path.slice(0, path.lastIndexOf('/')) || '/'
+  if (
+    remote.state.listing.path === directory &&
+    !disposed &&
+    props.tab.connectionId === id.connectionId
+  )
+    await remote.load(directory)
+}
 watch(
   () => props.savedFile,
   () => {
@@ -253,6 +284,7 @@ function fillPath(path: string) {
   if (currentTarget() && acceptable(path)) {
     emit('terminal', quoted(path))
     dual.value = false
+    expanded.value = false
   }
 }
 watch(
@@ -396,7 +428,7 @@ async function locate(path: string) {
   remote.state.checked = [name]
   begin(item)
 }
-defineExpose({ locate, q })
+defineExpose({ locate, q, refreshEditedFile })
 onMounted(async () => {
   firstLoad = startDirectory()
   off = await getCurrentWebview().onDragDropEvent((e) => {
@@ -417,7 +449,7 @@ onBeforeUnmount(() => {
 })
 </script>
 <template>
-  <aside class="files" ref="panel" :class="{ dual }">
+  <aside class="files" ref="panel" :class="{ dual, expanded }">
     <header class="flex items-center">
       <FolderOpen :size="16" class="mr-2" />
       <b class="grow truncate">
@@ -440,6 +472,17 @@ onBeforeUnmount(() => {
         @click="begin()"
       >
         <Upload />
+      </button>
+      <button
+        v-if="!dual"
+        class="icon"
+        :class="{ on: expanded }"
+        :aria-label="expanded ? uiText('还原文件面板') : uiText('放大文件面板')"
+        :title="expanded ? uiText('还原文件面板') : uiText('放大文件面板')"
+        @click="toggleExpanded"
+      >
+        <Minimize2 v-if="expanded" />
+        <Maximize2 v-else />
       </button>
       <button
         class="icon"
@@ -574,7 +617,9 @@ onBeforeUnmount(() => {
         :active="active"
         :preferences="preferences"
         :show-hidden="localHidden"
+        :view="localView"
         @hidden-items="emit('hiddenItems', true, $event)"
+        @file-view="emit('fileView', true, $event)"
         @copy="copyPath"
         @item-batch="batch(true, [local.child($event.name)])"
         @batch="batch(true)"
@@ -587,7 +632,11 @@ onBeforeUnmount(() => {
         :active="active"
         :preferences="preferences"
         :show-hidden="remoteHidden"
+        :view="remoteView"
+        :external-edits="activeEdits"
         @hidden-items="emit('hiddenItems', false, $event)"
+        @file-view="emit('fileView', false, $event)"
+        @external-center="emit('externalCenter')"
         :connection="id.connectionId"
         @copy="copyPath"
         @cd="showCd"
@@ -761,7 +810,8 @@ onBeforeUnmount(() => {
   max-height: 120px;
   overflow: auto;
 }
-.files.dual {
+.files.dual,
+.files.expanded {
   position: absolute;
   inset: 0;
   z-index: 6;

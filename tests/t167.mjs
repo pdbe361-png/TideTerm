@@ -100,6 +100,7 @@ await fixture(async (env) => {
         ],
         ['start_forward', { local: 0, host: '127.0.0.1', port: 80 }],
         ['remote_text', { path: '/fixture.txt', stamp: 'test', text: 'test' }],
+        ['external_edit_open', { path: '/fixture.txt', editor: { kind: 'notepad', path: '' } }],
         ['transfer_plan', { upload: true, sources: ['test'], destination: '/' }],
       ])
         await assert.rejects(ipc(p, cmd, { id, ...args }), /readOnly/)

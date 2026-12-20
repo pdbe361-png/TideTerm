@@ -11,14 +11,18 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     time::timeout,
 };
-const LIMIT: usize = 1024 * 1024;
+pub(crate) const LIMIT: usize = 1024 * 1024;
 #[derive(Serialize)]
 pub struct Document {
-    text: String,
-    stamp: String,
+    pub(crate) text: String,
+    pub(crate) stamp: String,
 }
 
-async fn read(cli: &SftpSession, path: &str, limit: usize) -> Result<(Document, FileAttributes)> {
+pub(crate) async fn read(
+    cli: &SftpSession,
+    path: &str,
+    limit: usize,
+) -> Result<(Document, FileAttributes)> {
     let meta = cli.symlink_metadata(path).await.map_err(|_| "read")?;
     if !meta.is_regular() || meta.permissions.unwrap_or(0) & 0o7000 != 0 {
         return Err("special".into());
@@ -57,7 +61,24 @@ async fn permissions(
     mut actual: FileAttributes,
 ) -> Result {
     if actual.uid != meta.uid || actual.gid != meta.gid {
-        return Err("owner".into());
+        let (Some(uid), Some(gid)) = (meta.uid, meta.gid) else {
+            return Err("owner".into());
+        };
+        let mut ownership = FileAttributes::empty();
+        ownership.uid = Some(uid);
+        ownership.gid = Some(gid);
+        // A privileged login can preserve even files belonging to a service
+        // account. Only change the temporary file, then verify both IDs.
+        cli.set_metadata(tmp.to_owned(), ownership)
+            .await
+            .map_err(|_| "owner")?;
+        actual = cli
+            .symlink_metadata(tmp.to_owned())
+            .await
+            .map_err(|_| "owner")?;
+        if actual.uid != meta.uid || actual.gid != meta.gid {
+            return Err("owner".into());
+        }
     }
     let wanted = meta.permissions.ok_or("special")? & 0o777;
     if actual.permissions.map(|p| p & 0o777) != Some(wanted) {
@@ -77,13 +98,14 @@ async fn permissions(
 
     Ok(())
 }
-async fn replace(
+pub(crate) async fn replace(
     cli: &SftpSession,
     path: &str,
     text: String,
     expected: String,
     meta: FileAttributes,
     limit: usize,
+    before_commit: impl FnOnce() -> Result,
 ) -> Result<Document> {
     if text.len() > limit || text.contains('\0') {
         return Err("large".into());
@@ -112,6 +134,7 @@ async fn replace(
         if read(cli, path, limit).await?.0.stamp != expected {
             return Err("changed".into());
         }
+        before_commit()?;
         if !cli
             .posix_rename(tmp.clone(), path)
             .await
@@ -169,7 +192,7 @@ pub async fn remote_text(
                     crate::actions::publish(&cli, &format!("{path}.bak"), doc.text.as_bytes())
                         .await?;
                 }
-                replace(&cli, &path, new, old, meta, LIMIT).await
+                replace(&cli, &path, new, old, meta, LIMIT, || Ok(())).await
             }
             _ => Err("changed".into()),
         };

@@ -26,12 +26,16 @@ export function candidates(
   tabs: Tab[],
   keep: string,
   scope: CloseScope = 'other',
-  editorConnection?: string,
+  editorConnection?: string | readonly string[],
 ) {
   const anchor = tabs.findIndex((t) => t.tabId === keep)
   if (anchor < 0) return []
   return tabs.filter((t, index) => {
-    if (retained(t) || (editorConnection && t.connectionId === editorConnection)) return false
+    const editing =
+      typeof editorConnection === 'string'
+        ? t.connectionId === editorConnection
+        : editorConnection?.includes(t.connectionId)
+    if (retained(t) || editing) return false
     if (scope === 'all') return true
     if (scope === 'offline') return t.phase === 'offline'
     if (scope === 'left') return index < anchor
@@ -43,7 +47,7 @@ export function closePlan(
   tabs: Tab[],
   keep: string,
   scope: CloseScope = 'other',
-  editorConnection?: string,
+  editorConnection?: string | readonly string[],
 ) {
   return candidates(tabs, keep, scope, editorConnection).map((t) => ({
     tabId: t.tabId,

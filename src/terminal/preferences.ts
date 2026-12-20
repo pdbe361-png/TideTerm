@@ -225,6 +225,8 @@ export type Preferences = {
   directoryActivation: 'single' | 'double'
   fileActivation: 'single' | 'double'
   remoteFileAction: 'download' | 'edit' | 'external' | 'select'
+  remoteFileActionPreferenceVersion: 1
+  autoUploadExternalEdits: boolean
   localFileAction: 'upload' | 'select'
   externalEditor: ExternalEditor
 }
@@ -286,7 +288,9 @@ export function defaults(): Preferences {
     autoReconnect: true,
     directoryActivation: 'single',
     fileActivation: 'double',
-    remoteFileAction: 'edit',
+    remoteFileAction: 'external',
+    remoteFileActionPreferenceVersion: 1,
+    autoUploadExternalEdits: true,
     localFileAction: 'upload',
     externalEditor: defaultExternalEditor(),
   }
@@ -381,9 +385,18 @@ export function parsePreferences(raw: string | null): Preferences {
     (v.remoteFileAction === undefined || v.remoteFileAction === 'download')
   if (!legacyFileDefaults) {
     if (['single', 'double'].includes(v.fileActivation)) next.fileActivation = v.fileActivation
-    if (['download', 'edit', 'external', 'select'].includes(v.remoteFileAction))
+    const oldInternalDefault =
+      v.remoteFileActionPreferenceVersion !== 1 &&
+      v.remoteFileAction === 'edit' &&
+      next.fileActivation === 'double'
+    if (
+      !oldInternalDefault &&
+      ['download', 'edit', 'external', 'select'].includes(v.remoteFileAction)
+    )
       next.remoteFileAction = v.remoteFileAction
   }
+  if (typeof v.autoUploadExternalEdits === 'boolean')
+    next.autoUploadExternalEdits = v.autoUploadExternalEdits
   if (['upload', 'select'].includes(v.localFileAction)) next.localFileAction = v.localFileAction
   if (['hover', 'always'].includes(v.closeButton)) next.closeButton = v.closeButton
   if (typeof v.autoCopy === 'boolean') next.autoCopy = v.autoCopy

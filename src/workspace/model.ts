@@ -1,3 +1,5 @@
+import { defaultFileView, readFileView, type FileView } from '../files/listing'
+
 export type DockSide = 'dialog' | 'left' | 'right' | 'bottom'
 export type PanelName = 'history' | 'snippets' | 'files'
 export type QuickSection = 'pinned' | 'recent'
@@ -10,9 +12,12 @@ export type WorkspaceState = {
   snippets: DockState
   files: DockState
   filesDual: boolean
+  filesExpanded: boolean
   filesLocalDirectory: string
   filesRemoteHidden: boolean
   filesLocalHidden: boolean
+  filesRemoteView: FileView
+  filesLocalView: FileView
 }
 export type WorkspaceChange =
   | { op: 'group'; path: string; collapsed: boolean }
@@ -20,8 +25,10 @@ export type WorkspaceChange =
   | { op: 'sidebar'; width: number }
   | ({ op: 'dock'; panel: PanelName } & Partial<DockState>)
   | { op: 'fileMode'; dual: boolean }
+  | { op: 'fileExpanded'; expanded: boolean }
   | { op: 'localDirectory'; path: string }
   | { op: 'fileHidden'; local: boolean; shown: boolean }
+  | ({ op: 'fileView'; local: boolean } & Partial<FileView>)
   | { op: 'resetLayout' }
 
 export const defaultWorkspace = (): WorkspaceState => ({
@@ -32,9 +39,12 @@ export const defaultWorkspace = (): WorkspaceState => ({
   snippets: { side: 'dialog', width: 350, height: 245, open: false },
   files: { side: 'right', width: 330, height: 270, open: false },
   filesDual: false,
+  filesExpanded: false,
   filesLocalDirectory: '',
   filesRemoteHidden: false,
   filesLocalHidden: false,
+  filesRemoteView: defaultFileView(),
+  filesLocalView: defaultFileView(),
 })
 const integer = (value: unknown, min: number, max: number, fallback: number) =>
   typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
@@ -47,8 +57,11 @@ export function readWorkspace(raw: unknown): WorkspaceState {
   const v = object(raw)
   const next = defaultWorkspace()
   next.filesDual = v.filesDual === true
+  next.filesExpanded = v.filesExpanded === true
   next.filesRemoteHidden = v.filesRemoteHidden === true
   next.filesLocalHidden = v.filesLocalHidden === true
+  next.filesRemoteView = readFileView(v.filesRemoteView)
+  next.filesLocalView = readFileView(v.filesLocalView)
   if (
     typeof v.filesLocalDirectory === 'string' &&
     v.filesLocalDirectory.length <= 4096 &&
@@ -91,10 +104,15 @@ export function changeWorkspace(current: WorkspaceState, change: WorkspaceChange
     next.closedQuick = toggle(next.closedQuick, change.section, change.collapsed)
   else if (change.op === 'sidebar') next.sidebarWidth = change.width
   else if (change.op === 'fileMode') next.filesDual = change.dual
+  else if (change.op === 'fileExpanded') next.filesExpanded = change.expanded
   else if (change.op === 'localDirectory') next.filesLocalDirectory = change.path
   else if (change.op === 'fileHidden') {
     if (change.local) next.filesLocalHidden = change.shown
     else next.filesRemoteHidden = change.shown
+  } else if (change.op === 'fileView') {
+    const field = change.local ? 'filesLocalView' : 'filesRemoteView'
+    const { op, local, ...view } = change
+    next[field] = readFileView({ ...next[field], ...view })
   } else if (change.op === 'dock') {
     const { op, panel, ...patch } = change
     next[panel] = { ...next[panel], ...patch }
@@ -105,6 +123,7 @@ export function changeWorkspace(current: WorkspaceState, change: WorkspaceChange
     next.snippets = defaults.snippets
     next.files = defaults.files
     next.filesDual = defaults.filesDual
+    next.filesExpanded = defaults.filesExpanded
   }
   return readWorkspace(next)
 }

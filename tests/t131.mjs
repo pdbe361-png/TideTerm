@@ -19,6 +19,10 @@ await fixture(async (env) => {
     directory = dir
     const press = (n) => click(p, n)
     await login(p, env, 'password', true, false, true, 'editor131')
+    await press('终端设置')
+    await press('文件管理')
+    await p.getByLabel('本地编辑器保存后自动回传').uncheck()
+    await press('保存设置')
     await press('远程文件')
     await press('编辑 17M.txt')
     await press('分块打开')
