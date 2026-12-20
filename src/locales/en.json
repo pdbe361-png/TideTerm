@@ -2513,5 +2513,21 @@
   "连接或主机身份已变化，请结束编辑并重新核对。": "The connection or host identity has changed. Finish editing and review the draft.",
   "草稿登记无法更新，请重试。": "Unable to update the draft registration. Please retry.",
   "放大文件面板": "Expand file panel",
-  "还原文件面板": "Restore file panel"
+  "还原文件面板": "Restore file panel",
+  "命令历史保存": "Command history recording",
+  "新建 SSH 会话默认保存命令历史": "Record command history for newly saved SSH sessions",
+  "此设置应用于之后新建并保存的 SSH 会话。已有会话可在命令历史管理中批量设置。": "Applies to SSH profiles saved from now on. Set history recording for existing sessions in Command History.",
+  "匹配会话的命令历史": "History for matching sessions",
+  "已开启": "Enabled",
+  "正在核对会话历史开关…": "Checking history settings…",
+  "开启全部匹配会话": "Enable all matching sessions",
+  "关闭全部匹配会话": "Disable all matching sessions",
+  "按上方项目和分组筛选已保存 SSH 会话，批量设置无需建立连接。关闭后保留已有历史。": "Filter saved SSH sessions by project and group. Apply settings without connecting. Existing history is kept when disabled.",
+  "会话资料已变化，请重新核对目标后重试。": "Session profiles have changed. Review the targets and try again.",
+  "无法更新匹配会话的历史开关，请重试。": "Could not update history settings for matching sessions. Try again.",
+  "开启后符合条件的单行命令会由 Windows 当前用户加密保存，每目标最多 500 条。请勿输入凭据。关闭后保留旧记录，仅收藏项参与提示。": "Eligible single-line commands are encrypted for the current Windows user when enabled, up to 500 per target. Avoid entering credentials. Disabling retains existing history; only favorites contribute to suggestions.",
+  "开关状态暂不可用": "History settings currently unavailable",
+  "恢复默认列宽": "Reset column widths",
+  "调整列宽": "Resize column",
+  "拖动调整列宽，双击适应内容": "Drag to resize; double-click to fit content"
 }

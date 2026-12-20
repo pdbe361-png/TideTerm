@@ -541,6 +541,16 @@ onMounted(() => box.value?.showModal())
               }}
             </p>
           </fieldset>
+          <h3>{{ uiText('命令历史保存') }}</h3>
+          <label class="switch">
+            <input type="checkbox" v-model="draft.historyForNewSsh" />
+            {{ uiText('新建 SSH 会话默认保存命令历史') }}
+          </label>
+          <p>
+            {{
+              uiText('此设置应用于之后新建并保存的 SSH 会话。已有会话可在命令历史管理中批量设置。')
+            }}
+          </p>
         </section>
         <section v-else-if="section === 3" class="mouse">
           <h3>{{ uiText('SSH 连接恢复') }}</h3>

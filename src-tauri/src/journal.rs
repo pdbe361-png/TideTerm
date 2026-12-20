@@ -1,7 +1,11 @@
 use crate::protection::{open, seal};
-use crate::{session::Result, storage::Storage};
+use crate::{
+    session::Result,
+    storage::{Profile, Storage},
+};
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
+use std::collections::HashSet;
 use tauri::State;
 
 pub async fn init(db: &sqlx::SqlitePool) -> sqlx::Result<()> {
@@ -47,6 +51,123 @@ struct Snapshot {
 }
 
 type Tx<'a> = sqlx::Transaction<'a, sqlx::Sqlite>;
+
+fn profile_scope(profile: &Profile) -> String {
+    serde_json::to_string(&(
+        &profile.id,
+        profile.host.to_lowercase(),
+        profile.port,
+        &profile.user,
+        &profile.jump_id,
+    ))
+    .expect("profile identity")
+}
+
+async fn set_policy(tx: &mut Tx<'_>, scope: &str, enabled: bool) -> sqlx::Result<()> {
+    let statement = if enabled {
+        "INSERT OR IGNORE INTO history_policy(scope) VALUES(?)"
+    } else {
+        "DELETE FROM history_policy WHERE scope=?"
+    };
+    sqlx::query(statement)
+        .bind(scope)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn initialize_saved_history(
+    tx: &mut Tx<'_>,
+    profile: &Profile,
+) -> sqlx::Result<()> {
+    let raw: Option<String> =
+        sqlx::query_scalar("SELECT body FROM terminal_preferences WHERE id=1")
+            .fetch_optional(&mut **tx)
+            .await?;
+    let enabled = raw
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .is_some_and(|value| value["historyForNewSsh"].as_bool() == Some(true));
+    if enabled {
+        let scope = profile_scope(profile);
+        if scope.len() <= 2048 {
+            set_policy(tx, &scope, true).await?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct HistoryPolicy {
+    scope: String,
+    enabled: bool,
+}
+
+async fn saved_policies(
+    db: &sqlx::SqlitePool,
+    scopes: Vec<String>,
+    enabled: Option<bool>,
+) -> Result<Vec<HistoryPolicy>> {
+    if scopes.len() > 5000
+        || scopes
+            .iter()
+            .any(|scope| scope.is_empty() || scope.len() > 2048)
+        || scopes.iter().collect::<HashSet<_>>().len() != scopes.len()
+    {
+        return Err("invalid".into());
+    }
+    if scopes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mode = if enabled.is_some() {
+        "BEGIN IMMEDIATE"
+    } else {
+        "BEGIN"
+    };
+    let mut tx = db.begin_with(mode).await.map_err(|_| "storage")?;
+    let profiles: Vec<String> = sqlx::query_scalar("SELECT body FROM profiles")
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|_| "storage")?;
+    let mut valid = HashSet::new();
+    for raw in profiles {
+        let profile: Profile = serde_json::from_str(&raw).map_err(|_| "storage")?;
+        valid.insert(profile_scope(&profile));
+    }
+    if scopes.iter().any(|scope| !valid.contains(scope)) {
+        return Err("stale".into());
+    }
+    if let Some(value) = enabled {
+        for scope in &scopes {
+            set_policy(&mut tx, scope, value)
+                .await
+                .map_err(|_| "storage")?;
+        }
+    }
+    let current: Vec<String> = sqlx::query_scalar("SELECT scope FROM history_policy")
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|_| "storage")?;
+    let current: HashSet<_> = current.into_iter().collect();
+    let result = scopes
+        .into_iter()
+        .map(|scope| HistoryPolicy {
+            enabled: current.contains(&scope),
+            scope,
+        })
+        .collect();
+    tx.commit().await.map_err(|_| "storage")?;
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn journal_policies(
+    s: State<'_, Storage>,
+    scopes: Vec<String>,
+    enabled: Option<bool>,
+) -> Result<Vec<HistoryPolicy>> {
+    saved_policies(&s.db, scopes, enabled).await
+}
+
 fn invalid() -> sqlx::Error {
     sqlx::Error::Protocol("journal data".into())
 }
@@ -283,18 +404,8 @@ async fn apply(db: &sqlx::SqlitePool, scope: &str, req: Request) -> sqlx::Result
                 | Request::Clear
         );
     match req {
-        Request::Enable => {
-            sqlx::query("INSERT OR IGNORE INTO history_policy(scope) VALUES(?)")
-                .bind(scope)
-                .execute(&mut *tx)
-                .await?;
-        }
-        Request::Disable => {
-            sqlx::query("DELETE FROM history_policy WHERE scope=?")
-                .bind(scope)
-                .execute(&mut *tx)
-                .await?;
-        }
+        Request::Enable => set_policy(&mut tx, scope, true).await?,
+        Request::Disable => set_policy(&mut tx, scope, false).await?,
 
         Request::Hit { command } if allowed(&command) => {
             if enabled {
@@ -427,6 +538,140 @@ mod tests {
             command: cmd.into(),
         }
     }
+    fn profile(id: &str, host: &str) -> Profile {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "name": id, "host": host, "port": 22, "user": "fixture", "auth": "password"
+        }))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn batch_history_policy_is_atomic_identity_bound_and_preserves_history() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Storage::new(directory.path()).await.unwrap();
+        let profiles = [
+            profile("a", "EXAMPLE.INVALID"),
+            profile("b", "example.invalid"),
+            profile("c", "other.invalid"),
+        ];
+        for profile in &profiles {
+            sqlx::query("INSERT INTO profiles(id,body) VALUES(?,?)")
+                .bind(&profile.id)
+                .bind(serde_json::to_string(profile).unwrap())
+                .execute(&store.db)
+                .await
+                .unwrap();
+        }
+        let keys: Vec<_> = profiles.iter().map(profile_scope).collect();
+        assert_eq!(keys[0], r#"["a","example.invalid",22,"fixture",""]"#);
+        let batch = |value| saved_policies(&store.db, keys.clone(), value);
+        assert!(batch(None).await.unwrap().iter().all(|row| !row.enabled));
+        saved_policies(&store.db, keys[..2].to_vec(), Some(true))
+            .await
+            .unwrap();
+        apply(&store.db, &keys[0], hit("pwd")).await.unwrap();
+        saved_policies(&store.db, vec![keys[0].clone()], Some(false))
+            .await
+            .unwrap();
+        let states = batch(None).await.unwrap();
+        assert_eq!(
+            states.iter().map(|row| row.enabled).collect::<Vec<_>>(),
+            [false, true, false]
+        );
+        assert_eq!(
+            apply(&store.db, &keys[0], Request::Read)
+                .await
+                .unwrap()
+                .entries[0]
+                .text,
+            "pwd"
+        );
+
+        let changed = profile("a", "moved.invalid");
+        sqlx::query("UPDATE profiles SET body=? WHERE id='a'")
+            .bind(serde_json::to_string(&changed).unwrap())
+            .execute(&store.db)
+            .await
+            .unwrap();
+        assert_eq!(
+            saved_policies(
+                &store.db,
+                vec![keys[2].clone(), keys[0].clone()],
+                Some(true)
+            )
+            .await
+            .err()
+            .as_deref(),
+            Some("stale")
+        );
+        assert!(
+            !apply(&store.db, &keys[2], Request::Read)
+                .await
+                .unwrap()
+                .enabled
+        );
+        assert!(
+            !apply(&store.db, &profile_scope(&changed), Request::Read)
+                .await
+                .unwrap()
+                .enabled
+        );
+        store.db.close().await;
+    }
+
+    #[tokio::test]
+    async fn new_saved_history_uses_only_the_explicit_current_preference() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Storage::new(directory.path()).await.unwrap();
+        let original = profile("original", "example.invalid");
+        let new = profile("new", "example.invalid");
+        let mut tx = store.db.begin().await.unwrap();
+        initialize_saved_history(&mut tx, &original).await.unwrap();
+        tx.commit().await.unwrap();
+        sqlx::query("INSERT INTO terminal_preferences(id,body) VALUES(1,?)")
+            .bind(r#"{"historyForNewSsh":true}"#)
+            .execute(&store.db)
+            .await
+            .unwrap();
+        let mut tx = store.db.begin().await.unwrap();
+        initialize_saved_history(&mut tx, &new).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(
+            apply(&store.db, &profile_scope(&new), Request::Read)
+                .await
+                .unwrap()
+                .enabled
+        );
+        assert!(
+            !apply(&store.db, &profile_scope(&original), Request::Read)
+                .await
+                .unwrap()
+                .enabled
+        );
+        sqlx::query("UPDATE terminal_preferences SET body=? WHERE id=1")
+            .bind(r#"{"historyForNewSsh":false}"#)
+            .execute(&store.db)
+            .await
+            .unwrap();
+        let later = profile("later", "example.invalid");
+        let mut tx = store.db.begin().await.unwrap();
+        initialize_saved_history(&mut tx, &later).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(
+            !apply(&store.db, &profile_scope(&later), Request::Read)
+                .await
+                .unwrap()
+                .enabled
+        );
+        assert!(
+            apply(&store.db, &profile_scope(&new), Request::Read)
+                .await
+                .unwrap()
+                .enabled
+        );
+        store.db.close().await;
+    }
+
     #[tokio::test]
     async fn t52_opt_in_isolation_and_clear() {
         let pool = db().await;

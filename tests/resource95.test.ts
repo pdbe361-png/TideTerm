@@ -14,7 +14,13 @@ vi.mock('@tauri-apps/api/core', () => ({
   },
 }))
 import { Connection } from '../src/ipc'
-import { journal, journalCacheStats, journals, retainJournals } from '../src/terminal/journal'
+import {
+  historyPolicies,
+  journal,
+  journalCacheStats,
+  journals,
+  retainJournals,
+} from '../src/terminal/journal'
 import {
   observeTerminalHost,
   terminalViewportStats,
@@ -138,4 +144,41 @@ it('T159 idle journal snapshots are bounded while active and aggregate scopes ar
   release()
   open()
   expect(journalCacheStats()).toEqual({ cached: 32, held: 0 })
+})
+
+it('T222 a batch history policy waits for prior reads and updates active caches before later requests', async () => {
+  const key = 'history-policy-concurrency'
+  const other = 'history-policy-inactive'
+  const release = retainJournals([key])
+  let finishRead: (value: unknown) => void = () => {}
+  let enabled = false
+  let calls = 0
+  mock.invoke.mockImplementation((command, args) => {
+    if (command === 'journal_policies') {
+      enabled = args.enabled
+      return Promise.resolve(args.scopes.map((scope: string) => ({ scope, enabled })))
+    }
+    if (++calls === 1)
+      return new Promise((resolve) => {
+        finishRead = resolve
+      })
+    return Promise.resolve({ enabled, days: 30, entries: [], archives: [] })
+  })
+  try {
+    const first = journal(key)
+    const bulk = historyPolicies([key, other], true)
+    const next = journal(key)
+    await vi.waitFor(() => expect(mock.invoke).toHaveBeenCalledTimes(1))
+    finishRead({ enabled: false, days: 30, entries: [], archives: [] })
+    await Promise.all([first, bulk, next])
+    expect(mock.invoke.mock.calls.map(([command]) => command)).toEqual([
+      'journal',
+      'journal_policies',
+      'journal',
+    ])
+    expect(journals[key]).toEqual({ enabled: true, days: 30, entries: [], archives: [] })
+    expect(journals[other]).toBeUndefined()
+  } finally {
+    release()
+  }
 })

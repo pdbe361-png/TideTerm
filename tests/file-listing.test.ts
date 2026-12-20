@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import {
   fileColumns,
+  clampFileColumnWidth,
   columnSort,
   fileGroup,
   fileOwner,
@@ -11,6 +12,7 @@ import {
   sorted,
 } from '../src/files/listing'
 import type { Entry } from '../src/files/browser'
+import { changeWorkspace, defaultWorkspace } from '../src/workspace/model'
 const entry = (name: string, values: Partial<Entry> = {}): Entry => ({
   name,
   dir: false,
@@ -54,4 +56,37 @@ it('T219 shows POSIX types and permissions, special flags, local read-only and s
     details: false,
     sort: 'groupDesc',
   })
+})
+
+it('T225 file column widths validate and update independently of sorting and each side', () => {
+  expect(clampFileColumnWidth(fileColumns[0], 10)).toBe(96)
+  expect(clampFileColumnWidth(fileColumns[1], 1200)).toBe(960)
+  expect(
+    readFileView({ widths: { name: 138, modified: 110, group: 0, type: 'wide', other: 100 } }),
+  ).toEqual({
+    details: true,
+    sort: 'name',
+    widths: { name: 138, modified: 110 },
+  })
+  let layout = defaultWorkspace()
+  layout = changeWorkspace(layout, { op: 'fileWidth', local: false, column: 'name', width: 140 })
+  layout = changeWorkspace(layout, {
+    op: 'fileWidth',
+    local: false,
+    column: 'modified',
+    width: 128,
+  })
+  layout = changeWorkspace(layout, { op: 'fileWidth', local: true, column: 'name', width: 200 })
+  layout = changeWorkspace(layout, { op: 'fileView', local: false, sort: 'size' })
+  expect(layout.filesRemoteView).toEqual({
+    details: true,
+    sort: 'size',
+    widths: { name: 140, modified: 128 },
+  })
+  expect(layout.filesLocalView.widths).toEqual({ name: 200 })
+  layout = changeWorkspace(layout, { op: 'fileWidth', local: false, column: 'name', width: null })
+  expect(layout.filesRemoteView.widths).toEqual({ modified: 128 })
+  layout = changeWorkspace(layout, { op: 'fileWidth', local: true, column: null, width: null })
+  expect(layout.filesLocalView.widths).toBeUndefined()
+  expect(layout.filesRemoteView.widths).toEqual({ modified: 128 })
 })

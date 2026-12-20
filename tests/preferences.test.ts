@@ -94,6 +94,13 @@ it('T154 R2 preserves the explicit close-confirmation choice and upgrades old pr
   expect(parsePreferences('{"confirmTabClose":"false"}').confirmTabClose).toBe(true)
   expect(defaults().confirmTabClose).toBe(true)
 })
+it('T224 new SSH recording preference remains opt-in and persists explicit choices', () => {
+  expect(defaults().historyForNewSsh).toBe(false)
+  expect(parsePreferences('{}').historyForNewSsh).toBe(false)
+  expect(parsePreferences('{"historyForNewSsh":true}').historyForNewSsh).toBe(true)
+  expect(parsePreferences('{"historyForNewSsh":false}').historyForNewSsh).toBe(false)
+  expect(parsePreferences('{"historyForNewSsh":"true"}').historyForNewSsh).toBe(false)
+})
 import { classicKeys, label, binding } from '../src/terminal/shortcuts'
 it('T149 compatible preset maps scoped alternatives without consuming terminal control keys', () => {
   expect(readKeys(classicKeys)).toEqual(classicKeys)

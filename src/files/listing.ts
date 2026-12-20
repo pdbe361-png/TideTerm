@@ -4,17 +4,36 @@ import { uiText } from '../i18n'
 export type FolderPrefs = { history: string[]; favorites: string[]; follow: boolean }
 
 export const fileColumns = [
-  { key: 'name', label: '名称', asc: 'name', desc: 'desc' },
-  { key: 'modified', label: '修改时间', asc: 'modifiedAsc', desc: 'modified' },
-  { key: 'type', label: '类型', asc: 'type', desc: 'typeDesc' },
-  { key: 'size', label: '大小', asc: 'sizeAsc', desc: 'size' },
-  { key: 'permissions', label: '权限', asc: 'permissions', desc: 'permissionsDesc' },
-  { key: 'owner', label: '所有者', asc: 'owner', desc: 'ownerDesc' },
-  { key: 'group', label: '分组', asc: 'group', desc: 'groupDesc' },
+  { key: 'name', label: '名称', asc: 'name', desc: 'desc', width: 192, min: 96 },
+  {
+    key: 'modified',
+    label: '修改时间',
+    asc: 'modifiedAsc',
+    desc: 'modified',
+    width: 152,
+    min: 100,
+  },
+  { key: 'type', label: '类型', asc: 'type', desc: 'typeDesc', width: 102, min: 58 },
+  { key: 'size', label: '大小', asc: 'sizeAsc', desc: 'size', width: 82, min: 56 },
+  {
+    key: 'permissions',
+    label: '权限',
+    asc: 'permissions',
+    desc: 'permissionsDesc',
+    width: 106,
+    min: 72,
+  },
+  { key: 'owner', label: '所有者', asc: 'owner', desc: 'ownerDesc', width: 92, min: 58 },
+  { key: 'group', label: '分组', asc: 'group', desc: 'groupDesc', width: 92, min: 58 },
 ] as const
 export type FileColumn = (typeof fileColumns)[number]
+export type FileColumnKey = FileColumn['key']
 export type FileSort = FileColumn['asc' | 'desc']
-export type FileView = { details: boolean; sort: FileSort }
+export type FileWidths = Partial<Record<FileColumnKey, number>>
+export type FileView = { details: boolean; sort: FileSort; widths?: FileWidths }
+export const maxFileColumnWidth = 960
+export const clampFileColumnWidth = (column: FileColumn, width: number) =>
+  Math.round(Math.max(column.min, Math.min(maxFileColumnWidth, width)))
 export const defaultFileView = (): FileView => ({ details: true, sort: 'name' })
 export function readFileView(raw: unknown): FileView {
   const next = defaultFileView()
@@ -23,6 +42,20 @@ export function readFileView(raw: unknown): FileView {
   if (typeof value.details === 'boolean') next.details = value.details
   if (fileColumns.some((col) => col.asc === value.sort || col.desc === value.sort))
     next.sort = value.sort!
+  if (value.widths && typeof value.widths === 'object' && !Array.isArray(value.widths)) {
+    const widths: FileWidths = {}
+    for (const column of fileColumns) {
+      const width = value.widths[column.key]
+      if (
+        typeof width === 'number' &&
+        Number.isInteger(width) &&
+        width >= column.min &&
+        width <= maxFileColumnWidth
+      )
+        widths[column.key] = width
+    }
+    if (Object.keys(widths).length) next.widths = widths
+  }
   return next
 }
 export function columnSort(current: FileSort, column: FileColumn): FileSort {

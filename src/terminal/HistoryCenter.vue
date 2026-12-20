@@ -5,7 +5,14 @@ import { invoke } from '@tauri-apps/api/core'
 import { History, Star, X, Copy, Trash2, PenLine } from 'lucide-vue-next'
 import { useSessions } from '../sessions/store'
 import { useOps } from '../ops/store'
-import { journal, journals, keyFor, retainJournals, type RecordItem } from './journal'
+import {
+  historyPolicies,
+  journal,
+  journals,
+  keyFor,
+  retainJournals,
+  type RecordItem,
+} from './journal'
 import { confidential } from './privacy'
 import { copyText } from '../stability/clipboard'
 import { tabAddress } from '../sessions/navigation'
@@ -44,6 +51,20 @@ const profiles = computed(() =>
         ops.projects.find((i) => i.id === project.value)?.detail.members.includes(p.id)),
   ),
 )
+const batchScopes = computed(() =>
+  profiles.value.map((profile) => keyFor({ type: 'ssh', profile })),
+)
+const policySnapshot = ref<Record<string, boolean>>({})
+const policyBusy = ref(false)
+const policyError = ref('')
+const matchedEnabled = computed(
+  () =>
+    batchScopes.value.filter((key) => journals[key]?.enabled ?? policySnapshot.value[key]).length,
+)
+const policiesKnown = computed(() =>
+  batchScopes.value.every((key) => journals[key] || Object.hasOwn(policySnapshot.value, key)),
+)
+let policySequence = 0
 const targets = computed(() => {
   const options = new Map<string, string>()
   if (group.value === null && !project.value)
@@ -123,7 +144,31 @@ watch(pageCount, (n) => {
 let closed = false
 onBeforeUnmount(() => {
   closed = true
+  window.removeEventListener('focus', refreshPoliciesOnFocus)
 })
+async function updatePolicies(enabled?: boolean) {
+  const keys = [...batchScopes.value]
+  const sequence = ++policySequence
+  policyBusy.value = true
+  policyError.value = ''
+  try {
+    const rows = await historyPolicies(keys, enabled)
+    if (closed || sequence !== policySequence) return
+    policySnapshot.value = Object.fromEntries(rows.map(({ scope, enabled }) => [scope, enabled]))
+  } catch (reason) {
+    if (closed || sequence !== policySequence) return
+    policyError.value =
+      reason === 'stale'
+        ? '会话资料已变化，请重新核对目标后重试。'
+        : '无法更新匹配会话的历史开关，请重试。'
+  } finally {
+    if (sequence === policySequence) policyBusy.value = false
+  }
+}
+watch(batchScopes, () => void updatePolicies(), { immediate: true })
+function refreshPoliciesOnFocus() {
+  if (!busy.value && !policyBusy.value) void updatePolicies()
+}
 function toggleArchive() {
   reset()
   archive.value = !archive.value
@@ -155,6 +200,7 @@ watch(
 )
 onMounted(() => {
   if (box.value instanceof HTMLDialogElement) box.value.showModal()
+  window.addEventListener('focus', refreshPoliciesOnFocus)
   void update('read')
 })
 async function update(op: string, extra: Record<string, unknown> = {}, owner = scope.value) {
@@ -173,7 +219,10 @@ async function update(op: string, extra: Record<string, unknown> = {}, owner = s
       return
     }
     if (owner === allMatches) return
-    await journal(owner, op, extra)
+    const result = await journal(owner, op, extra)
+    if (batchScopes.value.includes(owner)) {
+      policySnapshot.value = { ...policySnapshot.value, [owner]: result.enabled }
+    }
     for (const t of sessions.tabs) {
       if (op !== 'clearAll' && owner !== keyFor(t.target)) continue
       if (op === 'clear' || op === 'clearAll') {
@@ -248,7 +297,11 @@ function close() {
     <header>
       <History :size="18" />
       <b>{{ uiText('命令历史') }}</b>
-      <button class="ghost" :disabled="aggregate || busy || !scope" @click="toggleArchive">
+      <button
+        class="ghost"
+        :disabled="aggregate || busy || policyBusy || !scope"
+        @click="toggleArchive"
+      >
         {{ archive ? uiText('返回命令') : uiText('输出归档') }}
       </button>
       <span class="grow" />
@@ -258,21 +311,56 @@ function close() {
       </button>
     </header>
     <div class="filters">
-      <select :aria-label="uiText('历史项目')" v-model="project" :disabled="busy">
+      <select :aria-label="uiText('历史项目')" v-model="project" :disabled="busy || policyBusy">
         <option value="">{{ uiText('全部项目') }}</option>
         <option v-for="p in ops.projects" :key="p.id" :value="p.id">{{ p.name }}</option>
       </select>
-      <select :aria-label="uiText('历史分组')" v-model="group" :disabled="busy">
+      <select :aria-label="uiText('历史分组')" v-model="group" :disabled="busy || policyBusy">
         <option :value="null">{{ uiText('全部分组') }}</option>
         <option value="">{{ uiText('未分组') }}</option>
         <option v-for="g in groups" :key="g">{{ g }}</option>
       </select>
-      <select :aria-label="uiText('历史服务器')" v-model="scope" :disabled="busy">
+      <select :aria-label="uiText('历史服务器')" v-model="scope" :disabled="busy || policyBusy">
         <option v-if="!archive && targets.size > 1" :value="allMatches">
           {{ uiText('全部匹配目标（') }}{{ targets.size }}）
         </option>
         <option v-for="[id, label] in targets" :key="id" :value="id">{{ label }}</option>
       </select>
+    </div>
+    <div v-if="!archive && batchScopes.length > 1" class="history-policies">
+      <div class="policy-actions">
+        <div class="grow">
+          <strong>{{ uiText('匹配会话的命令历史') }}</strong>
+          <p v-if="policiesKnown" class="policy-count" role="status">
+            {{ uiText('已开启') }}
+            <b>{{ matchedEnabled }} / {{ batchScopes.length }}</b>
+          </p>
+          <p v-else-if="policyBusy" class="policy-count" role="status">
+            {{ uiText('正在核对会话历史开关…') }}
+          </p>
+          <p v-else class="policy-count" role="status">{{ uiText('开关状态暂不可用') }}</p>
+        </div>
+        <button
+          class="ghost"
+          :disabled="busy || policyBusy || (policiesKnown && matchedEnabled === batchScopes.length)"
+          @click="updatePolicies(true)"
+        >
+          {{ uiText('开启全部匹配会话') }}
+        </button>
+        <button
+          class="ghost"
+          :disabled="busy || policyBusy || (policiesKnown && matchedEnabled === 0)"
+          @click="updatePolicies(false)"
+        >
+          {{ uiText('关闭全部匹配会话') }}
+        </button>
+      </div>
+      <p>
+        {{
+          uiText('按上方项目和分组筛选已保存 SSH 会话，批量设置无需建立连接。关闭后保留已有历史。')
+        }}
+      </p>
+      <p v-if="policyError" role="alert">{{ uiMessage(policyError) }}</p>
     </div>
     <template v-if="!scope">
       <p>{{ uiText('没有匹配的会话') }}</p>
@@ -297,7 +385,7 @@ function close() {
             <input
               type="checkbox"
               :checked="data.enabled"
-              :disabled="busy"
+              :disabled="busy || policyBusy"
               @change="update(data.enabled ? 'disable' : 'enable')"
             />
             {{ uiText('在此目标保存命令历史') }}
@@ -305,7 +393,7 @@ function close() {
           <select
             :aria-label="uiText('历史保留期限')"
             :value="data.days"
-            :disabled="busy"
+            :disabled="busy || policyBusy"
             @change="changePeriod"
           >
             <option :value="0">{{ uiText('不按天过期') }}</option>
@@ -317,7 +405,7 @@ function close() {
         <p v-if="data">
           {{
             uiText(
-              '默认关闭。开启后符合条件的单行命令会由 Windows 当前用户加密保存，最多 500 条。请勿输入凭据。关闭后保留旧记录，仅收藏项参与提示。',
+              '开启后符合条件的单行命令会由 Windows 当前用户加密保存，每目标最多 500 条。请勿输入凭据。关闭后保留旧记录，仅收藏项参与提示。',
             )
           }}
         </p>
@@ -553,6 +641,29 @@ input:not([type='checkbox']) {
 .filterbar,
 .foot {
   margin-top: 14px;
+}
+.history-policies {
+  margin-top: 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--sub);
+}
+.policy-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.policy-count {
+  margin: 3px 0 0;
+}
+.policy-count b {
+  color: var(--mint);
+  font-variant-numeric: tabular-nums;
+}
+.history-policies > p {
+  margin-bottom: 0;
 }
 input {
   accent-color: var(--mint);

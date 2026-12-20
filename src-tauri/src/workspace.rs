@@ -1,6 +1,7 @@
 use crate::{session::Result, storage::Storage};
 use serde::{Deserialize, Serialize};
 use sqlx::{Executor, Sqlite};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,17 +49,43 @@ pub enum FileSort {
     Group,
     GroupDesc,
 }
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FileColumn {
+    Name,
+    Modified,
+    Type,
+    Size,
+    Permissions,
+    Owner,
+    Group,
+}
+impl FileColumn {
+    fn valid_width(self, width: u16) -> bool {
+        let min = match self {
+            Self::Name => 96,
+            Self::Modified => 100,
+            Self::Type | Self::Owner | Self::Group => 58,
+            Self::Size => 56,
+            Self::Permissions => 72,
+        };
+        (min..=960).contains(&width)
+    }
+}
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct FileView {
     details: bool,
     sort: FileSort,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    widths: BTreeMap<FileColumn, u16>,
 }
 impl Default for FileView {
     fn default() -> Self {
         Self {
             details: true,
             sort: FileSort::Name,
+            widths: BTreeMap::new(),
         }
     }
 }
@@ -150,6 +177,11 @@ pub enum WorkspaceChange {
         details: Option<bool>,
         sort: Option<FileSort>,
     },
+    FileWidth {
+        local: bool,
+        column: Option<FileColumn>,
+        width: Option<u16>,
+    },
     ResetLayout,
 }
 fn set_closed(list: &mut Vec<String>, key: String, closed: bool) {
@@ -184,6 +216,13 @@ impl WorkspaceState {
             && self.files.side != DockSide::Dialog
             && !self.files.open
             && valid_local_directory(&self.files_local_directory)
+            && [&self.files_local_view, &self.files_remote_view]
+                .iter()
+                .all(|view| {
+                    view.widths
+                        .iter()
+                        .all(|(column, width)| column.valid_width(*width))
+                })
     }
     fn apply(&mut self, change: WorkspaceChange) -> Result {
         match change {
@@ -278,6 +317,27 @@ impl WorkspaceState {
                     view.sort = sort;
                 }
             }
+            WorkspaceChange::FileWidth {
+                local,
+                column,
+                width,
+            } => {
+                let view = if local {
+                    &mut self.files_local_view
+                } else {
+                    &mut self.files_remote_view
+                };
+                match (column, width) {
+                    (Some(column), Some(width)) if column.valid_width(width) => {
+                        view.widths.insert(column, width);
+                    }
+                    (Some(column), None) => {
+                        view.widths.remove(&column);
+                    }
+                    (None, None) => view.widths.clear(),
+                    _ => return Err("invalid".into()),
+                }
+            }
             WorkspaceChange::ResetLayout => {
                 let defaults = Self::default();
                 self.sidebar_width = defaults.sidebar_width;
@@ -286,6 +346,8 @@ impl WorkspaceState {
                 self.files = defaults.files;
                 self.files_dual = defaults.files_dual;
                 self.files_expanded = defaults.files_expanded;
+                self.files_remote_view.widths.clear();
+                self.files_local_view.widths.clear();
             }
         }
         Ok(())
@@ -333,6 +395,77 @@ pub async fn update_workspace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn file_column_width_changes_merge_independently_and_survive_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Storage::new(directory.path()).await.unwrap();
+        let legacy: WorkspaceState =
+            serde_json::from_str(r#"{"filesRemoteView":{"details":true,"sort":"size"}}"#).unwrap();
+        assert!(legacy.files_remote_view.widths.is_empty());
+        let change = |local, column, width| WorkspaceChange::FileWidth {
+            local,
+            column,
+            width,
+        };
+        let (name, modified) = tokio::join!(
+            update(&store.db, change(false, Some(FileColumn::Name), Some(148))),
+            update(
+                &store.db,
+                change(false, Some(FileColumn::Modified), Some(126))
+            ),
+        );
+        name.unwrap();
+        modified.unwrap();
+        update(&store.db, change(true, Some(FileColumn::Name), Some(210)))
+            .await
+            .unwrap();
+        assert!(
+            update(&store.db, change(false, Some(FileColumn::Name), Some(10)))
+                .await
+                .is_err()
+        );
+        store.db.close().await;
+        let reopened = Storage::new(directory.path()).await.unwrap();
+        let state = read(&reopened.db).await.unwrap();
+        assert_eq!(
+            state.files_remote_view.widths.get(&FileColumn::Name),
+            Some(&148)
+        );
+        assert_eq!(
+            state.files_remote_view.widths.get(&FileColumn::Modified),
+            Some(&126)
+        );
+        assert_eq!(
+            state.files_local_view.widths.get(&FileColumn::Name),
+            Some(&210)
+        );
+        assert!(state.valid_backup());
+        let cleared = update(&reopened.db, change(false, Some(FileColumn::Name), None))
+            .await
+            .unwrap();
+        assert!(!cleared
+            .files_remote_view
+            .widths
+            .contains_key(&FileColumn::Name));
+        assert_eq!(
+            cleared.files_remote_view.widths.get(&FileColumn::Modified),
+            Some(&126)
+        );
+        let cleared = update(&reopened.db, change(true, None, None))
+            .await
+            .unwrap();
+        assert!(cleared.files_local_view.widths.is_empty());
+        assert_eq!(
+            cleared.files_remote_view.widths.get(&FileColumn::Modified),
+            Some(&126)
+        );
+        let reset = update(&reopened.db, WorkspaceChange::ResetLayout)
+            .await
+            .unwrap();
+        assert!(reset.files_remote_view.widths.is_empty());
+        reopened.db.close().await;
+    }
 
     #[tokio::test]
     async fn hidden_items_preference_is_independent_and_persists() {

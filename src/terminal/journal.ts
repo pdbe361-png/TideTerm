@@ -8,9 +8,10 @@ import { permitted } from './privacy'
 export type RecordItem = Entry & { count: number; last: number; category: string; star: boolean }
 type Archive = { id: number; text: string; last: number }
 type Journal = { days: number; enabled: boolean; entries: RecordItem[]; archives: Archive[] }
+export type HistoryPolicy = { scope: string; enabled: boolean }
 export const journals = shallowReactive<Record<string, Journal>>({})
 export const savedHints = ref<Entry[]>([])
-const pending = new Map<string, Promise<Journal>>()
+const pending = new Map<string, Promise<unknown>>()
 const held = new Map<string, number>()
 const recent = new Set<string>()
 const idleLimit = 32
@@ -73,6 +74,31 @@ export function journal(key: string, op = 'read', extra: Record<string, unknown>
   pending.set(key, task)
   const release = () => {
     if (pending.get(key) === task) pending.delete(key)
+    trimIdle()
+  }
+  task.then(release, release)
+  return task
+}
+export function historyPolicies(keys: string[], enabled?: boolean) {
+  const scopes = [...new Set(keys)]
+  if (!scopes.length) return Promise.resolve([] as HistoryPolicy[])
+  const waiting = scopes.flatMap((scope) => {
+    const task = pending.get(scope)
+    return task ? [task] : []
+  })
+  const task = Promise.allSettled(waiting).then(async () => {
+    const rows = await invoke<HistoryPolicy[]>('journal_policies', { scopes, enabled })
+    for (const { scope, enabled } of rows) {
+      const data = journals[scope]
+      if (data && data.enabled !== enabled) journals[scope] = { ...data, enabled }
+    }
+    return rows
+  })
+  // Serialize with reads and hits on the same targets so a late cache update
+  // cannot restore an earlier policy value after the batch transaction.
+  for (const scope of scopes) pending.set(scope, task)
+  const release = () => {
+    for (const scope of scopes) if (pending.get(scope) === task) pending.delete(scope)
     trimIdle()
   }
   task.then(release, release)

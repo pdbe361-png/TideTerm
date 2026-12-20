@@ -309,6 +309,11 @@ pub async fn save_profile(
     let body = serde_json::to_string(&profile).map_err(|_| "invalid")?;
     sqlx::query("INSERT INTO profiles(id,body) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body,rev=rev+1")
         .bind(&profile.id).bind(body).execute(&mut *tx).await.map_err(|_|"storage")?;
+    if old.is_none() {
+        crate::journal::initialize_saved_history(&mut tx, &profile)
+            .await
+            .map_err(|_| "storage")?;
+    }
     if let Some(prev) = old {
         if prev.remember && (!profile.remember || profile.credential_ref() != prev.credential_ref())
         {

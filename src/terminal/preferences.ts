@@ -193,6 +193,7 @@ export type Preferences = {
   keys: KeyMap
   autoComplete: boolean
   hintHistory: boolean
+  historyForNewSsh: boolean
   hintSaved: boolean
   hintBuiltin: boolean
   hintArgumentHelp: boolean
@@ -257,6 +258,7 @@ export function defaults(): Preferences {
     keys: { ...defaultsForKeys },
     autoComplete: true,
     hintHistory: true,
+    historyForNewSsh: false,
     hintSaved: true,
     hintBuiltin: true,
     hintArgumentHelp: true,
@@ -362,6 +364,7 @@ export function parsePreferences(raw: string | null): Preferences {
     'showLineNumbers',
     'autoComplete',
     'hintHistory',
+    'historyForNewSsh',
     'hintSaved',
     'hintBuiltin',
     'hintArgumentHelp',

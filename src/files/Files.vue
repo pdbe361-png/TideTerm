@@ -11,7 +11,7 @@ import { Upload, Columns2, FolderOpen, X, Files, Maximize2, Minimize2 } from 'lu
 import type { Tab } from '../sessions/store'
 import type { Preferences } from '../terminal/preferences'
 import { useDirectory, type Entry } from './browser'
-import { pushPath, type FileView, type FolderPrefs } from './listing'
+import { pushPath, type FileColumnKey, type FileView, type FolderPrefs } from './listing'
 import type { ExternalEdit } from './externalEdits'
 import { quoted, acceptable } from './paths'
 import RecoveryList from './RecoveryList.vue'
@@ -60,6 +60,7 @@ const emit = defineEmits<{
   localDirectory: [path: string]
   hiddenItems: [local: boolean, shown: boolean]
   fileView: [local: boolean, view: Partial<FileView>]
+  fileWidth: [local: boolean, column: FileColumnKey | null, width: number | null]
   externalCenter: []
 }>()
 const id = { tabId: props.tab.tabId, connectionId: props.tab.connectionId }
@@ -620,6 +621,7 @@ onBeforeUnmount(() => {
         :view="localView"
         @hidden-items="emit('hiddenItems', true, $event)"
         @file-view="emit('fileView', true, $event)"
+        @file-width="(column, width) => emit('fileWidth', true, column, width)"
         @copy="copyPath"
         @item-batch="batch(true, [local.child($event.name)])"
         @batch="batch(true)"
@@ -636,6 +638,7 @@ onBeforeUnmount(() => {
         :external-edits="activeEdits"
         @hidden-items="emit('hiddenItems', false, $event)"
         @file-view="emit('fileView', false, $event)"
+        @file-width="(column, width) => emit('fileWidth', false, column, width)"
         @external-center="emit('externalCenter')"
         :connection="id.connectionId"
         @copy="copyPath"

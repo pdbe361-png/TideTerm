@@ -14,7 +14,10 @@ import {
   filePermissions,
   fileOwner,
   fileGroup,
+  clampFileColumnWidth,
+  maxFileColumnWidth,
   type FileColumn,
+  type FileColumnKey,
   type FileView,
 } from './listing'
 import { editStatus, type ExternalEdit } from './externalEdits'
@@ -61,12 +64,112 @@ const emit = defineEmits<{
   itemBatch: [entry: Entry]
   hiddenItems: [shown: boolean]
   fileView: [view: Partial<FileView>]
+  fileWidth: [column: FileColumnKey | null, width: number | null]
   externalCenter: []
 }>()
 const { state, child, load } = props.browser
 const side = props.local ? '本地' : '远程'
 const query = ref('')
 const order = computed({ get: () => props.view.sort, set: (sort) => emit('fileView', { sort }) })
+const table = ref<HTMLElement>()
+const previewWidth = ref<{ column: FileColumnKey; width: number }>()
+let resizing:
+  { column: FileColumn; pointer: number; startX: number; width: number; scale: number } | undefined
+const selectedWidth = (column: FileColumn) =>
+  previewWidth.value?.column === column.key
+    ? previewWidth.value.width
+    : props.view.widths?.[column.key]
+const fileGrid = computed(() => {
+  const columns = fileColumns.map((column) => {
+    const width = selectedWidth(column)
+    if (width !== undefined) return `${width}px`
+    if (column.key === 'name') return `minmax(${column.width}px, 1.5fr)`
+    if (column.key === 'type') return `minmax(${column.width}px, 0.8fr)`
+    return `${column.width}px`
+  })
+  const minWidth = fileColumns.reduce(
+    (total, column) => total + (selectedWidth(column) ?? column.width),
+    90 + (props.dual ? 24 : 0),
+  )
+  return {
+    '--file-columns': [...(props.dual ? ['24px'] : []), ...columns, '82px'].join(' '),
+    minWidth: `${minWidth}px`,
+  }
+})
+function startResize(column: FileColumn, event: PointerEvent) {
+  if (event.button !== 0 || !props.active) return
+  const handle = event.currentTarget as HTMLElement
+  const cell = handle.parentElement!
+  const width = cell.offsetWidth
+  if (!width) return
+  resizing = {
+    column,
+    pointer: event.pointerId,
+    startX: event.clientX,
+    width,
+    scale: cell.getBoundingClientRect().width / width || 1,
+  }
+  handle.setPointerCapture(event.pointerId)
+}
+function moveResize(event: PointerEvent) {
+  if (resizing?.pointer !== event.pointerId) return
+  const delta = (event.clientX - resizing.startX) / resizing.scale
+  if (!previewWidth.value && Math.abs(delta) < 2) return
+  previewWidth.value = {
+    column: resizing.column.key,
+    width: clampFileColumnWidth(resizing.column, resizing.width + delta),
+  }
+}
+function finishResize(event: PointerEvent, commit: boolean) {
+  if (resizing?.pointer !== event.pointerId) return
+  const preview = previewWidth.value
+  resizing = undefined
+  previewWidth.value = undefined
+  if (commit && preview) emit('fileWidth', preview.column, preview.width)
+}
+function fontFor(element: HTMLElement) {
+  const style = getComputedStyle(element)
+  return `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+}
+function fitColumn(column: FileColumn) {
+  const root = table.value
+  if (!root || !props.active) return
+  const context = document.createElement('canvas').getContext('2d')
+  const label = root.querySelector<HTMLElement>(
+    `[role=columnheader][data-column=${column.key}] button span`,
+  )
+  if (!context || !label) return
+  context.font = fontFor(label)
+  let measured = context.measureText(label.textContent || '').width + 28
+  const cells = root.querySelectorAll<HTMLElement>(
+    column.key === 'name' ? '.file-name' : `.data-cell[data-column=${column.key}]`,
+  )
+  const first = cells[0]
+  if (first) context.font = fontFor(first)
+  for (const cell of cells) {
+    const text =
+      column.key === 'name' ? cell.querySelector('.truncate')?.textContent : cell.textContent
+    let width = context.measureText(text?.trim() || '').width + (column.key === 'name' ? 32 : 14)
+    const status = cell.querySelector('.row-edit-status')
+    if (status) width += 6 + context.measureText(status.textContent || '').width
+    measured = Math.max(measured, width)
+    if (measured >= maxFileColumnWidth) break
+  }
+  emit('fileWidth', column.key, clampFileColumnWidth(column, Math.ceil(measured)))
+}
+function resizeKey(column: FileColumn, event: KeyboardEvent) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'Enter', ' '].includes(event.key)) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (!props.active) return
+  if (event.key === 'Home') emit('fileWidth', column.key, null)
+  else if (event.key === 'Enter' || event.key === ' ') fitColumn(column)
+  else {
+    const width = (event.currentTarget as HTMLElement).parentElement!.offsetWidth
+    const step = (event.shiftKey ? 24 : 8) * (event.key === 'ArrowLeft' ? -1 : 1)
+    emit('fileWidth', column.key, clampFileColumnWidth(column, width + step))
+  }
+}
 const editing = computed(() => new Map((props.externalEdits ?? []).map((row) => [row.path, row])))
 const editingFile = (entry: Entry) => editing.value.get(child(entry.name))
 function sortBy(column: FileColumn) {
@@ -161,6 +264,9 @@ const menuItems = computed<MenuEntry[]>(() => {
     return [
       { id: 'refresh', label: '刷新目录', disabled: !state.listing.path },
       { id: 'copy', label: '复制当前目录', disabled: !state.listing.path },
+      ...(props.view.details && props.view.widths
+        ? [{ id: 'resetWidths', label: '恢复默认列宽' }]
+        : []),
       ...(props.local
         ? [{ id: 'choose', label: '选择本地目录' }]
         : [
@@ -231,6 +337,7 @@ function selectAction(id: string) {
   if (old && !item) return
   const path = item ? child(item.name) : target.path
   if (id === 'refresh') navigate(target.path)
+  else if (id === 'resetWidths') emit('fileWidth', null, null)
   else if (id === 'choose') void choose()
   else if (id === 'copy') emit('copy', path)
   else if (id === 'open' && item?.dir && !item.special) navigate(path)
@@ -373,7 +480,9 @@ function selectAction(id: string) {
       @contextmenu.prevent="openMenu($event)"
     >
       <div
+        ref="table"
         :class="{ 'file-table': view.details && !!state.listing.path, 'with-check': dual }"
+        :style="view.details && state.listing.path ? fileGrid : undefined"
         :role="view.details && state.listing.path ? 'table' : undefined"
       >
         <div v-if="view.details && state.listing.path" class="column-header" role="row">
@@ -390,6 +499,24 @@ function selectAction(id: string) {
               <ChevronUp v-if="sortDirection(column) === 'ascending'" :size="12" />
               <ChevronDown v-else-if="sortDirection(column) === 'descending'" :size="12" />
             </button>
+            <span
+              class="column-resize"
+              role="separator"
+              aria-orientation="vertical"
+              :aria-label="uiText('调整列宽') + ' ' + uiText(column.label)"
+              :aria-valuemin="column.min"
+              :aria-valuemax="maxFileColumnWidth"
+              :aria-valuenow="selectedWidth(column) ?? column.width"
+              :title="uiText('拖动调整列宽，双击适应内容')"
+              tabindex="0"
+              @pointerdown.stop="startResize(column, $event)"
+              @pointermove.stop="moveResize"
+              @pointerup.stop="finishResize($event, true)"
+              @pointercancel.stop="finishResize($event, false)"
+              @lostpointercapture="finishResize($event, false)"
+              @dblclick.stop.prevent="fitColumn(column)"
+              @keydown="resizeKey(column, $event)"
+            />
           </div>
           <span class="column-label">{{ uiText('操作') }}</span>
         </div>
@@ -637,14 +764,6 @@ input[type='checkbox'] {
 .row-edit-status.offline {
   color: light-dark(#a05b24, #f3c384);
 }
-.file-table {
-  min-width: 940px;
-  --file-columns: minmax(192px, 1.5fr) 152px minmax(102px, 0.8fr) 82px 106px 92px 92px 82px;
-}
-.file-table.with-check {
-  min-width: 964px;
-  --file-columns: 24px minmax(192px, 1.5fr) 152px minmax(102px, 0.8fr) 82px 106px 92px 92px 82px;
-}
 .file-table .row,
 .column-header {
   display: grid;
@@ -677,12 +796,22 @@ input[type='checkbox'] {
 }
 .column-header > div {
   min-width: 0;
+  position: relative;
 }
 .column-header button {
   width: 100%;
-  padding: 4px 7px;
+  padding: 4px 12px 4px 7px;
   justify-content: flex-start;
   gap: 3px;
+}
+.column-header button span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.column-header button svg {
+  flex: none;
 }
 .column-header [aria-sort]:not([aria-sort='none']) button {
   color: var(--mint);
@@ -690,6 +819,30 @@ input[type='checkbox'] {
 }
 .column-header button:hover {
   background: var(--highlight);
+}
+.column-resize {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  right: 0;
+  width: 8px;
+  cursor: col-resize;
+  display: flex;
+  justify-content: flex-end;
+  touch-action: none;
+  user-select: none;
+  z-index: 1;
+}
+.column-resize::before {
+  content: '';
+  width: 1px;
+  height: 100%;
+  background: var(--line);
+}
+.column-resize:hover::before,
+.column-resize:focus-visible::before {
+  width: 2px;
+  background: var(--mint);
 }
 .column-label {
   padding-left: 7px;

@@ -1,4 +1,4 @@
-import { defaultFileView, readFileView, type FileView } from '../files/listing'
+import { defaultFileView, readFileView, type FileColumnKey, type FileView } from '../files/listing'
 
 export type DockSide = 'dialog' | 'left' | 'right' | 'bottom'
 export type PanelName = 'history' | 'snippets' | 'files'
@@ -29,6 +29,7 @@ export type WorkspaceChange =
   | { op: 'localDirectory'; path: string }
   | { op: 'fileHidden'; local: boolean; shown: boolean }
   | ({ op: 'fileView'; local: boolean } & Partial<FileView>)
+  | { op: 'fileWidth'; local: boolean; column: FileColumnKey | null; width: number | null }
   | { op: 'resetLayout' }
 
 export const defaultWorkspace = (): WorkspaceState => ({
@@ -113,6 +114,15 @@ export function changeWorkspace(current: WorkspaceState, change: WorkspaceChange
     const field = change.local ? 'filesLocalView' : 'filesRemoteView'
     const { op, local, ...view } = change
     next[field] = readFileView({ ...next[field], ...view })
+  } else if (change.op === 'fileWidth') {
+    const field = change.local ? 'filesLocalView' : 'filesRemoteView'
+    const widths = { ...next[field].widths }
+    if (change.column === null) next[field] = readFileView({ ...next[field], widths: {} })
+    else {
+      if (change.width === null) delete widths[change.column]
+      else widths[change.column] = change.width
+      next[field] = readFileView({ ...next[field], widths })
+    }
   } else if (change.op === 'dock') {
     const { op, panel, ...patch } = change
     next[panel] = { ...next[panel], ...patch }
@@ -124,6 +134,8 @@ export function changeWorkspace(current: WorkspaceState, change: WorkspaceChange
     next.files = defaults.files
     next.filesDual = defaults.filesDual
     next.filesExpanded = defaults.filesExpanded
+    next.filesRemoteView = readFileView({ ...next.filesRemoteView, widths: {} })
+    next.filesLocalView = readFileView({ ...next.filesLocalView, widths: {} })
   }
   return readWorkspace(next)
 }

@@ -1,7 +1,7 @@
 {
   "name": "tideterm",
   "private": true,
-  "version": "1.1.5",
+  "version": "1.1.6",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -22,6 +22,7 @@
     "test:phase113": "node tests/t204-output-view.mjs && node tests/t208-output-stress.mjs && node tests/t210-file-icons.mjs && node tests/t212-command-highlight.mjs",
     "test:phase114": "node tests/t176-release-notice.mjs && node tests/t187-online-update.mjs && node tests/t175-dpi-layout.mjs",
     "test:phase115": "node tests/t217-external-auto.mjs && node tests/t219-file-details.mjs && node tests/t201-file-defaults.mjs && node tests/t197-external-editor.mjs && node tests/t210-file-icons.mjs",
+    "test:phase116": "node tests/t222-history-policies.mjs && node tests/t225-file-widths.mjs && node tests/t58.mjs && node tests/t59.mjs && node tests/t219-file-details.mjs",
     "test:bash-wsl": "node tests/integrated-bash.mjs",
     "test:phase95": "node tests/t159.mjs && node tests/t161.mjs && node tests/t160.mjs && node tests/t162.mjs && node tests/t163-soak.mjs --smoke && node tests/t164-ipc.mjs && node tests/upgrade.mjs && node tests/t99.mjs",
     "test:soak95": "node tests/t163-soak.mjs",

@@ -123,7 +123,7 @@ import Tunnel from './terminal/Tunnel.vue'
 import Metrics from './terminal/Metrics.vue'
 import type { TargetLink } from './terminal/links'
 import HistoryCenter from './terminal/HistoryCenter.vue'
-import { syncHints } from './terminal/journal'
+import { historyPolicies, journals, keyFor, syncHints } from './terminal/journal'
 import Composer from './terminal/Composer.vue'
 import Snippets, { type Snippet } from './terminal/Snippets.vue'
 import { actionFor, label as keyLabel, type Action } from './terminal/shortcuts'
@@ -1915,7 +1915,13 @@ async function refreshRestored() {
 }
 function refreshOnFocus() {
   if (isLocked.value || editing.value || visibleOverlay(true)) return
-  void Promise.all([sessions.refresh(), sessions.templates(), sessions.statistics()]).catch(() =>
+  const profiles = sessions.refresh().then(async () => {
+    const scopes = sessions.profiles
+      .map((profile) => keyFor({ type: 'ssh', profile }))
+      .filter((scope) => journals[scope])
+    if (scopes.length) await historyPolicies(scopes).catch(() => {})
+  })
+  void Promise.all([profiles, sessions.templates(), sessions.statistics()]).catch(() =>
     toast('无法刷新会话目录'),
   )
 }
@@ -2014,7 +2020,7 @@ void Promise.all([
             TideTerm
           </span>
           <span class="brand-release">
-            <small class="brand-version">1.1.5</small>
+            <small class="brand-version">1.1.6</small>
             <button
               v-if="releaseAvailable"
               class="brand-update"
@@ -3136,6 +3142,10 @@ void Promise.all([
               @local-directory="workspace.change({ op: 'localDirectory', path: $event })"
               @hidden-items="(local, shown) => workspace.change({ op: 'fileHidden', local, shown })"
               @file-view="(local, view) => workspace.change({ op: 'fileView', local, ...view })"
+              @file-width="
+                (local, column, width) =>
+                  workspace.change({ op: 'fileWidth', local, column, width })
+              "
               @external-center="showExternalEdits = true"
               @terminal="t === sessions.active && panes.get(t.connectionId)?.paste($event)"
               @edit="openDocument"

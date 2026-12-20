@@ -4,14 +4,14 @@ TideTerm 是面向 Windows 的桌面 SSH 客户端。它提供多会话终端、
 
 TideTerm is a desktop SSH client for Windows with multi-session terminals, command suggestions, file transfers, and operations tooling.
 
-当前源码版本为 **1.1.5**。远程文本文件默认双击直接使用所选本机编辑器，在编辑器中保存后自动回传。文件面板支持详细元数据、各列升降序、紧凑与详细视图记忆及单栏放大。启动时默认检查发布版本，左上角显示新版本按钮并直达在线更新。运维中心各页面统一使用响应式窗口尺寸。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
+当前源码版本为 **1.1.6**。命令历史支持全部及按分组批量开启、关闭和新建会话默认记录选项。远程文本文件默认双击直接使用所选本机编辑器，在编辑器中保存后自动回传。文件面板支持详细元数据、各列升降序、可调列宽、紧凑与详细视图记忆及单栏放大。启动时默认检查发布版本，左上角显示新版本按钮并直达在线更新。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
 
 ## 功能
 
 - SSH 密码、私钥、键盘交互及 Windows OpenSSH Agent 认证，主机指纹管理、跳板连接和本机端口转发。
 - 会话多选、批量普通或只读连接、分组与收藏、标签右键批量关闭、离线 Enter 重连、拖动排序、分屏、独立窗口和工作区恢复。
-- Windows 托盘、可配置全局唤起热键、中英文界面、界面主题与缩放、窗口位置记忆、默认开启的启动版本提醒、快捷命令和历史提示。
-- SFTP 文件浏览、上传下载、双栏管理、远程文本编辑、VS Code 和其他本机编辑器、文件搜索、目录同步与断点续传，支持单击选中、双击外部编辑、保存后自动回传、文件类型图标、详细列表排序及文件布局记忆。
+- Windows 托盘、可配置全局唤起热键、中英文界面、界面主题与缩放、窗口位置记忆、默认开启的启动版本提醒、快捷命令、历史提示及会话历史批量设置。
+- SFTP 文件浏览、上传下载、双栏管理、远程文本编辑、VS Code 和其他本机编辑器、文件搜索、目录同步与断点续传，支持单击选中、双击外部编辑、保存后自动回传、文件类型图标、详细列表排序与列宽记忆。
 - 自动重连、输入及网络延迟诊断、可选预测回显和分批输出渲染。
 - JSON 语法与日志级别着色、Shell 命令语法高亮、紧凑终端输出时间和逻辑行号、可折叠命令输出视图，支持简洁日志、缩进文本和原文复制。
 - 综合监控可选择现有 SSH 标签，查看 CPU、内存、Swap、磁盘、网络、负载、延迟、系统信息、进程、端口、容器和服务，支持暂停、后台监控、采样限流及可配置告警。
@@ -34,7 +34,7 @@ npm run desktop
 ./run.ps1 package
 ```
 
-产物保存在 `artifacts/1.1.5/`，包括 NSIS 安装包、便携 ZIP、SHA-256 校验清单、版本绑定的签名与 `latest.json`。GitHub Actions 在推送对应版本标签后构建、测试和验证 Release 草稿，并发布验证通过的五项资产。
+产物保存在 `artifacts/1.1.6/`，包括 NSIS 安装包、便携 ZIP、SHA-256 校验清单、版本绑定的签名与 `latest.json`。GitHub Actions 在推送对应版本标签后构建、测试和验证 Release 草稿，并发布验证通过的五项资产。
 
 如当前 Windows 用户具有受信任的代码签名证书及私钥，可设置环境变量 `TIDETERM_SIGN_THUMBPRINT` 和 `TIDETERM_SIGN_TIMESTAMP`，分别提供证书指纹及 RFC 3161 时间戳服务，再构建签名包。
 
@@ -56,9 +56,13 @@ npm run desktop
 
 终端设置 → 文件管理可选择 Windows 记事本、VS Code、Notepad++ 或自定义 Windows EXE，并设置远程文件激活操作。默认单击文件选中、双击直接打开本机编辑器，在编辑器中按 Ctrl+S 后自动回传，VS Code 可以复用编辑窗口。侧栏外部编辑入口显示每个文件的同步状态、最后同步时间、重试、重新打开和结束编辑。外部编辑适用于 1 MiB 以内的 UTF-8 普通文本，自动回传核对远程版本、内容、所有者及权限。远程冲突、连接断开或回传失败时，本地改动可保留为加密草稿。右键可使用内置编辑器，关闭自动回传后可以手动核对差异再保存。
 
-本地和远程面板支持修改时间、类型、大小、权限、所有者与分组等详细列，点击表头切换升降序。详细/紧凑视图与排序分别保存，单栏面板可以放大显示完整列表。UID/GID 在服务器不提供名称时作为显示备用值。
+本地和远程面板支持修改时间、类型、大小、权限、所有者与分组等详细列，点击表头切换升降序。表头分隔线支持拖动调整宽度、双击适应当前内容、方向键微调、Home 恢复单列以及右键恢复默认列宽。详细/紧凑视图、排序与各列宽度分别保存，单栏面板可以放大显示完整列表。UID/GID 在服务器不提供名称时作为显示备用值。
 
 文件面板记住单栏或双栏、停靠位置和尺寸、本地目录以及已保存会话的远程目录。终端设置 → 工作区布局中可开启恢复上次打开的标签，正常退出记录已保存会话、标签顺序、活动标签、分屏和文件面板，启动后以离线标签恢复，重新连接后显示对应文件面板。空闲锁定窗口右上角直接退出，需保护的工作仍使用退出确认。
+
+### 命令历史批量设置
+
+命令历史管理显示已保存 SSH 会话的启用数量。使用项目或分组筛选，点击开启或关闭全部匹配会话，即可统一设置记录开关。各目标的已有历史、收藏、归档与保留期限独立管理。在终端设置 → 自动补全中可以开启新建并保存的 SSH 会话默认记录命令历史。
 
 ### JSON 与终端输出视图
 
@@ -90,9 +94,10 @@ python -m pip install -r tests/requirements.txt
 ./run.ps1 phase113-test
 ./run.ps1 phase114-test
 ./run.ps1 phase115-test
+./run.ps1 phase116-test
 ```
 
-原生集成测试需要 Microsoft Edge WebView2 和 Python，使用临时数据目录、合成会话及本机回环 SSH 服务。`tests/verify-package.ps1` 可核对安装包、ZIP、版本、更新清单及校验值。在线更新专项需要上一版归档及 Tauri NSIS 编译工具，测试使用临时签名密钥和本机发布服务。执行 `./tests/verify-install.ps1 -PreviousVersion 1.1.4` 可进行独立 QA 安装、升级、回退和卸载测试，`./tests/verify-maintenance-launch.ps1` 使用 Release 应用及隔离 NSIS 测试程序核验真实的退出交接。已安装 VS Code 时，执行 `node tests/verify-external-editor-release.mjs` 验证实际手动编辑器调用，执行 `node tests/verify-external-auto-release.mjs` 验证隔离 VS Code 窗口中实际保存后的自动回传。
+原生集成测试需要 Microsoft Edge WebView2 和 Python，使用临时数据目录、合成会话及本机回环 SSH 服务。`tests/verify-package.ps1` 可核对安装包、ZIP、版本、更新清单及校验值。在线更新专项需要上一版归档及 Tauri NSIS 编译工具，测试使用临时签名密钥和本机发布服务。执行 `./tests/verify-install.ps1 -PreviousVersion 1.1.5` 可进行独立 QA 安装、升级、回退和卸载测试，`./tests/verify-maintenance-launch.ps1` 使用 Release 应用及隔离 NSIS 测试程序核验真实的退出交接。已安装 VS Code 时，执行 `node tests/verify-external-editor-release.mjs` 验证实际手动编辑器调用，执行 `node tests/verify-external-auto-release.mjs` 验证隔离 VS Code 窗口中实际保存后的自动回传。
 
 监控专项覆盖多路 SSH、并发、暂停、断连、超时、超限、告警、锁定、页面重载及曲线主题。已有 WSL Linux 发行版时，可执行 `python tests/verify-monitor-linux.py Ubuntu-22.04`（使用本机实际发行版名），再设置 `TIDETERM_MONITOR_LINUX_FIXTURES` 为 `test-results` 的绝对路径并运行 Rust 测试，验证真实 Linux 输出。Windows Hello 真机验收和混合缩放物理显示器验收取决于本机硬件及系统设置。
 

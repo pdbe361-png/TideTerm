@@ -260,6 +260,7 @@ fn main() {
                 notice::command_notice,
                 notice::monitor_notice,
                 journal::journal,
+                journal::journal_policies,
                 journal::archived_output,
                 links::open_http,
                 backup::export_backup,
