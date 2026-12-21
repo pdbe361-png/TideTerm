@@ -52,7 +52,11 @@ pub async fn close_session(s: State<'_, Sessions>, id: Id) -> Result {
     s.close(&id).await
 }
 #[tauri::command]
-pub async fn shutdown_sessions(s: State<'_, Sessions>) -> Result<bool> {
+pub async fn shutdown_sessions(
+    s: State<'_, Sessions>,
+    batch: State<'_, crate::batch_run::BatchState>,
+) -> Result<bool> {
+    batch.stop().await;
     s.shutdown().await
 }
 #[tauri::command]

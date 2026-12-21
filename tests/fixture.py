@@ -209,6 +209,12 @@ def extra_channels(t,server):
 
 deployments=0
 actions=[]
+batch_lock=threading.Lock()
+batch_requests=[]
+batch_active=0
+batch_peak=0
+batch_delay=.35
+batch_faults={}
 def respond(channel,out=b'',err=b'',status=0):
     try:
         time.sleep(.03)
@@ -219,11 +225,14 @@ def respond(channel,out=b'',err=b'',status=0):
     except (OSError,EOFError):pass
     finally:channel.close()
 
-def deployment(channel):
+def deployment(server,channel):
     # Check fixed test payloads. Never interpret shell code received from the client.
     global deployments
     body=b''
     while part:=channel.recv(32768):body+=part
+    if body.startswith(b'TIDE_TARGET_ID='):
+        batch_reply(server,channel,body)
+        return
     deployments+=1
     if body==b'printf ok\n':respond(channel,b'deployed OK')
     elif body==b'exit 7\n':respond(channel,b'',b'fixture failed',7)
@@ -231,6 +240,32 @@ def deployment(channel):
         time.sleep(8)
         respond(channel)
     else:respond(channel,b'',b'unknown input',95)
+
+def batch_reply(server,channel,body):
+    # The test service never interprets received shell text. It only recognizes
+    # fixture markers and records bounded metadata for the scheduler assertions.
+    global batch_active,batch_peak
+    with batch_lock:
+        target=server.monitor_id
+        fault=batch_faults.get(target,'')
+        delay=batch_delay
+        entry={'target':target,'started':time.monotonic(),'quoted':b"TIDE_PARAM_TEXT='x'\\'';$(printf injected)'\n" in body,'override':b"TIDE_PARAM_TEXT='override'\n" in body}
+        batch_requests.append(entry);batch_active+=1;batch_peak=max(batch_peak,batch_active)
+    try:
+        until=time.monotonic()+delay
+        while time.monotonic()<until and not channel.closed:time.sleep(.025)
+        if channel.closed:return
+        if fault=='unknown':respond(channel,b'batch result without status',status=None)
+        elif fault=='fail':respond(channel,b'batch output',b'batch fixture failure',7)
+        elif fault=='timeout':
+            while not channel.closed and time.monotonic()<until+12:time.sleep(.05)
+        else:
+            data=b'batch fixture OK'
+            if b'fixture-batch-secret' in body:data+=b' fixture-batch-secret'
+            respond(channel,data,b'batch stderr sample',0)
+    finally:
+        with batch_lock:
+            entry['ended']=time.monotonic();batch_active-=1
 
 def manager(command):
     container=b'a'*64
@@ -329,7 +364,7 @@ class Server(paramiko.ServerInterface):
             threading.Thread(target=monitor_reply,args=(self,channel,'details'),daemon=True).start()
             return True
         if command==b'sh -se':
-            threading.Thread(target=deployment,args=(channel,),daemon=True).start()
+            threading.Thread(target=deployment,args=(self,channel),daemon=True).start()
             return True
         if command.startswith(b"/bin/sh -c 'LC_ALL=C; export LC_ALL; IFS=:;"):
             hint_requests.append('commands')
@@ -614,6 +649,16 @@ for line in sys.stdin:
         emit({'read':read_offsets,'write':write_offsets})
         continue
     if cmd=='noMonitor':monitor_supported=False
+    if cmd=='batchStats':
+        with batch_lock:emit({'requests':list(batch_requests),'active':batch_active,'peak':batch_peak})
+        continue
+    if cmd=='batchReset':
+        with batch_lock:batch_requests.clear();batch_peak=batch_active;batch_faults.clear()
+    if cmd.startswith('batchDelay '):
+        with batch_lock:batch_delay=float(cmd.split()[1])
+    if cmd.startswith('batchFault '):
+        _,target,fault=cmd.split()
+        with batch_lock:batch_faults[int(target)]=fault
     if cmd=='monitorStats':
         with monitor_lock:
             emit({'requests':list(monitor_requests),'active':monitor_active,'peak':monitor_peak,'cancelled':monitor_cancelled,'auth':len(requests)})

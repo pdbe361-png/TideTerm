@@ -5165,7 +5165,7 @@ dependencies = [
 
 [[package]]
 name = "tideterm"
-version = "1.1.10"
+version = "1.2.0"
 dependencies = [
  "argon2",
  "base64 0.22.1",

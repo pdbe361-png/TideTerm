@@ -20,6 +20,7 @@ import {
   Settings2,
 } from 'lucide-vue-next'
 import Batch from './Batch.vue'
+import BatchOperations from './BatchOperations.vue'
 import Scripts from './Scripts.vue'
 import Docker from './Docker.vue'
 import Services from './Services.vue'
@@ -43,6 +44,7 @@ const pages = [
   { title: '项目管理', icon: FolderKanban, component: Projects },
   { title: '综合监控', icon: Activity, component: Dashboard },
   { title: '批量操作', icon: ListChecks, component: Batch },
+  { title: '批量运维', icon: ListChecks, component: BatchOperations },
   { title: '部署脚本', icon: FileCode2, component: Scripts },
   { title: '容器管理', icon: Container, component: Docker },
   { title: '服务管理', icon: Boxes, component: Services },

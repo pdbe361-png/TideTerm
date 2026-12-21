@@ -1,7 +1,7 @@
 {
   "name": "tideterm",
   "private": true,
-  "version": "1.1.10",
+  "version": "1.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -30,6 +30,7 @@
     "test:stress119": "node tests/t232-small-batch.mjs && node tests/t163-soak.mjs --short",
     "test:phase1110": "node tests/t249-transfer-priority.mjs && node tests/t250-editor-navigation.mjs && node tests/t251-log-filters.mjs && node tests/t252-command-hints.mjs && node tests/t253-release-retry.mjs && node tests/t239-transfer-stability.mjs && node tests/t231-parallel-reconnect.mjs && node tests/t236-edit-recovery.mjs && node tests/t176-release-notice.mjs && node tests/t204-output-view.mjs && node tests/t246-chmod-hints.mjs && node tests/t247-paste-enter.mjs",
     "test:stress1110": "node tests/t232-small-batch.mjs && node tests/t118-large.mjs && node tests/t163-soak.mjs --short",
+    "test:phase120": "node tests/t255-batch-targets.mjs && node tests/t256-batch-template.mjs && node tests/t257-batch-dispatch.mjs && node tests/t258-batch-recovery.mjs && node tests/t259-batch-identities.mjs && node tests/t191-monitoring.mjs && node tests/t161.mjs && node tests/upgrade.mjs",
     "test:bash-wsl": "node tests/integrated-bash.mjs",
     "test:phase95": "node tests/t159.mjs && node tests/t161.mjs && node tests/t160.mjs && node tests/t162.mjs && node tests/t163-soak.mjs --smoke && node tests/t164-ipc.mjs && node tests/upgrade.mjs && node tests/t99.mjs",
     "test:soak95": "node tests/t163-soak.mjs",

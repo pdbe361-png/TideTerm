@@ -34,6 +34,8 @@ pub struct Files {
     pub probe: tokio::sync::Notify,
     pub editor: tokio::sync::Mutex<Option<crate::remote::LocalCopy>>,
     pub profile: std::sync::OnceLock<crate::storage::Profile>,
+    pub verified_route:
+        std::sync::OnceLock<(crate::ssh::VerifiedHost, Option<crate::ssh::VerifiedHost>)>,
     pub scan: crate::jobs::Running,
     pub job: crate::jobs::Running,
     pub forward: tokio::sync::Mutex<Option<crate::tunnel::Forward>>,

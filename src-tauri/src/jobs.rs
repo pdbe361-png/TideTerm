@@ -83,7 +83,7 @@ pub struct Outcome {
     pub truncated: bool,
 }
 const LIMIT: usize = 128 * 1024;
-fn push(out: &mut Vec<u8>, data: &[u8], truncated: &mut bool) {
+pub(crate) fn push(out: &mut Vec<u8>, data: &[u8], truncated: &mut bool) {
     let len = data.len().min(LIMIT - out.len());
     out.extend_from_slice(&data[..len]);
     *truncated |= len < data.len()

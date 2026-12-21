@@ -75,6 +75,21 @@ pub struct Client {
     store: Storage,
     dialog: Dialog,
     error: Arc<Mutex<Option<String>>>,
+    fingerprint: Arc<Mutex<Option<String>>>,
+}
+
+pub struct VerifiedHost {
+    pub profile: Profile,
+    fingerprint: Arc<Mutex<Option<String>>>,
+}
+impl VerifiedHost {
+    pub fn fingerprint(&self) -> Result<String> {
+        self.fingerprint
+            .lock()
+            .map_err(|_| "busy")?
+            .clone()
+            .ok_or_else(|| "stale".into())
+    }
 }
 impl Client {
     async fn verify(&self, key: &PublicKeyOrCertificate) -> Result<bool> {
@@ -108,7 +123,16 @@ impl client::Handler for Client {
         key: &PublicKeyOrCertificate,
     ) -> std::result::Result<bool, Self::Error> {
         match self.verify(key).await {
-            Ok(v) => Ok(v),
+            Ok(v) => {
+                if v {
+                    if let PublicKeyOrCertificate::PublicKey { key, .. } = key {
+                        if let Ok(mut fingerprint) = self.fingerprint.lock() {
+                            *fingerprint = Some(key.fingerprint(HashAlg::Sha256).to_string());
+                        }
+                    }
+                }
+                Ok(v)
+            }
             Err(e) => {
                 if let Ok(mut v) = self.error.lock() {
                     *v = Some(e)
@@ -210,7 +234,11 @@ async fn login_agent(
             .collect::<Vec<_>>()
             .join("\n");
         dialog
-            .ask("agent", detail, vec![(crate::locale::text("密钥序号", "Key number").into(), true)])
+            .ask(
+                "agent",
+                detail,
+                vec![(crate::locale::text("密钥序号", "Key number").into(), true)],
+            )
             .await?
             .first()
             .and_then(|v| v.trim().parse::<usize>().ok())
@@ -296,7 +324,10 @@ async fn login(
         mode => {
             let is_key = mode == "key";
             let title = if is_key {
-                crate::locale::text("私钥口令（未加密可留空）", "Private key passphrase (leave blank if unencrypted)")
+                crate::locale::text(
+                    "私钥口令（未加密可留空）",
+                    "Private key passphrase (leave blank if unencrypted)",
+                )
             } else {
                 crate::locale::text("密码", "Password")
             };
@@ -395,11 +426,12 @@ async fn authenticate<S>(
     mut dialog: Dialog,
     stream: &mut Stream,
     role: &str,
-) -> Result<client::Handle<Client>>
+) -> Result<(client::Handle<Client>, VerifiedHost)>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     let error = Arc::new(Mutex::new(None));
+    let fingerprint = Arc::new(Mutex::new(None));
     dialog.endpoint = format!("{} · {}@{}:{}", role, p.user, p.host, p.port);
     let h = Client {
         host: p.host.clone(),
@@ -407,6 +439,7 @@ where
         store: store.clone(),
         dialog: dialog.clone(),
         error: error.clone(),
+        fingerprint: fingerprint.clone(),
     };
     let cfg = client::Config {
         keepalive_interval: Some(Duration::from_secs(25)),
@@ -441,7 +474,12 @@ where
     )
     .await
     .map_err(|_| "timeout")??;
-    Ok(handle)
+    let verified = VerifiedHost {
+        profile: p.clone(),
+        fingerprint,
+    };
+    verified.fingerprint()?;
+    Ok((handle, verified))
 }
 #[tauri::command]
 pub fn probe_connections(s: tauri::State<'_, crate::session::Sessions>) -> Result {
@@ -581,8 +619,9 @@ pub async fn connect(
     };
     // Keep the gateway alive while its direct-tcpip channel carries the second SSH transport.
     let mut gateway = None;
-    let handle = if let Some(jump) = jump {
-        let hop = authenticate(
+    let mut verified_jump = None;
+    let (handle, verified_target) = if let Some(jump) = jump {
+        let (hop, verified) = authenticate(
             dial(&jump).await?,
             &jump,
             store.clone(),
@@ -606,9 +645,26 @@ pub async fn connect(
             }
         })?;
         gateway = Some(hop);
-        authenticate(ch.into_stream(), &p, store, dialog, stream, crate::locale::text("目标主机", "Target host")).await?
+        verified_jump = Some(verified);
+        authenticate(
+            ch.into_stream(),
+            &p,
+            store,
+            dialog,
+            stream,
+            crate::locale::text("目标主机", "Target host"),
+        )
+        .await?
     } else {
-        authenticate(dial(&p).await?, &p, store, dialog, stream, crate::locale::text("服务器", "Server")).await?
+        authenticate(
+            dial(&p).await?,
+            &p,
+            store,
+            dialog,
+            stream,
+            crate::locale::text("服务器", "Server"),
+        )
+        .await?
     };
     stream.phase("shell")?;
     let ch = timeout(Duration::from_secs(20), async {
@@ -625,6 +681,7 @@ pub async fn connect(
     .map_err(|_| "network")??;
     let handle = Arc::new(handle);
     let _ = files.profile.set(p);
+    let _ = files.verified_route.set((verified_target, verified_jump));
     files.attach(&handle);
     drop(permit);
     stream.phase("online")?;

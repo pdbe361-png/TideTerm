@@ -2085,7 +2085,7 @@ void Promise.all([
             TideTerm
           </span>
           <span class="brand-release">
-            <small class="brand-version">1.1.10</small>
+            <small class="brand-version">1.2.0</small>
             <button
               v-if="releaseAvailable"
               class="brand-update"

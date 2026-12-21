@@ -4,6 +4,9 @@ mod actions;
 mod audit;
 mod backup;
 mod batch;
+mod batch_catalog;
+mod batch_plan;
+mod batch_run;
 mod browse;
 mod clipboard;
 mod commands;
@@ -162,6 +165,7 @@ fn main() {
             app.manage(online::OnlineState::default());
             app.manage(external_edit::ExternalEdits::default());
             app.manage(monitor::MonitorState::default());
+            app.manage(batch_run::BatchState::default());
             tauri::async_runtime::spawn(lock::observe(app.handle().clone()));
             app.manage(session::Sessions::new(store));
             Ok(())
@@ -172,6 +176,9 @@ fn main() {
             if matches!(page.event(), tauri::webview::PageLoadEvent::Started) {
                 if let Some(monitor) = webview.try_state::<monitor::MonitorState>() {
                     monitor.cancel_all();
+                }
+                if let Some(batch) = webview.try_state::<batch_run::BatchState>() {
+                    batch.cancel_all("reload");
                 }
                 if let Some(sessions) = webview.try_state::<session::Sessions>() {
                     sessions.stop_all();
@@ -196,6 +203,9 @@ fn main() {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 if let Some(monitor) = window.try_state::<monitor::MonitorState>() {
                     monitor.cancel_all();
+                }
+                if let Some(batch) = window.try_state::<batch_run::BatchState>() {
+                    batch.cancel_all("windowClosed");
                 }
                 if let Some(placement) = window.try_state::<placement::Placement>() {
                     placement.flush();
@@ -277,6 +287,15 @@ fn main() {
                 jobs::run_job,
                 jobs::stop_job,
                 batch::batch_profiles,
+                batch_catalog::batch_catalog_list,
+                batch_catalog::batch_catalog_put,
+                batch_catalog::batch_catalog_delete,
+                batch_run::batch_preview,
+                batch_run::batch_discard_preview,
+                batch_run::batch_start,
+                batch_run::batch_status,
+                batch_run::batch_output,
+                batch_run::batch_control,
                 organizer::ops_list,
                 organizer::startup_workspace,
                 organizer::ops_put,

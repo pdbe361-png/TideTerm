@@ -4,7 +4,7 @@ TideTerm 是面向 Windows 的桌面 SSH 客户端。它提供多会话终端、
 
 TideTerm is a desktop SSH client for Windows with multi-session terminals, command suggestions, file transfers, and operations tooling.
 
-当前源码版本为 **1.1.10**。本版优化大量小文件传输和长队列渲染，传输中心支持搜索及等待任务优先调度，外部编辑支持筛选、差异导航与会话定位，终端输出支持级别和关键词筛选、行号定位及文件导出。新增常见运维命令参数提示，自动更新检查支持失败退避和网络恢复后的重新查询。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
+当前源码版本为 **1.2.0**。新增批量运维、目标集、参数化命令和脚本模板、独立 SSH 执行通道、多服务器并发与分批调度、逐机结果及未知状态核验。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
 
 ## 功能
 
@@ -13,6 +13,7 @@ TideTerm is a desktop SSH client for Windows with multi-session terminals, comma
 - Windows 托盘、可配置全局唤起热键、中英文界面、界面主题与缩放、窗口位置记忆、默认开启的启动版本提醒、快捷命令、历史提示及会话历史批量设置。
 - SFTP 文件浏览、上传下载、双栏管理、远程文本编辑、VS Code 和其他本机编辑器、文件搜索、目录同步与断点续传，支持单击选中、双击外部编辑、保存后自动回传、文件类型图标、详细列表排序与列宽记忆。
 - 自动重连、输入及网络延迟诊断、可选预测回显和分批输出渲染。
+- 批量运维支持最多 100 个目标的项目、分组、环境及标签筛选和目标集，1–8 路独立执行通道、分批、暂停恢复、取消及失败停止，逐机记录结果。
 - JSON 语法与日志级别着色、Shell 命令语法高亮、紧凑终端输出时间和逻辑行号、可折叠命令输出视图，支持简洁日志、缩进文本和原文复制。
 - 综合监控可选择现有 SSH 标签，查看 CPU、内存、Swap、磁盘、网络、负载、延迟、系统信息、进程、端口、容器和服务，支持暂停、后台监控、采样限流及可配置告警。
 - 主密码、Windows Hello 与离机锁定、生产命令确认、只读连接、脱敏操作审计、加密配置备份和自动快照。
@@ -34,7 +35,7 @@ npm run desktop
 ./run.ps1 package
 ```
 
-产物保存在 `artifacts/1.1.10/`，包括 NSIS 安装包、便携 ZIP、SHA-256 校验清单、版本绑定的签名与 `latest.json`。GitHub Actions 在推送对应版本标签后构建、测试和验证 Release 草稿，并发布验证通过的五项资产。
+产物保存在 `artifacts/1.2.0/`，包括 NSIS 安装包、便携 ZIP、SHA-256 校验清单、版本绑定的签名与 `latest.json`。GitHub Actions 在推送对应版本标签后构建、测试和验证 Release 草稿，并发布验证通过的五项资产。
 
 如当前 Windows 用户具有受信任的代码签名证书及私钥，可设置环境变量 `TIDETERM_SIGN_THUMBPRINT` 和 `TIDETERM_SIGN_TIMESTAMP`，分别提供证书指纹及 RFC 3161 时间戳服务，再构建签名包。
 
@@ -78,6 +79,12 @@ npm run desktop
 
 主机详情包括最近 120 个资源曲线点、本地分区使用率、限定数量的进程/端口/Docker/服务列表。Docker 使用目标主机的本地 UNIX socket，包括标准 rootless socket；缺少工具或权限时显示相应的数据状态。监控设置保存到已有配置，采样内容与最近 200 条告警留在当前窗口内存中。Windows 监控通知可选开启。
 
+### 批量运维
+
+打开运维中心 → 批量运维，筛选并选择已保存会话，使用「连接未就绪目标」进入已有 SSH 认证流程。保存目标集和任务模板可重复使用。模板可选择单行命令或 POSIX 脚本，定义文本、整数、布尔、枚举或敏感参数。脚本使用 `"$TIDE_PARAM_NAME"` 引用参数，`"$TIDE_TARGET_HOST"` 等目标变量由实际会话展开。可逐目标覆盖运行参数。预览展示真实已认证会话、主机指纹、脚本及参数，确认后才调度。
+
+每窗口至多同时运行 8 个批量任务通道，可设置每批目标数、超时和失败停止。暂停等待项允许当前活动项完成；取消活动通道可能留下正在运行的远端任务，结果页保留未知状态供核查。重新执行使用新的确认预览和认证代次校验。
+
 ## 测试
 
 ```powershell
@@ -103,6 +110,7 @@ python -m pip install -r tests/requirements.txt
 ./run.ps1 stress119
 ./run.ps1 phase1110-test
 ./run.ps1 stress1110
+./run.ps1 phase120-test
 ```
 
 原生集成测试需要 Microsoft Edge WebView2 和 Python，使用临时数据目录、合成会话及本机回环 SSH 服务。`tests/verify-package.ps1` 可核对安装包、ZIP、版本、更新清单及校验值。在线更新专项需要上一版归档及 Tauri NSIS 编译工具，测试使用临时签名密钥和本机发布服务。执行 `./tests/verify-install.ps1 -PreviousVersion 1.1.5` 可进行独立 QA 安装、升级、回退和卸载测试，`./tests/verify-maintenance-launch.ps1` 使用 Release 应用及隔离 NSIS 测试程序核验真实的退出交接。已安装 VS Code 时，执行 `node tests/verify-external-editor-release.mjs` 验证实际手动编辑器调用，执行 `node tests/verify-external-auto-release.mjs` 验证隔离 VS Code 窗口中实际保存后的自动回传。

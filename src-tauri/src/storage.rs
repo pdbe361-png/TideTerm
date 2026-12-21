@@ -138,6 +138,7 @@ impl Storage {
         .execute(&db)
         .await?;
         crate::organizer::init(&db).await?;
+        crate::batch_catalog::init(&db).await?;
         crate::scroll::init(&db).await?;
         let transfer_preferences = crate::transfer_control::load(&db).await?;
         let store = Self {
