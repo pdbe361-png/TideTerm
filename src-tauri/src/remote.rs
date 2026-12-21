@@ -12,6 +12,7 @@ use tokio::{
     time::timeout,
 };
 pub(crate) const LIMIT: usize = 1024 * 1024;
+pub(crate) const EXTERNAL_LIMIT: usize = 8 * LIMIT;
 #[derive(Serialize)]
 pub struct Document {
     pub(crate) text: String,

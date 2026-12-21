@@ -134,8 +134,18 @@ export function changeWorkspace(current: WorkspaceState, change: WorkspaceChange
     next.files = defaults.files
     next.filesDual = defaults.filesDual
     next.filesExpanded = defaults.filesExpanded
-    next.filesRemoteView = readFileView({ ...next.filesRemoteView, widths: {} })
-    next.filesLocalView = readFileView({ ...next.filesLocalView, widths: {} })
+    next.filesRemoteView = readFileView({
+      ...next.filesRemoteView,
+      widths: {},
+      columns: [],
+      hiddenColumns: [],
+    })
+    next.filesLocalView = readFileView({
+      ...next.filesLocalView,
+      widths: {},
+      columns: [],
+      hiddenColumns: [],
+    })
   }
   return readWorkspace(next)
 }

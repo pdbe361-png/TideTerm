@@ -30,7 +30,18 @@ export type FileColumn = (typeof fileColumns)[number]
 export type FileColumnKey = FileColumn['key']
 export type FileSort = FileColumn['asc' | 'desc']
 export type FileWidths = Partial<Record<FileColumnKey, number>>
-export type FileView = { details: boolean; sort: FileSort; widths?: FileWidths }
+export type FileView = {
+  details: boolean
+  sort: FileSort
+  widths?: FileWidths
+  columns?: FileColumnKey[]
+  hiddenColumns?: FileColumnKey[]
+}
+const fileColumnKeys = fileColumns.map((column) => column.key)
+export function orderedFileColumns(view: FileView) {
+  const order = view.columns ?? fileColumnKeys
+  return order.map((key) => fileColumns.find((column) => column.key === key)!).filter(Boolean)
+}
 export const maxFileColumnWidth = 960
 export const clampFileColumnWidth = (column: FileColumn, width: number) =>
   Math.round(Math.max(column.min, Math.min(maxFileColumnWidth, width)))
@@ -55,6 +66,22 @@ export function readFileView(raw: unknown): FileView {
         widths[column.key] = width
     }
     if (Object.keys(widths).length) next.widths = widths
+  }
+  if (
+    Array.isArray(value.columns) &&
+    value.columns.length === fileColumnKeys.length &&
+    value.columns[0] === 'name' &&
+    new Set(value.columns).size === fileColumnKeys.length &&
+    value.columns.every((key) => fileColumnKeys.includes(key))
+  )
+    next.columns = value.columns.slice()
+  if (Array.isArray(value.hiddenColumns)) {
+    const hidden = [
+      ...new Set(
+        value.hiddenColumns.filter((key) => key !== 'name' && fileColumnKeys.includes(key)),
+      ),
+    ]
+    if (hidden.length) next.hiddenColumns = hidden
   }
   return next
 }
@@ -175,10 +202,11 @@ function sortValue(entry: Entry, key: FileColumn['key']): string | number | unde
       return fileGroup(entry) || undefined
   }
 }
+const fileCollator = new Intl.Collator('zh-CN', { numeric: true })
 function compare(a: string | number, b: string | number) {
   return typeof a === 'number' && typeof b === 'number'
     ? a - b
-    : String(a).localeCompare(String(b), 'zh-CN', { numeric: true })
+    : fileCollator.compare(String(a), String(b))
 }
 export function sorted(items: Entry[], query: string, order: FileSort, hidden: boolean) {
   const word = query.trim().toLowerCase()
@@ -187,16 +215,18 @@ export function sorted(items: Entry[], query: string, order: FileSort, hidden: b
   const direction = order === column.desc ? -1 : 1
   return items
     .filter((e) => (hidden || !e.name.startsWith('.')) && e.name.toLowerCase().includes(word))
+    .map((entry) => ({ entry, value: sortValue(entry, column.key) }))
     .sort((a, b) => {
-      const dir = Number(b.dir) - Number(a.dir)
-      const byName = a.name.localeCompare(b.name, 'zh-CN', { numeric: true })
+      const dir = Number(b.entry.dir) - Number(a.entry.dir)
       if (dir) return dir
-      const left = sortValue(a, column.key),
-        right = sortValue(b, column.key)
+      const left = a.value,
+        right = b.value
+      const byName = () => fileCollator.compare(a.entry.name, b.entry.name)
       if (left === undefined || right === undefined)
-        return Number(left === undefined) - Number(right === undefined) || byName
-      return direction * compare(left, right) || byName
+        return Number(left === undefined) - Number(right === undefined) || byName()
+      return direction * compare(left, right) || byName()
     })
+    .map(({ entry }) => entry)
 }
 export function pushPath(history: string[], path: string) {
   return [path, ...history.filter((p) => p !== path)].slice(0, 20)

@@ -1,7 +1,7 @@
 use crate::{
     drafts, file_state,
     local_editor::Choice,
-    remote::{self, Document, LIMIT},
+    remote::{self, Document, EXTERNAL_LIMIT as LIMIT},
     session::{Id, Result, Sessions},
     sftp::Files,
     storage::Storage,
@@ -41,6 +41,8 @@ pub struct EditView {
 }
 
 struct LocalState {
+    target: Id,
+    files: Arc<Files>,
     lease: Option<File>,
     stamp: String,
     observed: Option<String>,
@@ -52,11 +54,9 @@ struct LocalState {
 struct Edit {
     key: String,
     scope: String,
-    target: Id,
     path: String,
     dir: PathBuf,
     name: String,
-    files: Arc<Files>,
     state: tokio::sync::Mutex<LocalState>,
     view: Mutex<EditView>,
     retry: AtomicBool,
@@ -184,6 +184,7 @@ pub async fn external_edit_open(
     id: Id,
     path: String,
     editor: Choice,
+    restore: Option<bool>,
 ) -> Result<EditView> {
     if !crate::actions::valid(&path) {
         return Err("path".into());
@@ -203,10 +204,10 @@ pub async fn external_edit_open(
         existing
     };
     if let Some(existing) = existing {
-        if existing.target != id || existing.files.stop.is_cancelled() {
+        let local = existing.state.lock().await;
+        if local.target != id || local.files.stop.is_cancelled() {
             return Err("editOffline".into());
         }
-        let local = existing.state.lock().await;
         if local.lease.is_none() {
             return Err("stale".into());
         }
@@ -215,15 +216,38 @@ pub async fn external_edit_open(
         launch(&editor, &program, &existing.local())?;
         return existing.view();
     }
+    let retained = drafts::retained(&db, &key).await?;
+    if retained.is_some() && restore != Some(true) {
+        return Err("draftAvailable".into());
+    }
+    if retained.is_none() && restore == Some(true) {
+        return Err("stale".into());
+    }
     let doc = read_remote(&files, &path).await?;
     writable(&app, &files)?;
     let profile = files.profile.get().ok_or("closed")?;
     let label = format!("{}@{}:{}", profile.user, profile.host, profile.port);
     let name = crate::local_editor::copy_name(&path);
-    let (lease, dir, key) = drafts::register(&db, &scope, &path, &doc.stamp, &name).await?;
+    let (lease, dir, rollback) = if let Some(draft) = &retained {
+        let (lease, dir, record) = drafts::register_restored(&db, &key, &name, draft)
+            .await?
+            .into_parts();
+        (lease, dir, Some(record))
+    } else {
+        let (lease, dir, _) = drafts::register(&db, &scope, &path, &doc.stamp, &name).await?;
+        (lease, dir, None)
+    };
+    let baseline = retained
+        .as_ref()
+        .map_or_else(|| doc.stamp.clone(), |draft| draft.stamp.clone());
+    let contents = retained
+        .as_ref()
+        .map_or(doc.text.as_str(), |draft| draft.text.as_str());
+    let conflict = baseline != doc.stamp;
+    let dirty = !baseline.starts_with(&format!("{:x}:", Sha256::digest(contents.as_bytes())));
     let file = dir.path().join(&name);
     let opened = async {
-        tokio::fs::write(&file, doc.text.as_bytes())
+        tokio::fs::write(&file, contents.as_bytes())
             .await
             .map_err(|_| "local")?;
         writable(&app, &files)?;
@@ -233,7 +257,11 @@ pub async fn external_edit_open(
     if let Err(reason) = opened {
         drop(lease);
         if dir.close().is_ok() {
-            let _ = drafts::remove(&db, &key).await;
+            if let Some((previous, registered)) = rollback {
+                let _ = drafts::rollback_restored(&db, &key, previous, registered).await;
+            } else {
+                let _ = drafts::remove(&db, &key).await;
+            }
         }
         return Err(reason);
     }
@@ -246,24 +274,30 @@ pub async fn external_edit_open(
         label,
         path: path.clone(),
         local_path: file.to_string_lossy().into_owned(),
-        status: "editing",
-        dirty: false,
-        reason: None,
+        status: if conflict {
+            "conflict"
+        } else if dirty {
+            "pending"
+        } else {
+            "editing"
+        },
+        dirty,
+        reason: conflict.then(|| "changed".into()),
         saved_at: None,
     };
     let edit = Arc::new(Edit {
         key,
         scope,
-        target: id,
         path,
         dir,
         name,
-        files,
         state: tokio::sync::Mutex::new(LocalState {
+            target: id,
+            files,
             lease: Some(lease),
-            stamp: doc.stamp,
+            stamp: baseline,
             observed: None,
-            blocked: None,
+            blocked: conflict.then(|| "changed".into()),
             saved_at: None,
             copy_removed: false,
         }),
@@ -286,6 +320,7 @@ async fn upload(
     app: &AppHandle,
     db: &Storage,
     edit: &Edit,
+    files: &Files,
     stamp: &str,
     text: String,
 ) -> Result<Document> {
@@ -293,15 +328,15 @@ async fn upload(
     if edit.stop.is_cancelled() {
         return Err("closed".into());
     }
-    writable(app, &edit.files)?;
+    writable(app, files)?;
     if drafts::read_local(&edit.local()).await? != text {
         return Err("localChanged".into());
     }
-    if file_state::scope(&edit.files, db).await? != edit.scope {
+    if file_state::scope(files, db).await? != edit.scope {
         return Err("stale".into());
     }
     let work = async {
-        let cli = edit.files.connect().await?;
+        let cli = files.connect().await?;
         let result = async {
             crate::actions::parent(&cli, &edit.path).await?;
             let (doc, meta) = remote::read(&cli, &edit.path, LIMIT).await?;
@@ -311,11 +346,11 @@ async fn upload(
             if drafts::read_local(&edit.local()).await? != text {
                 return Err("localChanged".into());
             }
-            writable(app, &edit.files)?;
+            writable(app, files)?;
             crate::audit::record(
                 db,
                 crate::audit::Event::FileChange,
-                edit.files.profile.get().map(|p| p.id.as_str()),
+                files.profile.get().map(|p| p.id.as_str()),
             )
             .await;
             remote::replace(
@@ -329,7 +364,7 @@ async fn upload(
                     if edit.stop.is_cancelled() {
                         return Err("closed".into());
                     }
-                    writable(app, &edit.files)
+                    writable(app, files)
                 },
             )
             .await
@@ -370,7 +405,7 @@ async fn watch(app: AppHandle, db: Storage, edit: Arc<Edit>) {
         };
         let hash = format!("{:x}:", Sha256::digest(text.as_bytes()));
         let dirty = !local.stamp.starts_with(&hash);
-        if edit.files.stop.is_cancelled() {
+        if local.files.stop.is_cancelled() {
             local.observed = None;
             edit.publish(&app, "offline", dirty, None, local.saved_at);
             continue;
@@ -426,7 +461,7 @@ async fn watch(app: AppHandle, db: Storage, edit: Arc<Edit>) {
             continue;
         }
         edit.publish(&app, "syncing", true, None, local.saved_at);
-        match upload(&app, &db, &edit, &local.stamp, text).await {
+        match upload(&app, &db, &edit, &local.files, &local.stamp, text).await {
             Ok(doc) => {
                 local.stamp = doc.stamp;
                 local.observed = None;
@@ -472,13 +507,172 @@ async fn watch(app: AppHandle, db: Storage, edit: Arc<Edit>) {
 }
 
 #[tauri::command]
-pub fn external_edit_retry(edits: State<'_, ExternalEdits>, token: String) -> Result {
+pub async fn external_edit_retry(edits: State<'_, ExternalEdits>, token: String) -> Result {
     let edit = edits.get(&token)?;
-    if edit.files.stop.is_cancelled() {
+    let local = edit.state.lock().await;
+    if local.files.stop.is_cancelled() || local.lease.is_none() {
         return Err("closed".into());
     }
     edit.retry.store(true, Ordering::Relaxed);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn external_edit_rebind(
+    app: AppHandle,
+    sessions: State<'_, Sessions>,
+    db: State<'_, Storage>,
+    edits: State<'_, ExternalEdits>,
+    token: String,
+    id: Id,
+) -> Result<EditView> {
+    let edit = edits.get(&token)?;
+    let files = sessions.files(&id)?;
+    writable(&app, &files)?;
+    if file_state::scope(&files, &db).await? != edit.scope {
+        return Err("stale".into());
+    }
+    let mut local = edit.state.lock().await;
+    if local.lease.is_none() || (!local.files.stop.is_cancelled() && local.target != id) {
+        return Err("busy".into());
+    }
+    let doc = read_remote(&files, &edit.path).await?;
+    let text = drafts::read_local(&edit.local()).await?;
+    writable(&app, &files)?;
+    let dirty = !local
+        .stamp
+        .starts_with(&format!("{:x}:", Sha256::digest(text.as_bytes())));
+    let conflict = local.stamp != doc.stamp;
+    local.files = files;
+    local.target = id.clone();
+    local.observed = None;
+    local.blocked = if conflict {
+        Some("changed".into())
+    } else {
+        local.blocked.take().filter(|reason| reason == "storage")
+    };
+    if let Ok(mut view) = edit.view.lock() {
+        view.target = id;
+    }
+    edit.publish(
+        &app,
+        if conflict {
+            "conflict"
+        } else if dirty {
+            "pending"
+        } else {
+            "editing"
+        },
+        dirty,
+        local.blocked.clone(),
+        local.saved_at,
+    );
+    let _ = app.emit("external-edits-changed", ());
+    edit.view()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditComparison {
+    remote: String,
+    local: String,
+    remote_stamp: String,
+    local_hash: String,
+}
+
+#[tauri::command]
+pub async fn external_edit_compare(
+    app: AppHandle,
+    db: State<'_, Storage>,
+    edits: State<'_, ExternalEdits>,
+    token: String,
+) -> Result<EditComparison> {
+    let edit = edits.get(&token)?;
+    let local = edit.state.lock().await;
+    if local.lease.is_none() {
+        return Err("stale".into());
+    }
+    writable(&app, &local.files)?;
+    if file_state::scope(&local.files, &db).await? != edit.scope {
+        return Err("stale".into());
+    }
+    let doc = read_remote(&local.files, &edit.path).await?;
+    let text = drafts::read_local(&edit.local()).await?;
+    writable(&app, &local.files)?;
+    Ok(EditComparison {
+        remote: doc.text,
+        remote_stamp: doc.stamp,
+        local_hash: format!("{:x}", Sha256::digest(text.as_bytes())),
+        local: text,
+    })
+}
+
+#[tauri::command]
+pub async fn external_edit_accept(
+    app: AppHandle,
+    db: State<'_, Storage>,
+    edits: State<'_, ExternalEdits>,
+    token: String,
+    remote_stamp: String,
+    local_hash: String,
+) -> Result<EditView> {
+    let edit = edits.get(&token)?;
+    let mut local = edit.state.lock().await;
+    if local.lease.is_none() {
+        return Err("stale".into());
+    }
+    writable(&app, &local.files)?;
+    let text = drafts::read_local(&edit.local()).await?;
+    if format!("{:x}", Sha256::digest(text.as_bytes())) != local_hash {
+        return Err("localChanged".into());
+    }
+    if file_state::scope(&local.files, &db).await? != edit.scope {
+        return Err("stale".into());
+    }
+    let current = read_remote(&local.files, &edit.path).await?;
+    if current.stamp != remote_stamp {
+        return Err("changed".into());
+    }
+    edit.publish(&app, "syncing", true, None, local.saved_at);
+    let result = if current.text == text {
+        Ok(current)
+    } else {
+        upload(&app, &db, &edit, &local.files, &remote_stamp, text).await
+    };
+    match result {
+        Ok(doc) => {
+            local.stamp = doc.stamp;
+            local.observed = None;
+            local.saved_at = Some(now_ms());
+            local.blocked = None;
+            if drafts::mark_synced(&db, &edit.key, &edit.dir, &edit.name, &local.stamp)
+                .await
+                .is_err()
+            {
+                local.blocked = Some("storage".into());
+                edit.publish(&app, "error", false, local.blocked.clone(), local.saved_at);
+                return Err("storage".into());
+            }
+            edit.publish(&app, "synced", false, None, local.saved_at);
+            edit.view()
+        }
+        Err(reason) => {
+            local.observed = None;
+            local.blocked = Some(reason.clone());
+            edit.publish(
+                &app,
+                if reason.split('|').next() == Some("changed") {
+                    "conflict"
+                } else {
+                    "error"
+                },
+                true,
+                Some(reason.clone()),
+                local.saved_at,
+            );
+            Err(reason)
+        }
+    }
 }
 
 #[tauri::command]

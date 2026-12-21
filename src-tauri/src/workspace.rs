@@ -79,6 +79,10 @@ struct FileView {
     sort: FileSort,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     widths: BTreeMap<FileColumn, u16>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    columns: Vec<FileColumn>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    hidden_columns: Vec<FileColumn>,
 }
 impl Default for FileView {
     fn default() -> Self {
@@ -86,7 +90,26 @@ impl Default for FileView {
             details: true,
             sort: FileSort::Name,
             widths: BTreeMap::new(),
+            columns: Vec::new(),
+            hidden_columns: Vec::new(),
         }
+    }
+}
+impl FileView {
+    fn valid_columns(&self) -> bool {
+        use std::collections::BTreeSet;
+        (self.columns.is_empty()
+            || self.columns.len() == 7
+                && self.columns.first() == Some(&FileColumn::Name)
+                && self.columns.iter().copied().collect::<BTreeSet<_>>().len() == 7)
+            && !self.hidden_columns.contains(&FileColumn::Name)
+            && self
+                .hidden_columns
+                .iter()
+                .copied()
+                .collect::<BTreeSet<_>>()
+                .len()
+                == self.hidden_columns.len()
     }
 }
 #[derive(Serialize, Deserialize)]
@@ -176,6 +199,9 @@ pub enum WorkspaceChange {
         local: bool,
         details: Option<bool>,
         sort: Option<FileSort>,
+        columns: Option<Vec<FileColumn>>,
+        #[serde(rename = "hiddenColumns")]
+        hidden_columns: Option<Vec<FileColumn>>,
     },
     FileWidth {
         local: bool,
@@ -219,9 +245,11 @@ impl WorkspaceState {
             && [&self.files_local_view, &self.files_remote_view]
                 .iter()
                 .all(|view| {
-                    view.widths
-                        .iter()
-                        .all(|(column, width)| column.valid_width(*width))
+                    view.valid_columns()
+                        && view
+                            .widths
+                            .iter()
+                            .all(|(column, width)| column.valid_width(*width))
                 })
     }
     fn apply(&mut self, change: WorkspaceChange) -> Result {
@@ -304,6 +332,8 @@ impl WorkspaceState {
                 local,
                 details,
                 sort,
+                columns,
+                hidden_columns,
             } => {
                 let view = if local {
                     &mut self.files_local_view
@@ -315,6 +345,15 @@ impl WorkspaceState {
                 }
                 if let Some(sort) = sort {
                     view.sort = sort;
+                }
+                if let Some(columns) = columns {
+                    view.columns = columns;
+                }
+                if let Some(hidden) = hidden_columns {
+                    view.hidden_columns = hidden;
+                }
+                if !view.valid_columns() {
+                    return Err("invalid".into());
                 }
             }
             WorkspaceChange::FileWidth {
@@ -348,6 +387,10 @@ impl WorkspaceState {
                 self.files_expanded = defaults.files_expanded;
                 self.files_remote_view.widths.clear();
                 self.files_local_view.widths.clear();
+                self.files_remote_view.columns.clear();
+                self.files_remote_view.hidden_columns.clear();
+                self.files_local_view.columns.clear();
+                self.files_local_view.hidden_columns.clear();
             }
         }
         Ok(())
@@ -395,6 +438,52 @@ pub async fn update_workspace(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn file_columns_and_visibility_validate_and_persist() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Storage::new(directory.path()).await.unwrap();
+        let columns = vec![
+            FileColumn::Name,
+            FileColumn::Size,
+            FileColumn::Modified,
+            FileColumn::Type,
+            FileColumn::Permissions,
+            FileColumn::Owner,
+            FileColumn::Group,
+        ];
+        update(
+            &store.db,
+            WorkspaceChange::FileView {
+                local: false,
+                details: None,
+                sort: None,
+                columns: Some(columns.clone()),
+                hidden_columns: Some(vec![FileColumn::Permissions]),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(update(
+            &store.db,
+            WorkspaceChange::FileView {
+                local: false,
+                details: None,
+                sort: None,
+                columns: None,
+                hidden_columns: Some(vec![FileColumn::Name])
+            }
+        )
+        .await
+        .is_err());
+        store.db.close().await;
+        let reopened = Storage::new(directory.path()).await.unwrap();
+        let state = read(&reopened.db).await.unwrap();
+        assert!(state.valid_backup());
+        assert!(state.files_remote_view.columns == columns);
+        assert!(state.files_remote_view.hidden_columns == vec![FileColumn::Permissions]);
+        assert!(state.files_local_view.columns.is_empty());
+        reopened.db.close().await;
+    }
 
     #[tokio::test]
     async fn file_column_width_changes_merge_independently_and_survive_reopen() {

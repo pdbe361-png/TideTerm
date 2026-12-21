@@ -352,13 +352,23 @@ async function batch(upload: boolean, paths?: string[]) {
   const source = upload ? local : remote
   const target = upload ? remote : local
   if (source.state.busy || target.state.busy) return
-  const destination = target.state.listing.path
+  let destination = target.state.listing.path
+  const sources = paths ?? source.state.checked.map((name) => source.child(name))
+  if (!sources.length) return
+  if (!upload && !dual.value) {
+    try {
+      const picked = await invoke<string | null>('choose_directory')
+      if (!picked || !currentTarget()) return
+      destination = picked
+    } catch {
+      emit('notify', '读取所选路径失败')
+      return
+    }
+  }
   if (!destination) {
     emit('notify', upload ? '请先打开远程目录' : '请先选择本地下载目录')
     return
   }
-  const sources = paths ?? source.state.checked.map((name) => source.child(name))
-  if (!sources.length) return
   preview.value = { upload, destination }
   const ticket = preview.value
   try {
@@ -624,7 +634,7 @@ onBeforeUnmount(() => {
         @file-width="(column, width) => emit('fileWidth', true, column, width)"
         @copy="copyPath"
         @item-batch="batch(true, [local.child($event.name)])"
-        @batch="batch(true)"
+        @batch="(names) => batch(true, names?.map(local.child))"
         :running="!!q.current"
         @file="begin(undefined, local.child($event.name))"
       />
@@ -645,7 +655,7 @@ onBeforeUnmount(() => {
         @cd="showCd"
         @terminal-path="fillPath"
         @item-batch="batch(false, [remote.child($event.name)])"
-        @batch="batch(false)"
+        @batch="(names) => batch(false, names?.map(remote.child))"
         :running="!!q.current"
         @file="begin($event)"
         @actions="openActions"

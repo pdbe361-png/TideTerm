@@ -32,6 +32,13 @@ export type ExternalEdit = {
   reason?: string | null
   savedAt?: number | null
 }
+export type EditConnection = { id: Id; label: string; name: string }
+export type EditComparison = {
+  remote: string
+  local: string
+  remoteStamp: string
+  localHash: string
+}
 const states: Record<ExternalEdit['status'], string> = {
   editing: '监听保存',
   pending: '等待保存完成',
@@ -48,10 +55,11 @@ const errors: Record<string, string> = {
   editorLaunch: '本地编辑器启动失败，请检查程序路径。',
   busy: '此文件已有编辑副本或待恢复草稿。',
   editLimit: '当前窗口最多同时编辑 16 个远程文件。',
-  editOffline: '该文件的旧编辑连接已断开，请先结束旧编辑并核对草稿。',
-  changed: '远程文件已发生修改，请结束编辑并保留草稿，再重新核对远程内容。',
+  editOffline: '该文件的旧编辑连接已断开，可以在外部编辑中心核对并恢复连接。',
+  draftAvailable: '发现已保存的外部编辑草稿。',
+  changed: '远程文件已发生修改，请先对比远程和本地版本。',
   readOnly: '当前连接已启用只读保护',
-  large: '自动回传支持 1 MiB 以内的 UTF-8 文本。',
+  large: '自动回传支持 8 MiB 以内的 UTF-8 文本。',
   binary: '文件包含二进制数据或不是 UTF-8。',
   local: '无法读取或清理本地副本，请检查本地编辑器。',
   localChanged: '本地副本仍在变化，请完成保存后重试。',
@@ -91,11 +99,12 @@ export function useExternalEdits(onSaved: (row: ExternalEdit) => void) {
       /* The application may have locked during the request. */
     }
   }
-  async function open(doc: EditDocument, editor: ExternalEditor) {
+  async function open(doc: EditDocument, editor: ExternalEditor, restore = false) {
     const row = await invoke<ExternalEdit>('external_edit_open', {
       id: { tabId: doc.tabId, connectionId: doc.connectionId },
       path: doc.path,
       editor,
+      restore,
     })
     await refresh()
     return row
@@ -110,6 +119,23 @@ export function useExternalEdits(onSaved: (row: ExternalEdit) => void) {
   }
   function reopen(token: string, editor: ExternalEditor) {
     return invoke('external_edit_reopen', { token, editor })
+  }
+  async function rebind(token: string, id: Id) {
+    const row = await invoke<ExternalEdit>('external_edit_rebind', { token, id })
+    await refresh()
+    return row
+  }
+  function compare(token: string) {
+    return invoke<EditComparison>('external_edit_compare', { token })
+  }
+  async function accept(token: string, comparison: EditComparison) {
+    const row = await invoke<ExternalEdit>('external_edit_accept', {
+      token,
+      remoteStamp: comparison.remoteStamp,
+      localHash: comparison.localHash,
+    })
+    await refresh()
+    return row
   }
   onMounted(async () => {
     if (!isTauri()) return
@@ -128,5 +154,5 @@ export function useExternalEdits(onSaved: (row: ExternalEdit) => void) {
     disposed = true
     stop?.()
   })
-  return { rows, open, finish, retry, reopen, refresh }
+  return { rows, open, finish, retry, reopen, rebind, compare, accept, refresh }
 }

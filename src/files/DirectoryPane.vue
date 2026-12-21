@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { uiText, uiMessage, uiAction } from '../i18n'
 import { invoke } from '@tauri-apps/api/core'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { startDrag, endDrag, breadcrumbs, acceptable } from './paths'
 import ContextMenu, { type MenuEntry } from '../workspace/ContextMenu.vue'
 import type { Preferences } from '../terminal/preferences'
 import {
   sorted,
   fileColumns,
+  orderedFileColumns,
   columnSort,
   fileTypeLabel,
   fileTime,
@@ -36,6 +37,7 @@ import {
   List,
   ChevronUp,
   ChevronDown,
+  Columns3,
 } from 'lucide-vue-next'
 import { fmt, type Directory, type Entry } from './browser'
 const props = defineProps<{
@@ -56,7 +58,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   file: [entry: Entry]
   edit: [name: string, external?: boolean]
-  batch: []
+  batch: [names?: string[]]
   actions: [name: string, operation?: 'rename' | 'delete' | 'touch' | 'mkdir']
   copy: [path: string]
   terminalPath: [path: string]
@@ -72,6 +74,31 @@ const side = props.local ? '本地' : '远程'
 const query = ref('')
 const order = computed({ get: () => props.view.sort, set: (sort) => emit('fileView', { sort }) })
 const table = ref<HTMLElement>()
+const scrollBox = ref<HTMLElement>()
+const scrollTop = ref(0)
+const viewportHeight = ref(500)
+const orderedColumns = computed(() => orderedFileColumns(props.view))
+const visibleColumns = computed(() =>
+  orderedColumns.value.filter((column) => !props.view.hiddenColumns?.includes(column.key)),
+)
+const columnsOpen = ref(false)
+function setColumn(column: FileColumn, shown: boolean) {
+  if (column.key === 'name') return
+  const hidden = new Set(props.view.hiddenColumns ?? [])
+  if (shown) hidden.delete(column.key)
+  else hidden.add(column.key)
+  emit('fileView', { hiddenColumns: [...hidden] })
+}
+function moveColumn(column: FileColumn, delta: number) {
+  const order = orderedColumns.value.map((entry) => entry.key)
+  const index = order.indexOf(column.key)
+  const target = index + delta
+  if (index <= 0 || target <= 0 || target >= order.length) return
+  const previous = order[index]
+  order[index] = order[target]
+  order[target] = previous
+  emit('fileView', { columns: order })
+}
 const previewWidth = ref<{ column: FileColumnKey; width: number }>()
 let resizing:
   { column: FileColumn; pointer: number; startX: number; width: number; scale: number } | undefined
@@ -80,14 +107,14 @@ const selectedWidth = (column: FileColumn) =>
     ? previewWidth.value.width
     : props.view.widths?.[column.key]
 const fileGrid = computed(() => {
-  const columns = fileColumns.map((column) => {
+  const columns = visibleColumns.value.map((column) => {
     const width = selectedWidth(column)
     if (width !== undefined) return `${width}px`
     if (column.key === 'name') return `minmax(${column.width}px, 1.5fr)`
     if (column.key === 'type') return `minmax(${column.width}px, 0.8fr)`
     return `${column.width}px`
   })
-  const minWidth = fileColumns.reduce(
+  const minWidth = visibleColumns.value.reduce(
     (total, column) => total + (selectedWidth(column) ?? column.width),
     90 + (props.dual ? 24 : 0),
   )
@@ -141,17 +168,15 @@ function fitColumn(column: FileColumn) {
   if (!context || !label) return
   context.font = fontFor(label)
   let measured = context.measureText(label.textContent || '').width + 28
-  const cells = root.querySelectorAll<HTMLElement>(
+  const first = root.querySelector<HTMLElement>(
     column.key === 'name' ? '.file-name' : `.data-cell[data-column=${column.key}]`,
   )
-  const first = cells[0]
   if (first) context.font = fontFor(first)
-  for (const cell of cells) {
-    const text =
-      column.key === 'name' ? cell.querySelector('.truncate')?.textContent : cell.textContent
-    let width = context.measureText(text?.trim() || '').width + (column.key === 'name' ? 32 : 14)
-    const status = cell.querySelector('.row-edit-status')
-    if (status) width += 6 + context.measureText(status.textContent || '').width
+  for (const item of shown.value) {
+    let width =
+      context.measureText(columnText(item, column.key)).width + (column.key === 'name' ? 32 : 14)
+    const status = column.key === 'name' ? editingFile(item) : undefined
+    if (status) width += 6 + context.measureText(editStatus(status)).width
     measured = Math.max(measured, width)
     if (measured >= maxFileColumnWidth) break
   }
@@ -187,16 +212,79 @@ const hidden = computed({
   set: (shown: boolean) => emit('hiddenItems', shown),
 })
 const highlighted = ref('')
+const anchor = ref('')
 const crumbs = computed(() => breadcrumbs(state.listing.path, !!props.local))
 const trail = ref<HTMLElement>()
-const menu = ref<{ x: number; y: number; path: string; item?: Entry }>()
+const menu = ref<{ x: number; y: number; path: string; item?: Entry; selected?: string[] }>()
 const shown = computed(() => sorted(state.listing.items, query.value, order.value, hidden.value))
+const rowHeight = computed(() => (props.view.details ? 30 : 34))
+const range = computed(() => {
+  if (shown.value.length <= 350) return { start: 0, end: shown.value.length }
+  const start = Math.max(0, Math.floor(scrollTop.value / rowHeight.value) - 10)
+  const end = Math.min(
+    shown.value.length,
+    start + Math.ceil(viewportHeight.value / rowHeight.value) + 22,
+  )
+  return { start: Math.min(start, end), end }
+})
+const rendered = computed(() => shown.value.slice(range.value.start, range.value.end))
+let observer: ResizeObserver | undefined
+function readScroll() {
+  if (!scrollBox.value) return
+  scrollTop.value = scrollBox.value.scrollTop
+  viewportHeight.value = scrollBox.value.clientHeight
+}
+watch(
+  scrollBox,
+  (element) => {
+    observer?.disconnect()
+    if (element) {
+      observer = new ResizeObserver(readScroll)
+      observer.observe(element)
+      readScroll()
+    }
+  },
+  { flush: 'post' },
+)
+onBeforeUnmount(() => observer?.disconnect())
+function resetScroll() {
+  if (scrollBox.value) scrollBox.value.scrollTop = 0
+  scrollTop.value = 0
+}
+watch([query, order, hidden, () => props.view.details], resetScroll)
+function columnText(item: Entry, column: FileColumnKey) {
+  switch (column) {
+    case 'name':
+      return item.name
+    case 'modified':
+      return fileTime(item.modified)
+    case 'type':
+      return fileTypeLabel(item)
+    case 'size':
+      return item.sizeKnown === false ? '—' : fmt(item.size)
+    case 'permissions':
+      return filePermissions(item)
+    case 'owner':
+      return fileOwner(item) || '—'
+    case 'group':
+      return fileGroup(item) || '—'
+  }
+}
+function columnTitle(item: Entry, column: FileColumnKey) {
+  if (column === 'size' && item.sizeKnown !== false) return item.size + ' B'
+  if (column === 'permissions' && item.permissions != null)
+    return `${filePermissions(item)} · ${(item.permissions & 0o7777).toString(8).padStart(4, '0')}`
+  return columnText(item, column)
+}
 watch(
   () => state.listing.path,
   async () => {
     query.value = ''
     highlighted.value = ''
+    anchor.value = ''
     menu.value = undefined
+    columnsOpen.value = false
+    resetScroll()
     await nextTick()
     if (trail.value) trail.value.scrollLeft = trail.value.scrollWidth
   },
@@ -212,6 +300,7 @@ watch([query, hidden], () => {
   state.checked = state.checked.filter((v) => visible.has(v))
 })
 const choices = computed(() => shown.value.filter((t) => !t.special).map((t) => t.name))
+const checked = computed(() => new Set(state.checked))
 const all = computed(() => !!choices.value.length && choices.value.length === state.checked.length)
 function navigate(path: string) {
   if (props.active && !state.busy && path) void load(path)
@@ -221,8 +310,24 @@ async function choose() {
   const path = await invoke<string | null>('choose_directory')
   if (path && props.active) await load(path)
 }
-function selectItem(item: Entry) {
+function selectItem(item: Entry, event?: MouseEvent | KeyboardEvent, toggle = false) {
   highlighted.value = item.name
+  if (item.special) return
+  const additive = !!(event?.ctrlKey || event?.metaKey)
+  const from = choices.value.indexOf(anchor.value)
+  const to = choices.value.indexOf(item.name)
+  if (event?.shiftKey && from >= 0 && to >= 0) {
+    const range = choices.value.slice(Math.min(from, to), Math.max(from, to) + 1)
+    state.checked = additive ? [...new Set([...state.checked, ...range])] : range
+  } else if (additive || toggle) {
+    state.checked = checked.value.has(item.name)
+      ? state.checked.filter((name) => name !== item.name)
+      : [...state.checked, item.name]
+    anchor.value = item.name
+  } else {
+    state.checked = [item.name]
+    anchor.value = item.name
+  }
 }
 function activate(item: Entry) {
   if (!props.active || state.busy || item.special) return
@@ -233,7 +338,7 @@ function activate(item: Entry) {
       ? props.preferences.localFileAction
       : props.preferences.remoteFileAction
     if (action === 'select') {
-      if (props.dual) state.checked = [item.name]
+      state.checked = [item.name]
     } else if (action === 'edit' || action === 'external') {
       if (!props.running) emit('edit', item.name, action === 'external')
     } else emit('file', item)
@@ -243,11 +348,19 @@ const activation = (item: Entry) =>
   item.dir ? props.preferences.directoryActivation : props.preferences.fileActivation
 function fileClick(item: Entry, event: MouseEvent) {
   if (!props.active || state.busy || item.special) return
-  selectItem(item)
-  if (activation(item) === 'single' && event.detail <= 1) activate(item)
+  selectItem(item, event)
+  if (
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    activation(item) === 'single' &&
+    event.detail <= 1
+  )
+    activate(item)
 }
-function fileDouble(item: Entry) {
-  if (activation(item) === 'double') activate(item)
+function fileDouble(item: Entry, event: MouseEvent) {
+  if (!event.ctrlKey && !event.metaKey && !event.shiftKey && activation(item) === 'double')
+    activate(item)
 }
 function rowClick(item: Entry, event: MouseEvent) {
   if (event.target instanceof Element && !event.target.closest('button, input, label'))
@@ -255,11 +368,17 @@ function rowClick(item: Entry, event: MouseEvent) {
 }
 function rowDouble(item: Entry, event: MouseEvent) {
   if (event.target instanceof Element && !event.target.closest('button, input, label'))
-    fileDouble(item)
+    fileDouble(item, event)
 }
 const menuItems = computed<MenuEntry[]>(() => {
   const item = menu.value?.item
   if (!menu.value) return []
+  if (menu.value.selected && menu.value.selected.length > 1)
+    return [
+      { id: 'batchSelected', label: props.local ? '上传所选' : '下载所选' },
+      { id: 'copySelected', label: '复制所选路径' },
+      { id: 'clearSelection', label: '取消选择' },
+    ]
   if (!item)
     return [
       { id: 'refresh', label: '刷新目录', disabled: !state.listing.path },
@@ -279,7 +398,7 @@ const menuItems = computed<MenuEntry[]>(() => {
   if (item.special) return rows
   if (item.dir) {
     rows.unshift({ id: 'open', label: '打开目录' })
-    if (props.dual) rows.push({ id: 'batchItem', label: props.local ? '上传此目录' : '下载此目录' })
+    rows.push({ id: 'batchItem', label: props.local ? '上传此目录' : '下载此目录' })
     if (!props.local) rows.push({ id: 'cd', label: '在终端切换到此目录' })
   } else {
     rows.unshift({ id: 'transfer', label: props.local ? '上传文件' : '下载文件' })
@@ -290,8 +409,7 @@ const menuItems = computed<MenuEntry[]>(() => {
       )
     if (editingFile(item)) rows.push({ id: 'editManager', label: '查看外部编辑' })
   }
-  if (props.dual)
-    rows.push({ id: 'select', label: state.checked.includes(item.name) ? '取消选择' : '选择此项' })
+  rows.push({ id: 'select', label: checked.value.has(item.name) ? '取消选择' : '选择此项' })
   if (!props.local)
     rows.push(
       { id: 'terminal', label: '填入终端路径' },
@@ -303,13 +421,87 @@ const menuItems = computed<MenuEntry[]>(() => {
 })
 function openMenu(event: MouseEvent, item?: Entry) {
   if (!props.active || state.busy || !state.listing.path) return
-  if (item) selectItem(item)
-  menu.value = { x: event.clientX, y: event.clientY, path: state.listing.path, item }
+  if (item && !checked.value.has(item.name)) selectItem(item)
+  menu.value = {
+    x: event.clientX,
+    y: event.clientY,
+    path: state.listing.path,
+    item,
+    selected: item && !item.special ? state.checked.slice() : undefined,
+  }
+}
+async function focusItem(name: string) {
+  const index = shown.value.findIndex((item) => item.name === name)
+  if (scrollBox.value && (index < range.value.start || index >= range.value.end)) {
+    scrollBox.value.scrollTop = Math.max(0, index * rowHeight.value - viewportHeight.value / 2)
+    readScroll()
+  }
+  await nextTick()
+  const button = table.value?.querySelector<HTMLButtonElement>(
+    `.file-name[aria-label="${CSS.escape(name)}"]`,
+  )
+  button?.focus()
 }
 function rowKey(event: KeyboardEvent, item: Entry) {
-  if (event.key === 'Enter') {
+  if (!props.active || state.busy || item.special) return
+  const key = event.key
+  const control = event.ctrlKey || event.metaKey
+  if (key === 'Enter') {
     event.preventDefault()
     activate(item)
+    return
+  }
+  if (control && key.toLowerCase() === 'a') {
+    event.preventDefault()
+    state.checked = choices.value.slice()
+    anchor.value = item.name
+    return
+  }
+  if (control && key.toLowerCase() === 'c') {
+    event.preventDefault()
+    emit('copy', (state.checked.length ? state.checked : [item.name]).map(child).join('\n'))
+    return
+  }
+  if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(key)) {
+    event.preventDefault()
+    const index = choices.value.indexOf(item.name)
+    const next =
+      key === 'Home'
+        ? 0
+        : key === 'End'
+          ? choices.value.length - 1
+          : Math.max(0, Math.min(choices.value.length - 1, index + (key === 'ArrowDown' ? 1 : -1)))
+    const entry = shown.value.find((row) => row.name === choices.value[next])
+    if (entry) {
+      if (!control || event.shiftKey) selectItem(entry, event)
+      else highlighted.value = entry.name
+      void focusItem(entry.name)
+    }
+    return
+  }
+  if (key === ' ') {
+    event.preventDefault()
+    selectItem(item, event, true)
+    return
+  }
+  if (key === 'F5') {
+    event.preventDefault()
+    navigate(state.listing.path)
+    return
+  }
+  if (key === 'Backspace' && state.listing.parent) {
+    event.preventDefault()
+    navigate(state.listing.parent)
+    return
+  }
+  if (
+    !props.local &&
+    !props.running &&
+    state.checked.length <= 1 &&
+    ['F2', 'Delete'].includes(key)
+  ) {
+    event.preventDefault()
+    emit('actions', item.name, key === 'F2' ? 'rename' : 'delete')
     return
   }
   if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
@@ -317,7 +509,14 @@ function rowKey(event: KeyboardEvent, item: Entry) {
     event.stopPropagation()
     if (!props.active || state.busy) return
     const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect()
-    menu.value = { x: bounds.left, y: bounds.bottom, path: state.listing.path, item }
+    if (!checked.value.has(item.name)) selectItem(item)
+    menu.value = {
+      x: bounds.left,
+      y: bounds.bottom,
+      path: state.listing.path,
+      item,
+      selected: state.checked.slice(),
+    }
   }
 }
 function selectAction(id: string) {
@@ -336,13 +535,24 @@ function selectAction(id: string) {
     )
   if (old && !item) return
   const path = item ? child(item.name) : target.path
-  if (id === 'refresh') navigate(target.path)
+  if (['batchSelected', 'copySelected', 'clearSelection'].includes(id)) {
+    const selected = target.selected ?? []
+    const available = new Set(choices.value)
+    if (!selected.length || selected.some((name) => !available.has(name))) return
+    if (id === 'batchSelected') emit('batch', selected)
+    else if (id === 'copySelected') emit('copy', selected.map(child).join('\n'))
+    else {
+      state.checked = []
+      highlighted.value = ''
+      anchor.value = ''
+    }
+  } else if (id === 'refresh') navigate(target.path)
   else if (id === 'resetWidths') emit('fileWidth', null, null)
   else if (id === 'choose') void choose()
   else if (id === 'copy') emit('copy', path)
   else if (id === 'open' && item?.dir && !item.special) navigate(path)
   else if (id === 'transfer' && item && !item.dir && !item.special) emit('file', item)
-  else if (id === 'batchItem' && item?.dir && !item.special && props.dual) emit('itemBatch', item)
+  else if (id === 'batchItem' && item?.dir && !item.special) emit('itemBatch', item)
   else if (id === 'editManager' && item && editingFile(item)) emit('externalCenter')
   else if (id === 'select' && item && !item.special) {
     state.checked = state.checked.includes(item.name)
@@ -446,6 +656,62 @@ function selectAction(id: string) {
         <List v-if="view.details" />
         <Table2 v-else />
       </button>
+      <div
+        v-if="view.details"
+        class="column-options"
+        @keydown.esc.stop.prevent="columnsOpen = false"
+      >
+        <button
+          class="icon tiny"
+          :aria-label="uiAction(side, '列设置')"
+          :aria-expanded="columnsOpen"
+          :title="uiText('自定义列')"
+          @click="columnsOpen = !columnsOpen"
+        >
+          <Columns3 />
+        </button>
+        <div
+          v-if="columnsOpen"
+          class="column-popup"
+          role="group"
+          :aria-label="uiAction(side, '自定义列')"
+        >
+          <div v-for="(column, index) in orderedColumns" :key="column.key" class="column-choice">
+            <label>
+              <input
+                type="checkbox"
+                :checked="!view.hiddenColumns?.includes(column.key)"
+                :disabled="column.key === 'name'"
+                :aria-label="uiText('显示列') + ' ' + uiText(column.label)"
+                @change="setColumn(column, ($event.target as HTMLInputElement).checked)"
+              />
+              {{ uiText(column.label) }}
+            </label>
+            <button
+              class="icon tiny"
+              :disabled="index <= 1"
+              :aria-label="uiText('向前移动列') + ' ' + uiText(column.label)"
+              @click="moveColumn(column, -1)"
+            >
+              <ChevronUp />
+            </button>
+            <button
+              class="icon tiny"
+              :disabled="index === 0 || index === orderedColumns.length - 1"
+              :aria-label="uiText('向后移动列') + ' ' + uiText(column.label)"
+              @click="moveColumn(column, 1)"
+            >
+              <ChevronDown />
+            </button>
+          </div>
+          <div class="column-choice popup-actions">
+            <button @click="emit('fileView', { columns: [], hiddenColumns: [] })">
+              {{ uiText('恢复默认列显示') }}
+            </button>
+            <button @click="columnsOpen = false">{{ uiText('关闭') }}</button>
+          </div>
+        </div>
+      </div>
       <label :title="uiText('显示点号开头的文件')">
         <input
           type="checkbox"
@@ -456,7 +722,7 @@ function selectAction(id: string) {
       </label>
     </div>
     <div v-if="state.error" role="alert">{{ uiMessage(state.error) }}</div>
-    <div class="selection" v-if="dual && state.listing.path">
+    <div class="selection" v-if="(dual || state.checked.length > 1) && state.listing.path">
       <label>
         <input
           type="checkbox"
@@ -475,8 +741,10 @@ function selectAction(id: string) {
       </button>
     </div>
     <div
+      ref="scrollBox"
       class="entries"
       :class="{ detailed: view.details }"
+      @scroll.passive="readScroll"
       @contextmenu.prevent="openMenu($event)"
     >
       <div
@@ -484,11 +752,12 @@ function selectAction(id: string) {
         :class="{ 'file-table': view.details && !!state.listing.path, 'with-check': dual }"
         :style="view.details && state.listing.path ? fileGrid : undefined"
         :role="view.details && state.listing.path ? 'table' : undefined"
+        :aria-rowcount="view.details && state.listing.path ? shown.length + 1 : undefined"
       >
         <div v-if="view.details && state.listing.path" class="column-header" role="row">
           <span v-if="dual" aria-hidden="true"></span>
           <div
-            v-for="column in fileColumns"
+            v-for="column in visibleColumns"
             :key="column.key"
             role="columnheader"
             :aria-sort="sortDirection(column)"
@@ -521,11 +790,17 @@ function selectAction(id: string) {
           <span class="column-label">{{ uiText('操作') }}</span>
         </div>
         <div
+          v-if="range.start"
+          aria-hidden="true"
+          :style="{ height: range.start * rowHeight + 'px' }"
+        ></div>
+        <div
           class="row"
-          v-for="item in shown"
+          v-for="(item, index) in rendered"
           :key="item.name"
-          :class="{ chosen: state.checked.includes(item.name) || highlighted === item.name }"
+          :class="{ chosen: checked.has(item.name) || highlighted === item.name }"
           :role="view.details ? 'row' : undefined"
+          :aria-rowindex="view.details ? range.start + index + 2 : undefined"
           @click="rowClick(item, $event)"
           @dblclick="rowDouble(item, $event)"
           @contextmenu.prevent.stop="openMenu($event, item)"
@@ -534,8 +809,8 @@ function selectAction(id: string) {
             v-if="dual"
             type="checkbox"
             :aria-label="uiAction('选择', side) + ' ' + item.name"
-            v-model="state.checked"
-            :value="item.name"
+            :checked="checked.has(item.name)"
+            @click.stop.prevent="selectItem(item, $event, true)"
             :disabled="item.special || state.busy"
           />
           <button
@@ -547,7 +822,7 @@ function selectAction(id: string) {
             :aria-label="item.name"
             :disabled="state.busy || item.special"
             @click="fileClick(item, $event)"
-            @dblclick.prevent="fileDouble(item)"
+            @dblclick.prevent="fileDouble(item, $event)"
             @keydown="rowKey($event, item)"
           >
             <FileKindIcon :entry="item" />
@@ -563,43 +838,15 @@ function selectAction(id: string) {
           </button>
           <template v-if="view.details">
             <span
+              v-for="column in visibleColumns.slice(1)"
+              :key="column.key"
               role="cell"
-              data-column="modified"
+              :data-column="column.key"
               class="data-cell"
-              :title="fileTime(item.modified)"
+              :class="{ numeric: column.key === 'size', permissions: column.key === 'permissions' }"
+              :title="columnTitle(item, column.key)"
             >
-              {{ fileTime(item.modified) }}
-            </span>
-            <span role="cell" data-column="type" class="data-cell" :title="fileTypeLabel(item)">
-              {{ fileTypeLabel(item) }}
-            </span>
-            <span
-              role="cell"
-              data-column="size"
-              class="data-cell numeric"
-              :title="item.sizeKnown === false ? '—' : item.size + ' B'"
-            >
-              {{ item.sizeKnown === false ? '—' : fmt(item.size) }}
-            </span>
-            <span
-              role="cell"
-              data-column="permissions"
-              class="data-cell permissions"
-              :title="
-                item.permissions == null
-                  ? filePermissions(item)
-                  : filePermissions(item) +
-                    ' · ' +
-                    (item.permissions & 0o7777).toString(8).padStart(4, '0')
-              "
-            >
-              {{ filePermissions(item) }}
-            </span>
-            <span role="cell" data-column="owner" class="data-cell" :title="fileOwner(item)">
-              {{ fileOwner(item) || '—' }}
-            </span>
-            <span role="cell" data-column="group" class="data-cell" :title="fileGroup(item)">
-              {{ fileGroup(item) || '—' }}
+              {{ columnText(item, column.key) }}
             </span>
           </template>
           <small v-else-if="!item.dir && !item.special">{{ fmt(item.size) }}</small>
@@ -647,6 +894,11 @@ function selectAction(id: string) {
             </template>
           </div>
         </div>
+        <div
+          v-if="range.end < shown.length"
+          aria-hidden="true"
+          :style="{ height: (shown.length - range.end) * rowHeight + 'px' }"
+        ></div>
       </div>
       <div class="blank" v-if="!state.busy && !shown.length">
         <template v-if="local && !state.listing.path">
@@ -701,6 +953,37 @@ function selectAction(id: string) {
 }
 .view-toggle {
   flex: none;
+}
+.column-options {
+  position: relative;
+  flex: none;
+}
+.column-popup {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 5;
+  width: 205px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: 0 5px 12px #0004;
+}
+.column-choice {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 2px;
+}
+.column-choice label {
+  flex: 1;
+}
+.popup-actions {
+  border-top: 1px solid var(--line);
+  justify-content: space-between;
+  color: var(--mint);
+  margin-top: 4px;
 }
 
 .selection,

@@ -925,14 +925,55 @@ const externalEdits = useExternalEdits((row) => {
 })
 const externalRows = externalEdits.rows
 const showExternalEdits = ref(false)
+const draftPrompt = ref<{ doc: EditDocument; editor: ExternalEditor }>()
+const draftCancel = ref<HTMLButtonElement>()
+const externalConnections = computed(() =>
+  sessions.tabs.flatMap((t) => {
+    if (t.phase !== 'online' || t.target.type !== 'ssh' || t.target.readOnly) return []
+    const { host, user, port } = t.target.profile
+    return [
+      {
+        id: { tabId: t.tabId, connectionId: t.connectionId },
+        label: `${user}@${host}:${port}`,
+        name: t.name,
+      },
+    ]
+  }),
+)
 const editorConnections = computed(() => [
   ...(documentOpen.value ? [documentOpen.value.connectionId] : []),
   ...externalRows.value.map((row) => row.target.connectionId),
 ])
-async function openAutomaticEdit(doc: EditDocument, editor: ExternalEditor) {
-  await externalEdits.open(doc, editor)
+async function openAutomaticEdit(doc: EditDocument, editor: ExternalEditor, restore = false) {
+  try {
+    const row = await externalEdits.open(doc, editor, restore)
+    if (row.status === 'conflict') showExternalEdits.value = true
+  } catch (reason) {
+    if (String(reason) === 'draftAvailable' && !restore) {
+      draftPrompt.value = { doc, editor: { ...editor } }
+      void nextTick(() => draftCancel.value?.focus())
+      return
+    }
+    throw reason
+  }
   toast('已在本地编辑器打开，保存后自动回传。')
   await rememberExternalEditor(editor).catch(() => toast('已打开本地副本，无法记住编辑器选择。'))
+}
+async function restoreExternalDraft() {
+  const target = draftPrompt.value
+  draftPrompt.value = undefined
+  if (
+    !target ||
+    isLocked.value ||
+    sessions.active?.connectionId !== target.doc.connectionId ||
+    !tabForGeneration(target.doc)
+  )
+    return
+  try {
+    await openAutomaticEdit(target.doc, target.editor, true)
+  } catch (reason) {
+    toast(editError(reason))
+  }
 }
 async function openDocument(doc: EditDocument) {
   const tab = tabForGeneration(doc)
@@ -1905,6 +1946,7 @@ watch(
     query.value = ''
     findStatus.value = ''
     paste.value = undefined
+    draftPrompt.value = undefined
     await nextTick()
     document.querySelector('.tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     document.querySelector('.session-row.chosen')?.scrollIntoView({ block: 'nearest' })
@@ -1934,6 +1976,8 @@ watch(isLocked, (locked) => {
   if (locked) {
     monitor.resetOnLock()
     paste.value = undefined
+    draftPrompt.value = undefined
+    showExternalEdits.value = false
     closeRequest.value = undefined
     pendingMaintenance.value = undefined
     sessionMenu.value = undefined
@@ -2024,7 +2068,7 @@ void Promise.all([
             TideTerm
           </span>
           <span class="brand-release">
-            <small class="brand-version">1.1.7</small>
+            <small class="brand-version">1.1.8</small>
             <button
               v-if="releaseAvailable"
               class="brand-update"
@@ -3408,9 +3452,33 @@ void Promise.all([
       :finish="externalEdits.finish"
       :retry="externalEdits.retry"
       :reopen="externalEdits.reopen"
+      :connections="externalConnections"
+      :rebind="externalEdits.rebind"
+      :compare="externalEdits.compare"
+      :accept="externalEdits.accept"
       @notify="toast"
       @close="showExternalEdits = false"
     />
+    <div v-if="draftPrompt" class="veil" @keydown.esc.stop.prevent="draftPrompt = undefined">
+      <section class="panel" role="dialog" :aria-label="uiText('恢复外部草稿')">
+        <h2>{{ uiText('恢复外部草稿') }}</h2>
+        <p class="endpoint">{{ draftPrompt.doc.label }}</p>
+        <p class="break-all">{{ draftPrompt.doc.path }}</p>
+        <p>
+          {{
+            uiText('已找到加密保存的本地草稿。恢复到本地编辑器后会核对远程版本，若有变化请先对比。')
+          }}
+        </p>
+        <div class="actions">
+          <button ref="draftCancel" class="ghost" @click="draftPrompt = undefined">
+            {{ uiText('取消') }}
+          </button>
+          <button class="primary" @click="restoreExternalDraft">
+            {{ uiText('恢复草稿并打开') }}
+          </button>
+        </div>
+      </section>
+    </div>
     <Health
       v-if="healthOpen"
       @restored="refreshRestored"

@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('dev','test','build','run','package','package-signed','desktop-test','phase2-test','phase3-test','phase4-test','phase5-test','phase6-test','phase6-extra-test','phase61-test','phase7-test','phase8-test','phase9-test','phase91-test','phase91r2-test','phase92-test','phase93-test','phase94-test','phase94r2-test','phase95-test','phase100-test','phase102-test','phase103-test','phase104-test','phase105-test','phase110-test','phase111-test','phase112-test','phase113-test','phase114-test','phase115-test','phase116-test','phase117-test','stress117','soak95-smoke','soak95-short','soak95-24','soak95-72','soak24','soak72','stress9','stress')][string]$Action='run',
+    [ValidateSet('dev','test','build','run','package','package-signed','desktop-test','phase2-test','phase3-test','phase4-test','phase5-test','phase6-test','phase6-extra-test','phase61-test','phase7-test','phase8-test','phase9-test','phase91-test','phase91r2-test','phase92-test','phase93-test','phase94-test','phase94r2-test','phase95-test','phase100-test','phase102-test','phase103-test','phase104-test','phase105-test','phase110-test','phase111-test','phase112-test','phase113-test','phase114-test','phase115-test','phase116-test','phase117-test','phase118-test','stress117','soak95-smoke','soak95-short','soak95-24','soak95-72','soak24','soak72','stress9','stress')][string]$Action='run',
     [string]$SigningThumbprint = $env:TIDETERM_SIGN_THUMBPRINT,
     [string]$TimestampUrl = $env:TIDETERM_SIGN_TIMESTAMP
 )
@@ -126,6 +126,7 @@ if ($Action -eq 'test') {
 }
 Invoke-ToolStep cargo @('build','--locked','--manifest-path','src-tauri/Cargo.toml','--features','custom-protocol')
 if ($Action -eq 'desktop-test') { Invoke-ToolStep npm.cmd @('run','test:desktop'); return }
+if ($Action -eq 'phase118-test') { Invoke-ToolStep npm.cmd @('run','test:phase118'); return }
 if ($Action -eq 'phase117-test') { Invoke-ToolStep npm.cmd @('run','test:phase117'); return }
 if ($Action -eq 'stress117') { Invoke-ToolStep npm.cmd @('run','test:stress117'); return }
 if ($Action -eq 'phase116-test') { Invoke-ToolStep npm.cmd @('run','test:phase116'); return }

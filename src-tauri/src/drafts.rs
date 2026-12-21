@@ -53,14 +53,14 @@ pub(crate) async fn read_local(path: &Path) -> Result<String> {
     if !folder.is_dir() || linked(&folder) || !before.is_file() || linked(&before) {
         return Err("local".into());
     }
-    if before.len() > crate::remote::LIMIT as u64 {
+    if before.len() > crate::remote::EXTERNAL_LIMIT as u64 {
         return Err("large".into());
     }
     let mut bytes = Vec::new();
     tokio::fs::File::open(path)
         .await
         .map_err(|_| "local")?
-        .take((crate::remote::LIMIT + 1) as u64)
+        .take((crate::remote::EXTERNAL_LIMIT + 1) as u64)
         .read_to_end(&mut bytes)
         .await
         .map_err(|_| "local")?;
@@ -75,7 +75,7 @@ pub(crate) async fn read_local(path: &Path) -> Result<String> {
     {
         return Err("localChanged".into());
     }
-    if bytes.len() > crate::remote::LIMIT || bytes.contains(&0) {
+    if bytes.len() > crate::remote::EXTERNAL_LIMIT || bytes.contains(&0) {
         return Err("binary".into());
     }
     String::from_utf8(bytes).map_err(|_| "binary".into())
@@ -98,24 +98,7 @@ pub async fn register(
     stamp: &str,
     name: &str,
 ) -> Result<(fs::File, tempfile::TempDir, String)> {
-    if !crate::local_editor::valid_copy_name(name) {
-        return Err("unsafe".into());
-    }
-    let root = &db.editor_root;
-    fs::create_dir_all(root).map_err(|_| "local")?;
-    if !ordinary(root, true) {
-        return Err("local".into());
-    }
-    // Older releases keep unfamiliar registrations for recovery by a newer release.
-    let dir = tempfile::Builder::new()
-        .prefix(if name == "draft.txt" {
-            LEGACY_PREFIX
-        } else {
-            EXTERNAL_PREFIX
-        })
-        .tempdir_in(root)
-        .map_err(|_| "local")?;
-    let lock = lease(dir.path())?;
+    let (lock, dir) = new_copy(db, name)?;
     let k = key(scope, path);
     let row = Draft {
         folder: dir
@@ -135,6 +118,117 @@ pub async fn register(
         .await
         .map_err(|_| "busy")?;
     Ok((lock, dir, k))
+}
+
+fn new_copy(db: &Storage, name: &str) -> Result<(fs::File, tempfile::TempDir)> {
+    if !crate::local_editor::valid_copy_name(name) {
+        return Err("unsafe".into());
+    }
+    let root = &db.editor_root;
+    fs::create_dir_all(root).map_err(|_| "local")?;
+    if !ordinary(root, true) {
+        return Err("local".into());
+    }
+    // Older releases keep unfamiliar registrations for recovery by a newer release.
+    let dir = tempfile::Builder::new()
+        .prefix(if name == "draft.txt" {
+            LEGACY_PREFIX
+        } else {
+            EXTERNAL_PREFIX
+        })
+        .tempdir_in(root)
+        .map_err(|_| "local")?;
+    let lock = lease(dir.path())?;
+    Ok((lock, dir))
+}
+
+pub(crate) struct Retained {
+    pub stamp: String,
+    pub text: String,
+    raw: Vec<u8>,
+}
+
+pub(crate) async fn retained(db: &Storage, k: &str) -> Result<Option<Retained>> {
+    let Some(raw) = sqlx::query_scalar::<_, Vec<u8>>("SELECT body FROM edit_drafts WHERE id=?")
+        .bind(k)
+        .fetch_optional(&db.db)
+        .await
+        .map_err(|_| "storage")?
+    else {
+        return Ok(None);
+    };
+    let draft = decode(k, &raw)?;
+    if !draft.folder.is_empty() {
+        return Err("busy".into());
+    }
+    let text = draft.text.ok_or("stale")?;
+    if text.len() > crate::remote::EXTERNAL_LIMIT || text.contains('\0') {
+        return Err("large".into());
+    }
+    Ok(Some(Retained {
+        stamp: draft.stamp,
+        text,
+        raw,
+    }))
+}
+
+pub(crate) struct RestoredRegistration {
+    pub lease: fs::File,
+    pub dir: tempfile::TempDir,
+    previous: Vec<u8>,
+    registered: Vec<u8>,
+}
+
+pub(crate) async fn register_restored(
+    db: &Storage,
+    k: &str,
+    name: &str,
+    retained: &Retained,
+) -> Result<RestoredRegistration> {
+    let (lease, dir) = new_copy(db, name)?;
+    let mut draft = decode(k, &retained.raw)?;
+    draft.folder = dir
+        .path()
+        .file_name()
+        .ok_or("local")?
+        .to_string_lossy()
+        .into_owned();
+    draft.file = name.into();
+    // The encrypted draft remains in the registered row until a verified
+    // upload or finish, so a launch interruption cannot consume the only copy.
+    let registered = update_record(db, k, retained.raw.clone(), &draft).await?;
+    Ok(RestoredRegistration {
+        lease,
+        dir,
+        previous: retained.raw.clone(),
+        registered,
+    })
+}
+
+impl RestoredRegistration {
+    pub fn into_parts(self) -> (fs::File, tempfile::TempDir, (Vec<u8>, Vec<u8>)) {
+        (self.lease, self.dir, (self.previous, self.registered))
+    }
+}
+
+pub(crate) async fn rollback_restored(
+    db: &Storage,
+    k: &str,
+    previous: Vec<u8>,
+    registered: Vec<u8>,
+) -> Result {
+    let n = sqlx::query("UPDATE edit_drafts SET body=?,updated=unixepoch() WHERE id=? AND body=?")
+        .bind(previous)
+        .bind(k)
+        .bind(registered)
+        .execute(&db.db)
+        .await
+        .map_err(|_| "storage")?
+        .rows_affected();
+    if n != 1 {
+        return Err("stale".into());
+    }
+    Ok(())
 }
 pub async fn remove(db: &Storage, k: &str) -> Result {
     sqlx::query("DELETE FROM edit_drafts WHERE id=?")
@@ -270,17 +364,23 @@ async fn recover(db: &Storage, k: &str, body: &[u8]) -> Result {
         let lock = lease(&dir)?;
         let file = dir.join(&draft.file);
         if file.try_exists().map_err(|_| "local")? {
-            if !ordinary(&file, false) || fs::metadata(&file).map_err(|_| "local")?.len() > 1048576
+            let limit = if draft.folder.starts_with(EXTERNAL_PREFIX) {
+                crate::remote::EXTERNAL_LIMIT
+            } else {
+                crate::remote::LIMIT
+            };
+            if !ordinary(&file, false)
+                || fs::metadata(&file).map_err(|_| "local")?.len() > limit as u64
             {
                 return Err("local".into());
             }
             let mut text = String::new();
             fs::File::open(&file)
                 .map_err(|_| "local")?
-                .take(1048577)
+                .take(limit as u64 + 1)
                 .read_to_string(&mut text)
                 .map_err(|_| "binary")?;
-            if text.contains('\0') || text.len() > 1048576 {
+            if text.contains('\0') || text.len() > limit {
                 return Err("binary".into());
             }
             if !draft.stamp.starts_with(&format!(
