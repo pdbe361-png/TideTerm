@@ -48,6 +48,7 @@ mod snippets;
 mod ssh;
 mod storage;
 mod sync;
+mod transfer_control;
 mod tunnel;
 mod window;
 mod workspace;
@@ -322,6 +323,11 @@ fn main() {
                 backup::isolated_storage,
                 backup::config_snapshots,
                 actions::file_action,
+                actions::directory_mode_preview,
+                actions::directory_mode_apply,
+                transfer_control::transfer_preferences,
+                transfer_control::save_transfer_preferences,
+                transfer_control::transfer_load,
                 search::search_files,
                 search::search_context,
                 sftp::relay::relay_plan,

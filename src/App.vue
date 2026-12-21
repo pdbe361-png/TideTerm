@@ -893,7 +893,10 @@ async function reconnect(t: Tab, automatic = false) {
 function preview(t: Tab, text: string) {
   if (t.tabId !== sessions.activeId || isLocked.value) return
   paste.value = { text, name: t.name, id: t.connectionId }
-  void nextTick(() => cancelPaste.value?.focus())
+  void nextTick(() => {
+    if (paste.value?.id === t.connectionId && paste.value.text === text)
+      (/\r|\n/.test(text) ? confirmPaste.value : cancelPaste.value)?.focus()
+  })
 }
 function approve(yes: boolean) {
   const p = paste.value
@@ -1333,6 +1336,7 @@ const side = ref(true),
   searching = ref(false),
   notice = ref('')
 const cancelPaste = ref<HTMLButtonElement>()
+const confirmPaste = ref<HTMLButtonElement>()
 const accelerated = ref(false)
 const preferences = ref(defaults()),
   showPreferences = ref(false),
@@ -2020,7 +2024,7 @@ void Promise.all([
             TideTerm
           </span>
           <span class="brand-release">
-            <small class="brand-version">1.1.6</small>
+            <small class="brand-version">1.1.7</small>
             <button
               v-if="releaseAvailable"
               class="brand-update"
@@ -2962,7 +2966,7 @@ void Promise.all([
             @keydown.left.prevent="secondary = Math.max(25, secondary - 5)"
             @keydown.right.prevent="secondary = Math.min(75, secondary + 5)"
           ></div>
-          <div v-if="paste" class="veil" @keydown.esc="approve(false)">
+          <div v-if="paste" class="veil" @keydown.esc.stop.prevent="approve(false)">
             <div class="panel">
               <h2>
                 {{
@@ -2996,7 +3000,15 @@ void Promise.all([
                 <button ref="cancelPaste" class="ghost" @click="approve(false)">
                   {{ uiText('取消') }}
                 </button>
-                <button class="primary" @click="approve(true)">{{ uiText('确认粘贴') }}</button>
+                <button
+                  ref="confirmPaste"
+                  class="primary"
+                  @keydown.enter.stop.prevent
+                  @keyup.enter.stop.prevent="approve(true)"
+                  @click="approve(true)"
+                >
+                  {{ uiText('确认粘贴') }}
+                </button>
               </div>
             </div>
           </div>

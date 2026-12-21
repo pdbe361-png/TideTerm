@@ -191,9 +191,10 @@ pub async fn interrupted_files(
         }
     }
     let list: Vec<(String, Vec<u8>)> = sqlx::query_as(
-        "SELECT task,body FROM transfer_resume WHERE scope=? ORDER BY rowid LIMIT 1500",
+        "SELECT task,body FROM transfer_resume WHERE scope=? ORDER BY rowid LIMIT ?",
     )
     .bind(&scope)
+    .bind(crate::plan::LIMIT as i64)
     .fetch_all(&db.db)
     .await
     .map_err(|_| "storage")?;
@@ -256,7 +257,7 @@ pub async fn queue_files(
     id: Id,
     mut items: Vec<Pending>,
 ) -> Result<Vec<Job>> {
-    if items.len() > 1500 || items.is_empty() {
+    if items.len() > crate::plan::LIMIT || items.is_empty() {
         return Err("limit".into());
     }
     let files = s.files(&id)?;
@@ -267,14 +268,37 @@ pub async fn queue_files(
         }
         check_peer(&s, &db, &item.job).await?;
     }
-    let cli = if items
+    // Batch the metadata requests on a single SFTP channel. The execution
+    // path still checks every saved source stamp before transferring bytes.
+    let remote_paths: Vec<_> = items
         .iter()
-        .any(|item| !item.job.upload && !item.job.dir && item.job.relay.is_none())
-    {
-        Some(files.connect().await?)
-    } else {
-        None
-    };
+        .filter(|item| !item.job.upload && !item.job.dir && item.job.relay.is_none())
+        .map(|item| item.job.remote.clone())
+        .collect();
+    let mut remote_stamps = std::collections::HashMap::new();
+    if !remote_paths.is_empty() {
+        let cli = std::sync::Arc::new(files.connect().await?);
+        for chunk in remote_paths.chunks(32) {
+            let mut requests = tokio::task::JoinSet::new();
+            for path in chunk {
+                let path = path.clone();
+                let cli = cli.clone();
+                requests.spawn(async move {
+                    let meta = cli
+                        .symlink_metadata(path.clone())
+                        .await
+                        .map_err(|_| "remote")?;
+                    let stamp = crate::resume::Stamp::remote(&meta)?;
+                    Ok::<_, String>((path, stamp))
+                });
+            }
+            while let Some(result) = requests.join_next().await {
+                let (path, stamp) = result.map_err(|_| "remote")??;
+                remote_stamps.insert(path, stamp);
+            }
+        }
+        let _ = cli.close().await;
+    }
     let mut values = Vec::new();
     for item in &mut items {
         let job = &mut item.job;
@@ -291,13 +315,7 @@ pub async fn queue_files(
                         .map_err(|_| "local")?,
                 )?
             } else {
-                Stamp::remote(
-                    &cli.as_ref()
-                        .ok_or("closed")?
-                        .symlink_metadata(job.remote.clone())
-                        .await
-                        .map_err(|_| "remote")?,
-                )?
+                remote_stamps.get(&job.remote).cloned().ok_or("remote")?
             };
             if job.size.is_some_and(|sz| sz != stamp.size) {
                 return Err("changed".into());
@@ -315,16 +333,21 @@ pub async fn queue_files(
         .execute(&mut *tx)
         .await
         .map_err(|_| "storage")?;
-    for (key, body) in values {
-        sqlx::query(
-            "INSERT INTO transfer_resume(scope,task,body,updated) VALUES(?,?,?,unixepoch())",
-        )
-        .bind(&scope)
-        .bind(key)
-        .bind(body)
-        .execute(&mut *tx)
-        .await
-        .map_err(|_| "storage")?;
+    for chunk in values.chunks(400) {
+        let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+            "INSERT INTO transfer_resume(scope,task,body,updated) ",
+        );
+        query.push_values(chunk, |mut row, (key, body)| {
+            row.push_bind(&scope)
+                .push_bind(key)
+                .push_bind(body.as_slice())
+                .push("unixepoch()");
+        });
+        query
+            .build()
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| "storage")?;
     }
     tx.commit().await.map_err(|_| "storage")?;
     Ok(items.into_iter().map(|v| v.job).collect())

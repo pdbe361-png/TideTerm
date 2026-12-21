@@ -36,7 +36,7 @@ await filesTest(async ({ p, start, local, remote, press }) => {
   await press('删除远程 extra.bin')
   await press('保留文件')
   assert.ok(existsSync(join(remote, 'extra.bin')))
-  await box.getByText('加入前 1500 项', { exact: true }).waitFor()
+  await box.getByRole('button', { name: '传输差异项', exact: true }).waitFor()
   console.log(
     'T130 cancel, 10000 entries + 513 MiB SHA256, pages, link & type collision skipped, delete declined OK',
     Date.now() - started,

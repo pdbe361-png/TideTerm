@@ -39,6 +39,19 @@ it('T123 filenames are inert shell text and cd suggests directories only', () =>
   expect(list('cd /a')).toEqual(['cd /a\\ dir/'])
   expect(list('cd /a\\ d')).toEqual(['cd /a\\ dir/'])
 })
+it('T246 only queries remote chmod paths after a permission operand', () => {
+  expect(requestFor('chmod ', '/tmp')).toBeUndefined()
+  expect(requestFor('chmod -R 7', '/tmp')).toBeUndefined()
+  expect(requestFor('sudo chmod -R 755 /var/lo')).toMatchObject({
+    source: 'paths',
+    folder: '/var/',
+    fragment: 'lo',
+  })
+  expect(requestFor('chmod u+x script', '/tmp')).toMatchObject({
+    folder: '/tmp/',
+    fragment: 'script',
+  })
+})
 it('T124 suggests containers only in object positions and matches their state', () => {
   const rows = [
     { name: 'api-1', kind: 'running' },

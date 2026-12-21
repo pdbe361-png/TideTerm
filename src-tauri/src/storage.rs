@@ -12,6 +12,7 @@ pub struct Storage {
     pub db: SqlitePool,
     pub editor_root: std::path::PathBuf,
     pub permits: Arc<Semaphore>,
+    pub transfers: Arc<crate::transfer_control::Scheduler>,
     credential_service: String,
 }
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Eq)]
@@ -137,10 +138,14 @@ impl Storage {
         .await?;
         crate::organizer::init(&db).await?;
         crate::scroll::init(&db).await?;
+        let transfer_preferences = crate::transfer_control::load(&db).await?;
         let store = Self {
             editor_root: dir.join("editor-temp"),
             db,
             permits: Arc::new(Semaphore::new(5)),
+            transfers: Arc::new(crate::transfer_control::Scheduler::new(
+                transfer_preferences,
+            )),
             credential_service: "TideTerm".into(),
         };
         crate::drafts::init(&store).await?;

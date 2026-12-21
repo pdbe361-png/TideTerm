@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { uiText, uiMessage } from '../i18n'
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -9,12 +9,19 @@ import {
   ChevronUp,
 } from 'lucide-vue-next'
 import { fmt } from './browser'
-import type { Transfers } from './queue'
+import {
+  currentSpeed,
+  remainingSeconds,
+  formatEta,
+  isActiveTransfer,
+  type Transfers,
+} from './queue'
 const emit = defineEmits<{ copy: [path: string]; reveal: [path: string] }>()
 const props = defineProps<{ q: Transfers }>()
 const expanded = ref(true)
 const labels = {
   waiting: '等待中',
+  queued: '等待名额',
   paused: '已暂停',
   running: '传输中',
   done: '已完成',
@@ -26,6 +33,27 @@ const ended = computed(() =>
   props.q.rows.some((t) => ['done', 'failed', 'cancelled'].includes(t.status)),
 )
 const list = ref<HTMLDivElement>()
+const visibleCount = ref(600)
+const visibleRows = computed(() => {
+  const first = props.q.rows.slice(0, visibleCount.value)
+  const keys = new Set(first.map((row) => row.key))
+  return [...first, ...props.q.active.filter((row) => !keys.has(row.key))]
+})
+const now = ref(Date.now())
+let ticker: ReturnType<typeof setInterval> | undefined
+watch(
+  () => props.q.active.length > 0,
+  (active) => {
+    clearInterval(ticker)
+    if (active)
+      ticker = setInterval(() => {
+        now.value = Date.now()
+      }, 1000)
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => clearInterval(ticker))
+const rateText = (rate: number) => fmt(Math.floor(rate)) + '/s'
 watch(
   () => props.q.current?.key,
   () => list.value?.querySelector('.now')?.scrollIntoView({ block: 'nearest' }),
@@ -40,6 +68,10 @@ watch(
         {{ uiText('队列') }} {{ q.completed }} / {{ q.rows.length }}
         <component :is="expanded ? ChevronDown : ChevronUp" :size="12" />
       </button>
+      <small v-if="q.active.length">
+        {{ q.active.filter((t) => t.status === 'running').length }} {{ uiText('传输中') }} ·
+        {{ q.active.filter((t) => t.status === 'queued').length }} {{ uiText('等待名额') }}
+      </small>
       <span class="grow"></span>
       <button
         v-if="q.pending || q.current || q.state.paused"
@@ -56,23 +88,32 @@ watch(
         {{ uiText('清记录') }}
       </button>
     </div>
-    <div v-if="q.current" class="current">
+    <div v-if="q.current && q.active.length === 1" class="current">
       <div class="flex justify-between items-center">
-        <span>{{ fmt(q.current.done) }} / {{ fmt(q.current.total) }}</span>
+        <span>
+          {{ fmt(q.current.done) }} / {{ fmt(q.current.total) }}
+          <template v-if="q.current.status === 'running'">
+            · {{ rateText(currentSpeed(q.current, now)) }}
+          </template>
+        </span>
         <span class="grow"></span>
         <button v-if="!q.current.job.dir" class="mr-3" @click="q.cancel(q.current, true)">
           {{ uiText('暂停传输') }}
         </button>
         <button @click="q.cancel(q.current)">{{ uiText('取消传输') }}</button>
       </div>
-      <progress :value="q.current.done" :max="q.current.total || 1" />
+      <progress
+        v-if="q.current.status === 'running'"
+        :value="q.current.done"
+        :max="q.current.total || 1"
+      />
     </div>
     <div v-if="expanded" ref="list" class="task-list">
       <div
-        v-for="t in q.rows"
+        v-for="t in visibleRows"
         :key="t.key"
         class="task"
-        :class="{ now: t === q.current }"
+        :class="{ now: isActiveTransfer(t) }"
         :data-status="t.status"
       >
         <component :is="t.job.upload ? ArrowUpFromLine : ArrowDownToLine" :size="13" />
@@ -95,13 +136,35 @@ watch(
             {{ uiText('所在目录') }}
           </button>
         </template>
-        <button v-if="t.status === 'waiting'" @click="q.cancel(t)">{{ uiText('取消排队') }}</button>
         <button
-          v-if="t.checkpoint && ['paused', 'failed', 'cancelled'].includes(t.status)"
+          v-if="
+            ['waiting', 'queued'].includes(t.status) &&
+            (q.active.length !== 1 || t.status === 'waiting')
+          "
+          @click="q.cancel(t)"
+        >
+          {{ uiText('取消排队') }}
+        </button>
+        <button
+          v-if="t.status === 'running' && q.active.length > 1 && !t.job.dir"
+          @click="q.cancel(t, true)"
+        >
+          {{ uiText('暂停') }}
+        </button>
+        <button v-if="t.status === 'running' && q.active.length > 1" @click="q.cancel(t)">
+          {{ uiText('取消任务') }}
+        </button>
+        <button
+          v-if="
+            (t.checkpoint || t.recovery) && ['paused', 'failed', 'cancelled'].includes(t.status)
+          "
           @click="q.retry(t, true)"
           :title="uiText('核对已传内容后继续')"
         >
           {{ uiText('续传') }}
+        </button>
+        <button v-if="t.status === 'paused' && !t.checkpoint && !t.recovery" @click="q.retry(t)">
+          {{ uiText('继续') }}
         </button>
         <button v-if="t.status === 'paused'" @click="q.cancel(t)">{{ uiText('取消') }}</button>
         <button
@@ -115,7 +178,21 @@ watch(
           {{ uiMessage(t.error) }}
           <span v-if="t.part" :title="t.part">· {{ t.part }}</span>
         </div>
+        <div v-if="t.status === 'running' && q.active.length > 1" class="task-progress">
+          <small>
+            {{ fmt(t.done) }} / {{ fmt(t.total) }} · {{ rateText(currentSpeed(t, now)) }}
+            <template v-if="remainingSeconds(t, now) !== undefined">
+              · {{ uiText('剩余') }} {{ formatEta(remainingSeconds(t, now)!) }}
+            </template>
+          </small>
+          <progress :value="t.done" :max="t.total || 1" />
+        </div>
       </div>
+      <button v-if="q.rows.length > visibleCount" class="more" @click="visibleCount += 600">
+        {{ uiText('显示更多任务') }} · {{ Math.min(visibleCount, q.rows.length) }}/{{
+          q.rows.length
+        }}
+      </button>
     </div>
   </section>
 </template>
@@ -174,6 +251,13 @@ button:hover {
 .task[data-status='failed'] small,
 .detail-msg {
   color: light-dark(#835915, #f1b385);
+}
+.task-progress {
+  width: 100%;
+  padding-left: 18px;
+}
+.more {
+  margin: 7px;
 }
 .detail-msg {
   font-size: 11px;

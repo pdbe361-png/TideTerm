@@ -773,9 +773,34 @@ input[type='checkbox'] {
   padding: 0 4px;
 }
 .file-table .row {
+  --row-background: var(--sub);
   min-height: 30px;
   height: 30px;
   border-radius: 3px;
+}
+.file-table .row.chosen {
+  --row-background: light-dark(#e9f0f6, #1d303b);
+}
+.file-table .row:hover {
+  --row-background: light-dark(#e9f0f6, #223042);
+}
+.file-table .row-actions,
+.column-header .column-label {
+  position: sticky;
+  right: 0;
+  align-self: stretch;
+  z-index: 1;
+  border-left: 1px solid var(--line);
+  box-shadow: -3px 0 5px light-dark(#24364a15, #0003);
+}
+.file-table .row-actions {
+  background: var(--row-background);
+  padding: 0 4px;
+}
+.column-header .column-label {
+  display: flex;
+  align-items: center;
+  background: var(--panel);
 }
 .file-table .file-name {
   height: 100%;

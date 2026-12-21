@@ -1,6 +1,6 @@
 """Disposable SSH server on loopback only. Never executes shell input."""
 from pathlib import Path
-import paramiko, tempfile, os, socket, sys, json, secrets, threading, time, logging
+import paramiko, tempfile, os, socket, sys, json, secrets, threading, time, logging, stat
 logging.getLogger('paramiko').setLevel(logging.CRITICAL)
 root = tempfile.TemporaryDirectory(prefix='tideterm-fixture-')
 path = Path(root.name)
@@ -34,19 +34,36 @@ file_delay=.015
 stall_files=False
 read_offsets=[]
 write_offsets=[]
+file_io_lock=threading.Lock()
+file_io_active=0
+file_io_peak=0
+file_sftp_opened=0
+def measured_io(operation):
+    global file_io_active, file_io_peak
+    with file_io_lock:
+        file_io_active+=1
+        file_io_peak=max(file_io_peak,file_io_active)
+    try:return operation()
+    finally:
+        with file_io_lock:file_io_active-=1
+
 class FileHandle(paramiko.SFTPHandle):
     def read(self,offset,length):
         if len(read_offsets)<3:read_offsets.append(offset)
-        if stall_files:
-            for _ in range(100):
-                if not stall_files:break
-                time.sleep(.04)
-        if slow_files:time.sleep(file_delay)
-        return super().read(offset,length)
+        def operation():
+            if stall_files:
+                for _ in range(100):
+                    if not stall_files:break
+                    time.sleep(.04)
+            if slow_files:time.sleep(file_delay)
+            return paramiko.SFTPHandle.read(self,offset,length)
+        return measured_io(operation)
     def write(self,offset,data):
         if len(write_offsets)<3:write_offsets.append(offset)
-        if slow_files:time.sleep(file_delay)
-        return super().write(offset,data)
+        def operation():
+            if slow_files:time.sleep(file_delay)
+            return paramiko.SFTPHandle.write(self,offset,data)
+        return measured_io(operation)
 class AtomicServer(paramiko.SFTPServer):
     def _send_server_version(self):
         _, data = self._read_packet()
@@ -62,12 +79,22 @@ class Remote(paramiko.SFTPServerInterface):
     modes={}
     owners={}
     deny_owner=False
+    mode_links=set()
+    mode_denied=set()
+    mode_changes=[]
+    def __init__(self,server,*args,**kwargs):
+        global file_sftp_opened
+        super().__init__(server,*args,**kwargs)
+        with file_io_lock:file_sftp_opened+=1
     def chattr(self,name,attr):
         target=str(self.local(name))
         has_owner=attr.st_uid is not None and attr.st_gid is not None
         if has_owner and self.deny_owner:return paramiko.SFTP_PERMISSION_DENIED
         if attr.st_mode is None and not has_owner:return paramiko.SFTP_FAILURE
-        if attr.st_mode is not None:self.modes[target]=attr.st_mode&0o777
+        if attr.st_mode is not None:
+            if target in self.mode_denied:return paramiko.SFTP_PERMISSION_DENIED
+            self.mode_changes.append(name)
+            self.modes[target]=attr.st_mode&0o777
         if has_owner:self.owners[target]=(attr.st_uid,attr.st_gid)
         return paramiko.SFTP_OK
 
@@ -115,6 +142,7 @@ class Remote(paramiko.SFTPServerInterface):
 
     def attributes(self,target,filename=None):
         attr=paramiko.SFTPAttributes.from_stat(target.stat(),filename)
+        if str(target) in self.mode_links:attr.st_mode=stat.S_IFLNK|0o777
         if str(target) in self.modes:attr.st_mode=(attr.st_mode&~0o777)|self.modes[str(target)]
         if str(target) in self.owners:attr.st_uid,attr.st_gid=self.owners[str(target)]
         return attr
@@ -167,10 +195,17 @@ def bridge(channel,port):
     finally: channel.close()
 
 def extra_channels(t,server):
+    # Paramiko's channel registry uses weak references. Keep accepted session
+    # channels alive until their subsystem/exec handler has finished.
+    channels={}
     while t.is_active():
         ch=t.accept(.2)
         if ch and ch.chanid in server.direct:
             threading.Thread(target=bridge,args=(ch,server.direct.pop(ch.chanid)),daemon=True).start()
+        elif ch:
+            channels[ch.chanid]=ch
+        for chanid,channel in list(channels.items()):
+            if channel.closed:channels.pop(chanid,None)
 
 deployments=0
 actions=[]
@@ -555,10 +590,25 @@ for line in sys.stdin:
         Remote.modes[str(sandbox/'auto-config.yaml')]=0o640
     if cmd=='denyOwner':Remote.deny_owner=True
     if cmd=='allowOwner':Remote.deny_owner=False
+    if cmd=='modeFixture':
+        Remote.mode_changes.clear()
+        Remote.mode_links.add(str(sandbox/'chmod-tree'/'link'))
+        Remote.mode_denied.add(str(sandbox/'chmod-tree'/'denied'))
+        for name,mode in [('chmod-tree',0o755),('chmod-tree/sub',0o700),('chmod-tree/a.txt',0o600),('chmod-tree/sub/b.txt',0o600),('chmod-tree/denied',0o600)]:
+            Remote.modes[str(sandbox/name)]=mode
+    if cmd=='modeStats':
+        emit({'changes':Remote.mode_changes,'modes':{str(Path(name).relative_to(sandbox)).replace('\\','/'):mode for name,mode in Remote.modes.items()}})
+        continue
     if cmd=='stallFiles':stall_files=True
     if cmd=='slowFiles':slow_files=True;file_delay=.015
+    if cmd=='moderateFiles':slow_files=True;file_delay=.10
     if cmd=='lagFiles':slow_files=True;file_delay=.424
     if cmd=='fastFiles':slow_files=False;stall_files=False
+    if cmd=='fileIoReset':
+        with file_io_lock:file_io_peak=file_io_active
+    if cmd=='fileIoStats':
+        with file_io_lock:emit({'active':file_io_active,'peak':file_io_peak,'opened':file_sftp_opened})
+        continue
     if cmd=='offsetReset':read_offsets.clear();write_offsets.clear()
     if cmd=='offsets':
         emit({'read':read_offsets,'write':write_offsets})
@@ -587,4 +637,10 @@ for line in sys.stdin:
     emit({'hints':hint_requests,'probes':probes,'typed':len(native_bytes),'deployments':deployments,'actions':actions,'forwarded':forwarded,'samples':samples,'paste_ok':shell_data==b'pwd\rpwd','auth':len(requests),'ctrl':count,'active':sum(t.is_active() for t in transports),'accepted':accepted,'rejected':rejected})
 listener.close()
 for t in list(transports):t.close()
-root.cleanup()
+for attempt in range(30):
+    try:
+        root.cleanup()
+        break
+    except PermissionError:
+        if attempt==29:raise
+        time.sleep(.1)

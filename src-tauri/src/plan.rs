@@ -3,7 +3,7 @@ use crate::{
     session::{Id, Result, Sessions},
     sftp::Job,
 };
-use russh_sftp::client::SftpSession;
+use russh_sftp::{client::SftpSession, protocol::FileAttributes};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -12,7 +12,7 @@ use std::{
 use tauri::State;
 use tokio::{fs, time::timeout};
 
-const LIMIT: usize = 1500;
+pub const LIMIT: usize = 12_000;
 
 #[tauri::command]
 pub async fn choose_uploads() -> Result<Vec<String>> {
@@ -111,9 +111,9 @@ async fn build(
     let mut pending = std::collections::VecDeque::new();
     for source in sources {
         let (local, remote) = pair(source, &dest, upload)?;
-        pending.push_back((local, remote, 0u8));
+        pending.push_back((local, remote, 0u8, None::<FileAttributes>));
     }
-    while let Some((local, remote, depth)) = pending.pop_front() {
+    while let Some((local, remote, depth, cached)) = pending.pop_front() {
         let key = if upload {
             remote.clone()
         } else {
@@ -129,10 +129,13 @@ async fn build(
             }
             (info.is_dir(), info.len())
         } else {
-            let info = cli
-                .symlink_metadata(remote.clone())
-                .await
-                .map_err(|_| "remote")?;
+            let info = match cached {
+                Some(meta) if meta.is_regular() && meta.size.is_some() => meta,
+                _ => cli
+                    .symlink_metadata(remote.clone())
+                    .await
+                    .map_err(|_| "remote")?,
+            };
             if !(info.is_dir() || info.is_regular()) {
                 return Err("special".into());
             }
@@ -143,32 +146,37 @@ async fn build(
                 return Err("limit".into());
             }
             let mut children = Vec::new();
-            let mut push = |name: String| -> Result {
+            let mut push = |name: String, meta: Option<FileAttributes>| -> Result {
                 if pending.len() + plan.len() + children.len() + 1 >= LIMIT {
                     return Err("limit".into());
                 }
                 if !safe_name(&name) {
                     return Err("unsafe".into());
                 }
-                children.push(name);
+                children.push((name, meta));
                 Ok(())
             };
             if upload {
                 let mut reader = fs::read_dir(&local).await.map_err(|_| "local")?;
                 while let Some(entry) = reader.next_entry().await.map_err(|_| "local")? {
-                    push(entry.file_name().into_string().map_err(|_| "unsafe")?)?;
+                    push(entry.file_name().into_string().map_err(|_| "unsafe")?, None)?;
                 }
             } else {
                 for entry in cli.read_dir(remote.clone()).await.map_err(|_| "remote")? {
                     let name = entry.file_name();
                     if name != "." && name != ".." {
-                        push(name)?
+                        push(name, Some(entry.metadata()))?
                     }
                 }
             }
-            children.sort();
-            for child in children {
-                pending.push_back((local.join(&child), format!("{remote}/{child}"), depth + 1));
+            children.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            for (child, meta) in children {
+                pending.push_back((
+                    local.join(&child),
+                    format!("{remote}/{child}"),
+                    depth + 1,
+                    meta,
+                ));
             }
         }
         plan.push(Job {

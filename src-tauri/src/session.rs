@@ -150,7 +150,10 @@ impl Stream {
     async fn echo(&mut self) -> Result {
         self.phase("online")?;
         self.output(b"\x1b[1;36mTideTerm\x1b[0m  /  ").await?;
-        let intro = crate::locale::text("中文回显  \x1b[32m●\x1b[0m  UTF-8\r\n\r\n", "Local echo  \x1b[32m●\x1b[0m  UTF-8\r\n\r\n");
+        let intro = crate::locale::text(
+            "中文回显  \x1b[32m●\x1b[0m  UTF-8\r\n\r\n",
+            "Local echo  \x1b[32m●\x1b[0m  UTF-8\r\n\r\n",
+        );
         self.output(&intro.as_bytes()[..1]).await?;
         self.output(&intro.as_bytes()[1..]).await?;
         self.output(crate::locale::text(
@@ -362,6 +365,7 @@ impl Sessions {
             worker_replies.clear();
             worker_files.stop.cancel();
             worker_files.stop_forward().await;
+            worker_files.close_transfer_pool().await;
             // A running transfer may still be writing its verified checkpoint.
             // Allow that checkpoint to settle before advertising disconnection.
             if tokio::time::timeout(Duration::from_secs(5), worker_files.wait_idle())

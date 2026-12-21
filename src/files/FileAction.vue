@@ -17,7 +17,7 @@ const props = defineProps<{
   create: boolean
   initialOperation?: 'rename' | 'delete' | 'touch' | 'mkdir'
 }>()
-const emit = defineEmits<{ close: []; done: []; relay: [jobs: Job[]] }>()
+const emit = defineEmits<{ close: []; done: [message?: string]; relay: [jobs: Job[]] }>()
 const box = ref<HTMLDialogElement>(),
   id = { tabId: props.tab.tabId, connectionId: props.tab.connectionId }
 const sessions = useSessions(),
@@ -56,6 +56,37 @@ const meta = ref<Info>(),
   review = ref(false),
   busy = ref(false),
   error = ref('')
+const childFiles = ref(false)
+const childDirectories = ref(false)
+const fileMode = ref('644')
+type ModeReview = { token: string; files: number; directories: number; skipped: number }
+type ModeResult = {
+  changed: number
+  unchanged: number
+  failed: number
+  skipped: number
+  failures: string[]
+}
+const modeReview = ref<ModeReview>()
+const modeResult = ref<ModeResult>()
+const recursiveMode = computed(
+  () => op.value === 'mode' && meta.value?.dir && (childFiles.value || childDirectories.value),
+)
+const treeRequest = () => ({
+  path: props.path,
+  expected: meta.value,
+  directoryMode: parseInt(mode.value, 8),
+  fileMode: childFiles.value ? parseInt(fileMode.value, 8) : null,
+  childDirectories: childDirectories.value,
+})
+function closeResult() {
+  if (modeResult.value)
+    emit(
+      'done',
+      modeResult.value.failed ? '部分权限修改未完成，请核对文件列表' : '批量权限修改已完成',
+    )
+  else emit('close')
+}
 const root = props.create
   ? props.path.replace(/\/$/, '')
   : props.path.slice(0, props.path.lastIndexOf('/'))
@@ -67,7 +98,12 @@ const valid = computed(() => {
   if (!props.create && !meta.value) return false
   if (op.value === 'relay')
     return !!peer.value && !!meta.value && acceptable(dest.value) && !dest.value.endsWith('/')
-  if (!named.value) return op.value === 'delete' || /^[0-7]{3}$/.test(mode.value)
+  if (!named.value)
+    return (
+      op.value === 'delete' ||
+      (/^[0-7]{3}$/.test(mode.value) &&
+        (!recursiveMode.value || !childFiles.value || /^[0-7]{3}$/.test(fileMode.value)))
+    )
   return (
     !!target.value.trim() &&
     acceptable(dest.value) &&
@@ -92,6 +128,7 @@ function pick(value: string) {
   if (value === 'gunzip')
     target.value = props.path.endsWith('.gz') ? props.path.slice(0, -3) : props.path + '.out'
   error.value = ''
+  modeReview.value = undefined
 }
 async function copy() {
   try {
@@ -121,6 +158,24 @@ const namesOk = computed(
     ),
 )
 async function preview() {
+  if (recursiveMode.value) {
+    if (!valid.value || busy.value) return
+    busy.value = true
+    error.value = ''
+    modeReview.value = undefined
+    try {
+      modeReview.value = await invoke<ModeReview>('directory_mode_preview', {
+        id,
+        request: treeRequest(),
+      })
+      review.value = true
+    } catch (e) {
+      error.value = modeError(String(e))
+    } finally {
+      busy.value = false
+    }
+    return
+  }
   if (op.value !== 'relay') {
     review.value = true
     return
@@ -158,6 +213,12 @@ async function preview() {
     busy.value = false
   }
 }
+function modeError(code: string) {
+  if (code === 'changed') return '目录或文件已变化，请关闭后刷新并重新预览'
+  if (code === 'modeTreeLimit') return '单次最多核对 10000 项、32 层目录，请分批修改'
+  if (code === 'readOnly') return '当前连接已启用只读保护'
+  return '无法完成权限操作，请核对连接及远程目录权限'
+}
 async function run(inspect = false) {
   if (
     busy.value ||
@@ -172,6 +233,14 @@ async function run(inspect = false) {
   busy.value = true
   error.value = ''
   try {
+    if (!inspect && recursiveMode.value && modeReview.value) {
+      modeResult.value = await invoke<ModeResult>('directory_mode_apply', {
+        id,
+        request: treeRequest(),
+        token: modeReview.value.token,
+      })
+      return
+    }
     const data = await invoke<Info>('file_action', {
       id,
       request: {
@@ -199,7 +268,12 @@ async function run(inspect = false) {
       missing: '文件不存在或无法读取',
       gzip: '压缩数据无效',
     }
-    error.value = errors[String(e)] || '操作未完成，请刷新后检查路径、连接与权限'
+    error.value =
+      !inspect && recursiveMode.value
+        ? ['closed', 'timeout'].includes(String(e))
+          ? '权限修改中断，可能已有部分生效，请刷新后核对'
+          : modeError(String(e))
+        : errors[String(e)] || '操作未完成，请刷新后检查路径、连接与权限'
     review.value = false
   } finally {
     busy.value = false
@@ -215,10 +289,18 @@ onMounted(() => {
     ref="box"
     class="panel file-modal"
     :aria-label="uiText('远程文件操作')"
-    @cancel.prevent="!busy && emit('close')"
+    @cancel.prevent="!busy && closeResult()"
   >
     <h2>
-      {{ review ? uiText('核对远程操作') : create ? uiText('新建远程项目') : uiText('属性与操作') }}
+      {{
+        modeResult
+          ? uiText('批量权限修改结果')
+          : review
+            ? uiText('核对远程操作')
+            : create
+              ? uiText('新建远程项目')
+              : uiText('属性与操作')
+      }}
     </h2>
     <p class="target">
       <Environment v-if="tab.target.type === 'ssh'" :profile="tab.target.profile" />
@@ -237,6 +319,25 @@ onMounted(() => {
       <p>{{ uiText('当前为只读连接，允许查看文件属性。') }}</p>
       <div class="actions">
         <button class="ghost" @click="emit('close')">{{ uiText('关闭') }}</button>
+      </div>
+    </template>
+    <template v-else-if="modeResult">
+      <div class="props-grid">
+        <span>{{ uiText('已修改') }} {{ modeResult.changed }}</span>
+        <span>{{ uiText('权限已符合') }} {{ modeResult.unchanged }}</span>
+        <span>{{ uiText('跳过') }} {{ modeResult.skipped }}</span>
+        <span :class="{ warn: modeResult.failed }">
+          {{ uiText('失败') }} {{ modeResult.failed }}
+        </span>
+      </div>
+      <p v-if="modeResult.failed" class="warn">
+        {{ uiText('部分权限修改未完成，请核对文件列表') }}
+      </p>
+      <ul v-if="modeResult.failures.length" class="max-h-36 overflow-auto break-all">
+        <li v-for="item in modeResult.failures" :key="item">{{ item }}</li>
+      </ul>
+      <div class="actions">
+        <button class="primary" @click="closeResult">{{ uiText('关闭') }}</button>
       </div>
     </template>
     <template v-else-if="review">
@@ -272,7 +373,20 @@ onMounted(() => {
         <p class="warn" v-if="!namesOk">{{ uiText('请使用不同的文件名，不可包含路径。') }}</p>
       </section>
       <p class="path" v-if="named">{{ dest }}</p>
-      <p v-else-if="op === 'mode'">{{ uiText('新权限') }} {{ mode }}</p>
+      <template v-else-if="op === 'mode'">
+        <p>{{ uiText('新权限') }} {{ mode }}</p>
+        <div v-if="modeReview" class="props-grid">
+          <span>{{ uiText('目录') }} {{ modeReview.directories }} · {{ mode }}</span>
+          <span>
+            {{ uiText('文件') }} {{ modeReview.files }}
+            <template v-if="childFiles">· {{ fileMode }}</template>
+          </span>
+          <span>{{ uiText('跳过') }} {{ modeReview.skipped }}</span>
+        </div>
+        <p v-if="modeReview" class="warn">
+          {{ uiText('递归修改将直接应用到预览中的目录和文件，跳过链接及特殊权限项。') }}
+        </p>
+      </template>
       <p v-else class="warn">{{ uiText('此操作无法撤销。仅可删除普通文件或空目录。') }}</p>
       <div class="actions">
         <button autofocus class="ghost" :disabled="busy" @click="review = false">
@@ -333,7 +447,12 @@ onMounted(() => {
       <template v-if="op === 'mode'">
         <label>
           {{ uiText('权限数字') }}
-          <input v-model="mode" maxlength="3" inputmode="numeric" />
+          <input
+            v-model="mode"
+            :aria-label="uiText('权限数字')"
+            maxlength="3"
+            inputmode="numeric"
+          />
         </label>
         <div v-for="(name, i) in bits" :key="name" class="bits">
           {{ name }}
@@ -347,6 +466,27 @@ onMounted(() => {
             {{ bit }}
           </label>
         </div>
+        <fieldset v-if="meta?.dir" class="recursive-mode">
+          <legend>{{ uiText('递归修改权限') }}</legend>
+          <label>
+            <input type="checkbox" v-model="childFiles" />
+            {{ uiText('包含所有子文件') }}
+          </label>
+          <label v-if="childFiles" class="child-file-mode">
+            {{ uiText('子文件权限') }}
+            <input
+              v-model="fileMode"
+              :aria-label="uiText('子文件权限')"
+              maxlength="3"
+              inputmode="numeric"
+            />
+          </label>
+          <label>
+            <input type="checkbox" v-model="childDirectories" />
+            {{ uiText('包含所有子目录（使用目录权限）') }}
+          </label>
+          <p>{{ uiText('目录与普通文件可设置不同权限，避免给普通文件添加执行权限。') }}</p>
+        </fieldset>
       </template>
       <p role="alert" v-if="error">{{ uiMessage(error) }}</p>
       <div class="actions">
@@ -382,5 +522,29 @@ onMounted(() => {
   align-items: center;
   gap: 4px;
   margin: 0;
+}
+.recursive-mode {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 10px;
+  margin-top: 10px;
+}
+.recursive-mode legend {
+  color: var(--soft);
+  padding-inline: 4px;
+}
+.recursive-mode label {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  margin: 5px 0;
+}
+.recursive-mode label input[type='checkbox'] {
+  width: 14px;
+  flex: none;
+  accent-color: var(--mint);
+}
+.recursive-mode .child-file-mode input {
+  width: 80px;
 }
 </style>

@@ -17,10 +17,13 @@ export async function testPaste(page) {
       .evaluate((el) => (el.textContent.match(/pwd/g) ?? []).length)
   const before = await count()
   await injectPaste(page)
-  await page.getByRole('button', { name: '取消', exact: true }).click()
+  await page.getByRole('button', { name: '确认粘贴', exact: true }).waitFor()
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '确认粘贴')
+  await page.keyboard.press('Escape')
   assert.equal(await count(), before)
   await injectPaste(page)
-  await page.getByText('确认粘贴', { exact: true }).click()
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '确认粘贴')
+  await page.keyboard.press('Enter')
   await output(page, 'pwd')
   await page.waitForFunction(
     (n) =>

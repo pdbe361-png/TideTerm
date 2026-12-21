@@ -92,10 +92,10 @@ function relay(jobs: Job[]) {
   if (currentTarget() && q.enqueue(jobs)) action.value = undefined
   else emit('notify', q.message || '连接不可用')
 }
-function doneAction() {
+function doneAction(message?: string) {
   action.value = undefined
   void refresh()
-  emit('notify', '远程操作已完成')
+  emit('notify', message || '远程操作已完成')
 }
 const editing = ref<Job>()
 const cd = ref(''),

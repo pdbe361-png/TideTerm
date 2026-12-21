@@ -10,6 +10,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ cancel: []; confirm: [] }>()
 const dialog = ref<HTMLDialogElement>()
+const shown = ref(200)
 const totals = computed(() =>
   (props.plan.jobs ?? []).reduce(
     (acc, t) => {
@@ -47,7 +48,7 @@ onMounted(() => dialog.value?.showModal())
         {{ fmt(totals.bytes) }}
       </strong>
       <div class="manifest">
-        <div v-for="j in plan.jobs" :key="j.remote">
+        <div v-for="j in plan.jobs.slice(0, shown)" :key="j.remote">
           <Folder v-if="j.dir" :size="14" />
           <span>
             {{ plan.upload ? j.local : j.remote }}
@@ -56,6 +57,9 @@ onMounted(() => dialog.value?.showModal())
           </span>
           <small v-if="!j.dir">{{ fmt(j.size || 0) }}</small>
         </div>
+        <button v-if="plan.jobs.length > shown" class="ghost w-full py-2" @click="shown += 200">
+          {{ uiText('显示更多任务') }} · {{ shown }}/{{ plan.jobs.length }}
+        </button>
       </div>
       <p>{{ uiText('同名文件会逐项询问。取消预览不会创建目录或写入文件。') }}</p>
     </template>

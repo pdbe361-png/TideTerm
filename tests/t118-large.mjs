@@ -32,7 +32,10 @@ await filesTest(async ({ p, start, press, remote, local }) => {
     closeSync(fd)
   }
   await start()
-  await press('payload.bin')
+  await p
+    .locator('.directory.local:visible')
+    .getByRole('button', { name: '上传 payload.bin', exact: true })
+    .click()
   const time = Date.now()
   await press('开始上传')
   const log = setInterval(

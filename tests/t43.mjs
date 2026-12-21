@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import assert from 'node:assert/strict'
+import { configureTransfers } from './transfer-settings.mjs'
 
 await filesTest(async ({ p, local, remote, env, start, press }) => {
   const data = randomBytes(8 * 1024 * 1024)
@@ -15,6 +16,8 @@ await filesTest(async ({ p, local, remote, env, start, press }) => {
   writeFileSync(join(local, pending), 'waiting')
   for (const n of [name, broken, tamper]) writeFileSync(join(local, n), data)
   await start()
+  // This case deliberately exercises the serial mode and its pending item.
+  await configureTransfers(p, { perSession: 1 })
   const slow = async () => env.cmd('slowFiles')
   const pause = async () => {
     await p.waitForFunction(() => document.querySelector('.files progress')?.value > 1024 * 1024)

@@ -39,7 +39,7 @@ export type Request = {
 }
 
 const pathCommands = new Set(
-  'cd ls cat head tail less more vim vi nano nvim du stat file wc grep cp mv mkdir rmdir touch find realpath readlink source'.split(
+  'cd ls cat head tail less more vim vi nano nvim du stat file wc grep cp mv mkdir rmdir touch find realpath readlink source chmod'.split(
     ' ',
   ),
 )
@@ -53,9 +53,17 @@ function pathRequest(
   if (
     !pathCommands.has(cmd) ||
     fragment.startsWith('-') ||
-    (!fragment && !['cd', 'ls'].includes(cmd))
+    (!fragment && !['cd', 'ls', 'chmod'].includes(cmd))
   )
     return
+  if (cmd === 'chmod') {
+    const mode = done.slice(1).find((word) => !word.startsWith('-'))
+    if (
+      !mode ||
+      !/^(?:[0-7]{3,4}|[ugoa]*[+=-][rwxXstugo]+(?:,[ugoa]*[+=-][rwxXstugo]+)*)$/.test(mode)
+    )
+      return
+  }
   if (done.some((v) => /[;&|$()<>\x60]/.test(v))) return
   // Accept plain or already escaped words. Quoted or expanding words stay with the shell.
   const unescaped = fragment.replace(/\\./gu, '')

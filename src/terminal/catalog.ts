@@ -108,6 +108,12 @@ const rows = [
   ['diff -u ', '比较文件差异'],
   ['file ', '识别文件类型'],
   ['stat ', '查看时间和权限等元数据'],
+  ['chmod ', '修改文件或目录权限'],
+  ['chmod 644 ', '属主读写，组及其他用户只读'],
+  ['chmod 755 ', '属主读写执行，组及其他用户读执行'],
+  ['chmod u+x ', '给属主添加执行权限'],
+  ['chmod -R ', '递归修改目录及其内容的权限'],
+  ['chown ', '修改文件或目录的所有者'],
   ['readlink -f ', '解析符号链接的真实路径'],
   ['sha256sum ', '计算文件 SHA256 摘要'],
   ['tar -tf ', '查看归档文件列表'],
@@ -299,6 +305,14 @@ const parameters: Record<string, string[][]> = {
     ['-lh', '按易读大小显示'],
     ['-lt', '按修改时间排序'],
   ],
+  chmod: [
+    ['-R ', '递归修改目录及其内容的权限'],
+    ['--recursive ', '递归修改目录及其内容的权限'],
+    ['-v ', '显示每个处理项目的详情'],
+    ['-c ', '仅显示权限发生变化的项目'],
+    ['--preserve-root ', '递归时保护根目录'],
+    ['--help', '显示 chmod 用法'],
+  ],
   tail: [
     ['-f ', '持续跟踪'],
     ['-n 100 ', '最后 100 行'],
@@ -358,6 +372,39 @@ export function optionsFor(input: string): Entry[] {
   const { done, fragment, prefix } = line
   const base = baseFor(done, parameterBases)
   if (!base || done.includes('--')) return []
+  if (base === 'chmod') {
+    const args = done.slice(1)
+    // Once a mode is complete, the remaining operands are file paths.
+    if (args.some((arg) => !arg.startsWith('-'))) return []
+    const flags = parameters.chmod.filter(([flag]) => {
+      const name = flag.trim()
+      return (
+        !args.includes(name) &&
+        !(
+          ['-R', '--recursive'].includes(name) &&
+          args.some((arg) => ['-R', '--recursive'].includes(arg))
+        )
+      )
+    })
+    const modes = [
+      ['755 ', '属主读写执行，组及其他用户读执行'],
+      ['644 ', '属主读写，组及其他用户只读'],
+      ['600 ', '仅属主读写'],
+      ['700 ', '仅属主读写执行'],
+      ['u+x ', '给属主添加执行权限'],
+      ['640 ', '属主读写，同组只读'],
+      ['664 ', '属主和组读写，其他用户只读'],
+      ['775 ', '属主和组读写执行，其他用户读执行'],
+      ['a+X ', '为目录及已有执行权限的文件添加执行权限'],
+      ['o-rwx ', '移除其他用户的读写执行权限'],
+    ]
+    const choices = fragment.startsWith('-')
+      ? flags
+      : [...modes.slice(0, 4), ...flags.slice(0, 1), ...modes.slice(4)]
+    return choices
+      .filter(([value]) => value.startsWith(fragment))
+      .map(([value, help]) => ({ text: prefix + value, help, source: '参数' }))
+  }
   const last = done.at(-1)!
   const values =
     optionValues[base + ' ' + last] ??
@@ -417,10 +464,14 @@ const positionalHelp: Record<string, ParameterHelp[]> = {
   cat: [{ label: '<文件>', detail: '要查看内容的文件' }],
   tail: [{ label: '<文件>', detail: '要查看末尾内容的文件' }],
   less: [{ label: '<文件>', detail: '要分页查看的文件' }],
+  chmod: [
+    { label: '<权限>', detail: '八进制数字（如 755、644）或符号权限（如 u+x）' },
+    { label: '<文件或目录>', detail: '要修改权限的文件或目录路径' },
+  ],
 }
 const positionalBases = Object.keys(positionalHelp).sort((a, b) => b.length - a.length)
 const argumentType = (base: string, flag: string) =>
-  argumentTypes[base + ' ' + flag] ?? argumentTypes[flag]
+  base === 'chmod' ? undefined : (argumentTypes[base + ' ' + flag] ?? argumentTypes[flag])
 
 // Static descriptions only. No shell evaluation and no argument values are kept.
 export function parameterHelp(input: string): ParameterHelp | undefined {

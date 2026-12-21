@@ -3,6 +3,7 @@ use crate::{
     resume::{seek, Checkpoint, Stamp},
     session::{Id, Result, Sessions},
     ssh::Client,
+    transfer_control::{Destination, Direction, Scheduler},
 };
 use russh::client::Handle;
 use russh_sftp::{
@@ -12,6 +13,7 @@ use russh_sftp::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::{HashMap, VecDeque},
     path::PathBuf,
     sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
@@ -36,10 +38,22 @@ pub struct Files {
     pub job: crate::jobs::Running,
     pub forward: tokio::sync::Mutex<Option<crate::tunnel::Forward>>,
     handle: Mutex<Weak<Handle<Client>>>,
-    active: Mutex<Option<(String, CancellationToken)>>,
+    active: Mutex<Active>,
+    pool: Mutex<TransferPool>,
     idle: tokio::sync::Notify,
     pub stop: CancellationToken,
 }
+#[derive(Default)]
+struct Active {
+    tasks: HashMap<String, CancellationToken>,
+    cancelled: VecDeque<String>,
+}
+#[derive(Default)]
+struct TransferPool {
+    idle: Vec<(Instant, SftpSession)>,
+    reaping: bool,
+}
+const CHANNEL_IDLE: Duration = Duration::from_secs(3);
 impl Files {
     pub fn new(read_only: bool) -> Self {
         Self {
@@ -87,24 +101,117 @@ impl Files {
             .await
             .map_err(|_| "sftp".into())
     }
-    fn reserve(&self, attempt: String) -> Result<CancellationToken> {
+    async fn transfer_channel(&self) -> Result<SftpSession> {
+        loop {
+            let cached = self.pool.lock().map_err(|_| "busy")?.idle.pop();
+            let Some((used, cli)) = cached else { break };
+            if used.elapsed() < CHANNEL_IDLE && !self.stop.is_cancelled() {
+                if used.elapsed() < Duration::from_secs(1)
+                    || timeout(Duration::from_secs(3), cli.canonicalize("."))
+                        .await
+                        .is_ok_and(|result| result.is_ok())
+                {
+                    return Ok(cli);
+                }
+            }
+            let _ = timeout(Duration::from_secs(2), cli.close()).await;
+        }
+        self.connect_config(russh_sftp::client::Config {
+            max_concurrent_reads: 32,
+            max_concurrent_writes: 32,
+            ..Default::default()
+        })
+        .await
+    }
+    async fn return_transfer_channel(self: &Arc<Self>, cli: SftpSession, reusable: bool) {
+        let mut returned = Some(cli);
+        let mut start_reaper = false;
+        if reusable && !self.stop.is_cancelled() {
+            if let Ok(mut pool) = self.pool.lock() {
+                if pool.idle.len() < 4 && !self.stop.is_cancelled() {
+                    if let Some(cli) = returned.take() {
+                        pool.idle.push((Instant::now(), cli));
+                    }
+                    if !pool.reaping {
+                        pool.reaping = true;
+                        start_reaper = true;
+                    }
+                }
+            }
+        }
+        if let Some(cli) = returned {
+            let _ = timeout(Duration::from_secs(2), cli.close()).await;
+        }
+        if start_reaper {
+            let files = Arc::downgrade(self);
+            tokio::spawn(async move {
+                while let Some(files) = files.upgrade() {
+                    tokio::select! { _=files.stop.cancelled()=>{}, _=tokio::time::sleep(CHANNEL_IDLE)=>{} }
+                    let (expired, keep) = {
+                        let Ok(mut pool) = files.pool.lock() else {
+                            break;
+                        };
+                        let (expired, fresh): (Vec<_>, Vec<_>) = std::mem::take(&mut pool.idle)
+                            .into_iter()
+                            .partition(|(used, _)| {
+                                files.stop.is_cancelled() || used.elapsed() >= CHANNEL_IDLE
+                            });
+                        pool.idle = fresh;
+                        pool.reaping = !pool.idle.is_empty();
+                        (expired, pool.reaping)
+                    };
+                    for (_, cli) in expired {
+                        let _ = timeout(Duration::from_secs(2), cli.close()).await;
+                    }
+                    if !keep {
+                        break;
+                    }
+                }
+            });
+        }
+    }
+    pub async fn close_transfer_pool(&self) {
+        let idle = self
+            .pool
+            .lock()
+            .map(|mut pool| std::mem::take(&mut pool.idle))
+            .unwrap_or_default();
+        for (_, cli) in idle {
+            let _ = timeout(Duration::from_secs(2), cli.close()).await;
+        }
+    }
+    fn reserve(&self, attempt: &str, token: CancellationToken) -> Result<Reservation<'_>> {
         let mut slot = self.active.lock().map_err(|_| "busy")?;
         if self.stop.is_cancelled() {
             return Err("closed".into());
         }
-        if slot.is_some() {
+        if attempt.is_empty()
+            || attempt.len() > 128
+            || slot.tasks.len() >= 128
+            || slot.tasks.contains_key(attempt)
+        {
             return Err("busy".into());
         }
-        let token = self.stop.child_token();
-        *slot = Some((attempt, token.clone()));
-        Ok(token)
+        if let Some(index) = slot.cancelled.iter().position(|value| value == attempt) {
+            slot.cancelled.remove(index);
+            return Err("cancel".into());
+        }
+        slot.tasks.insert(attempt.to_owned(), token);
+        Ok(Reservation {
+            files: self,
+            attempt: attempt.to_owned(),
+        })
     }
     pub async fn wait_idle(&self) {
         loop {
             let changed = self.idle.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
-            if self.active.lock().map_or(true, |slot| slot.is_none()) {
+            if self
+                .active
+                .lock()
+                .map_or(true, |slot| slot.tasks.is_empty())
+            {
                 return;
             }
             changed.await;
@@ -235,6 +342,7 @@ pub struct Relay {
 pub struct Progress {
     done: u64,
     total: u64,
+    started: bool,
 }
 #[derive(Default, Serialize)]
 pub struct Issue {
@@ -253,6 +361,8 @@ impl From<String> for Issue {
 struct Flow {
     rate: u32,
     ticket: Option<crate::recovery::Ticket>,
+    scheduler: Arc<Scheduler>,
+    direction: Direction,
 }
 #[derive(Deserialize, Default)]
 pub struct Options {
@@ -263,14 +373,16 @@ pub struct Options {
     recovery: Option<String>,
     peers: Option<Vec<Id>>,
 }
-static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
-struct Reservation<'a>(&'a Files);
+struct Reservation<'a> {
+    files: &'a Files,
+    attempt: String,
+}
 impl Drop for Reservation<'_> {
     fn drop(&mut self) {
-        if let Ok(mut slot) = self.0.active.lock() {
-            slot.take();
+        if let Ok(mut slot) = self.files.active.lock() {
+            slot.tasks.remove(&self.attempt);
         }
-        self.0.idle.notify_waiters();
+        self.files.idle.notify_waiters();
     }
 }
 fn io_timeout() -> Duration {
@@ -293,14 +405,7 @@ async fn pump(
     flow: &Flow,
 ) -> Result {
     let rate = u64::from(flow.rate) * 1024;
-    let mut buf = vec![
-        0;
-        if rate == 0 {
-            65536
-        } else {
-            (rate / 8).clamp(128, 65536) as usize
-        }
-    ];
+    let mut buf = vec![0; 262144];
     let start = Instant::now();
     let offset = point.bytes;
     let deadline = io_timeout();
@@ -308,11 +413,16 @@ async fn pump(
     let mut first = true;
     let mut done = point.bytes;
     let total = point.source.size;
-    let _ = notify.send(Progress { done, total });
+    let _ = notify.send(Progress {
+        done,
+        total,
+        started: true,
+    });
     let mut last = Instant::now();
     let io = async {
         loop {
-            let n = timeout(deadline, src.read(&mut buf))
+            let chunk = flow.scheduler.chunk_size(flow.direction, flow.rate);
+            let n = timeout(deadline, src.read(&mut buf[..chunk]))
                 .await
                 .map_err(|_| std::io::ErrorKind::TimedOut)??;
             if n == 0 {
@@ -322,6 +432,7 @@ async fn pump(
                 let due = Duration::from_secs_f64((done - offset + n as u64) as f64 / rate as f64);
                 tokio::time::sleep(due.saturating_sub(start.elapsed())).await;
             }
+            flow.scheduler.pace(flow.direction, n).await;
             timeout(deadline, dst.write_all(&buf[..n]))
                 .await
                 .map_err(|_| std::io::ErrorKind::TimedOut)??;
@@ -340,7 +451,11 @@ async fn pump(
                 }
             }
             if last.elapsed() >= Duration::from_millis(80) {
-                let _ = notify.send(Progress { done, total });
+                let _ = notify.send(Progress {
+                    done,
+                    total,
+                    started: true,
+                });
                 last = Instant::now();
             }
         }
@@ -365,7 +480,11 @@ async fn pump(
     if done != total {
         return Err("length".into());
     }
-    let _ = notify.send(Progress { done, total });
+    let _ = notify.send(Progress {
+        done,
+        total,
+        started: true,
+    });
     Ok(())
 }
 pub mod relay;
@@ -596,10 +715,15 @@ pub async fn transfer(
     let options = options.unwrap_or_default();
     let mut issue = Issue::default();
     let files = s.files(&id)?;
+    let cancel = files.stop.child_token();
+    let _reservation = files.reserve(&attempt, cancel.clone())?;
     if job.upload {
         files.allow_write()?;
     }
     if let Some(route) = job.relay.as_mut() {
+        if route.to.tab_id == id.tab_id {
+            return Err("unsafe".to_owned().into());
+        }
         if s.files(&route.to).is_err() {
             for candidate in options.peers.unwrap_or_default() {
                 if candidate.tab_id == id.tab_id {
@@ -634,12 +758,52 @@ pub async fn transfer(
     if let Some(route) = &job.relay {
         s.files(&route.to)?.allow_write()?;
     }
-    let flow = Flow {
-        rate: options.rate.min(1048576),
-        ticket,
+    let peer = job
+        .relay
+        .as_ref()
+        .map(|route| s.files(&route.to))
+        .transpose()?;
+    let _peer_reservation = peer
+        .as_ref()
+        .map(|peer| peer.reserve(&attempt, cancel.clone()))
+        .transpose()?;
+    let mut participants = vec![id.connection_id.clone()];
+    let (destination, direction) = if let Some(route) = &job.relay {
+        let target = peer.as_ref().ok_or_else(|| "peerClosed".to_owned())?;
+        participants.push(route.to.connection_id.clone());
+        (
+            Destination::remote(
+                target.profile.get().ok_or_else(|| "closed".to_owned())?,
+                &route.dest,
+                job.dir,
+            ),
+            Direction::Relay,
+        )
+    } else if job.upload {
+        (
+            Destination::remote(
+                files.profile.get().ok_or_else(|| "closed".to_owned())?,
+                &job.remote,
+                job.dir,
+            ),
+            Direction::Upload,
+        )
+    } else {
+        (
+            Destination::local(&job.local, job.dir).await?,
+            Direction::Download,
+        )
     };
-    let cancel = files.reserve(attempt)?;
-    let _reservation = Reservation(&files);
+    let flow = Flow {
+        rate: if options.rate == 0 {
+            db.transfers.preferences().task_rate
+        } else {
+            options.rate.min(1048576)
+        },
+        ticket,
+        scheduler: Arc::clone(&db.transfers),
+        direction,
+    };
     if job.upload || job.relay.is_some() {
         crate::audit::record(
             &db,
@@ -648,31 +812,62 @@ pub async fn transfer(
         )
         .await;
     }
-    let result = async {
-        let _permit = tokio::select! {
-            _=cancel.cancelled()=>return Err("cancel".into()),
-            slot=SLOTS.acquire()=>slot.map_err(|_|"closed")?,
+    let result = {
+        let operation = async {
+            let _permit = db
+                .transfers
+                .acquire(participants, destination, &cancel)
+                .await?;
+            let _ = progress.send(Progress {
+                done: job.resume.as_ref().map_or(0, |point| point.bytes),
+                total: job.size.unwrap_or(0),
+                started: true,
+            });
+            let cli = tokio::select! {
+                _=cancel.cancelled()=>return Err("cancel".into()),
+                c=timeout(Duration::from_secs(20),files.transfer_channel())=>c.map_err(|_|"timeout")??,
+            };
+            let result = if job.relay.is_some() {
+                let route = job.relay.as_ref().ok_or("stale")?;
+                let peer = s.files(&route.to)?;
+                if crate::file_state::scope(&files, &db).await? != route.from_scope
+                    || crate::file_state::scope(&peer, &db).await? != route.to_scope
+                {
+                    return Err("stale".into());
+                }
+                relay::send(&s, &id, &cli, &job, &progress, (&cancel, &flow), &mut issue).await
+            } else {
+                copy(&cli, job, progress, cancel.clone(), &mut issue, &flow).await
+            };
+            files.return_transfer_channel(cli, result.is_ok()).await;
+            db.transfers.feedback(&id.connection_id, &result);
+            result
         };
-        let cli = tokio::select! {
-            _=cancel.cancelled()=>return Err("cancel".into()),
-            c=timeout(Duration::from_secs(20),files.connect())=>c.map_err(|_|"timeout")??,
-        };
-        let result = if job.relay.is_some() {
-            let route = job.relay.as_ref().ok_or("stale")?;
-            let peer = s.files(&route.to)?;
-            if crate::file_state::scope(&files, &db).await? != route.from_scope
-                || crate::file_state::scope(&peer, &db).await? != route.to_scope
-            {
-                return Err("stale".into());
+        tokio::pin!(operation);
+        if let Some(peer) = &peer {
+            tokio::select! {
+                biased;
+                _=peer.stop.cancelled()=>{cancel.cancel();let _=operation.await;Err("peerClosed".into())},
+                result=&mut operation=>result,
             }
-            relay::send(&s, &id, &cli, &job, &progress, (&cancel, &flow), &mut issue).await
         } else {
-            copy(&cli, job, progress, cancel, &mut issue, &flow).await
-        };
-        let _ = timeout(Duration::from_secs(2), cli.close()).await;
-        result
-    }
-    .await;
+            operation.await
+        }
+    };
+    // A session closing cancels all child tokens before the SSH offline event.
+    // Keep that distinct from the user explicitly cancelling one file.
+    let result = match result {
+        Err(code)
+            if files.stop.is_cancelled()
+                && matches!(
+                    code.as_str(),
+                    "cancel" | "sftp" | "transfer" | "timeout" | "stalled"
+                ) =>
+        {
+            Err("closed".into())
+        }
+        other => other,
+    };
     if let Some(ticket) = &flow.ticket {
         if result.is_ok()
             || matches!(
@@ -699,10 +894,15 @@ pub async fn transfer(
 }
 #[tauri::command]
 pub fn cancel_transfer(s: State<'_, Sessions>, id: Id, attempt: String) -> Result {
-    if let Some((key, token)) = s.files(&id)?.active.lock().map_err(|_| "busy")?.as_ref() {
-        if key == &attempt {
-            token.cancel()
+    let files = s.files(&id)?;
+    let mut active = files.active.lock().map_err(|_| "busy")?;
+    if let Some(token) = active.tasks.get(&attempt) {
+        token.cancel();
+    } else if !attempt.is_empty() && attempt.len() <= 128 {
+        if active.cancelled.len() >= 128 {
+            active.cancelled.pop_front();
         }
+        active.cancelled.push_back(attempt);
     }
     Ok(())
 }

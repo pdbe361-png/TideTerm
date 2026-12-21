@@ -84,3 +84,18 @@ it('T148 describes partial flags, explicit values and positional operands', () =
   ])
     expect(parameterHelp(command)).toBeUndefined()
 })
+
+it('T246 chmod offers modes and flags at the correct operand, including sudo', () => {
+  expect(suggest('chmo').some((row) => row.text === 'chmod ')).toBe(true)
+  expect(optionsFor('chmod ').map((row) => row.text)).toContain('chmod 755 ')
+  expect(optionsFor('sudo chmod -R 6').map((row) => row.text)).toEqual([
+    'sudo chmod -R 644 ',
+    'sudo chmod -R 600 ',
+    'sudo chmod -R 640 ',
+    'sudo chmod -R 664 ',
+  ])
+  expect(optionsFor('chmod -R --r')).toHaveLength(0)
+  expect(optionsFor('chmod 644 ')).toHaveLength(0)
+  expect(parameterHelp('chmod -R ')?.label).toBe('<权限>')
+  expect(parameterHelp('chmod -c 644 ')?.label).toBe('<文件或目录>')
+})

@@ -1,18 +1,42 @@
 <script setup lang="ts">
 import { uiText, uiMessage } from '../i18n'
 import { displayTabName } from '../sessions/navigation'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, reactive, ref, toRaw } from 'vue'
 import { X } from 'lucide-vue-next'
 import type { Tab } from '../sessions/store'
 import { tabAddress } from '../sessions/navigation'
-import { transferLimit, type Transfers, type Transfer } from './queue'
+import {
+  transferPreferences,
+  loadTransferPreferences,
+  saveTransferPreferences,
+  currentSpeed,
+  remainingSeconds,
+  formatEta,
+  isActiveTransfer,
+  type Transfers,
+  type Transfer,
+} from './queue'
 import { fmt } from './browser'
 const props = defineProps<{ tabs: Tab[]; queueFor: (t: Tab) => Transfers | undefined }>()
 const emit = defineEmits<{ close: []; locate: [tab: Tab] }>()
-const box = ref<HTMLDialogElement>(),
-  rate = ref(transferLimit.value)
+const box = ref<HTMLDialogElement>()
+const draft = ref({ ...transferPreferences.value })
+const saving = ref(false)
+const settingsReady = ref(false)
+const settingsMessage = ref('')
+const now = ref(Date.now())
+const visible = reactive<Record<string, number>>({})
+const fields = [
+  { key: 'perSession', label: '每会话并发', min: 1, max: 8, rate: false },
+  { key: 'window', label: '窗口总并发', min: 1, max: 16, rate: false },
+  { key: 'taskRate', label: '单任务限速', min: 0, max: 1048576, rate: true },
+  { key: 'totalRate', label: '总量限速', min: 0, max: 1048576, rate: true },
+  { key: 'uploadRate', label: '上传限速', min: 0, max: 1048576, rate: true },
+  { key: 'downloadRate', label: '下载限速', min: 0, max: 1048576, rate: true },
+] as const
 const labels = {
   waiting: '等待中',
+  queued: '等待名额',
   paused: '已暂停',
   running: '传输中',
   done: '已完成',
@@ -21,30 +45,74 @@ const labels = {
   conflict: '待确认',
 }
 const filter = ref('all')
+const rateText = (rate: number) => fmt(Math.floor(rate)) + '/s'
 function batches(rows: Transfer[]) {
+  // Summaries sample once a second. Individual visible rows still update as
+  // progress arrives without rescanning every finished item per packet.
+  void now.value
   const groups = new Map<string, Transfer[]>()
   for (const t of rows) {
-    const id = t.job.batch?.group ?? t.key
+    const raw = toRaw(t)
+    const id = raw.job.batch?.group ?? raw.key
     if (!groups.has(id)) groups.set(id, [])
     groups.get(id)!.push(t)
   }
-  return [...groups].map(([id, items]) => ({
-    id,
-    items,
-    failed: items.filter((t) => t.status === 'failed').length,
-    done: items.filter((t) => t.status === 'done').length,
-  }))
+  return [...groups]
+    .map(([id, items]) => {
+      const data = items.map((row) => toRaw(row))
+      const matches = items.filter(
+        (r) =>
+          filter.value === 'all' ||
+          filter.value === toRaw(r).status ||
+          (filter.value === 'relay' && toRaw(r).job.relay),
+      )
+      const page = matches.slice(0, visible[id] || 100)
+      const keys = new Set(page.map((row) => row.key))
+      return {
+        id,
+        items,
+        matches,
+        page: [
+          ...page,
+          ...matches.filter((row) => !keys.has(row.key) && isActiveTransfer(toRaw(row))),
+        ],
+        failed: data.filter((t) => t.status === 'failed').length,
+        done: data.filter((t) => t.status === 'done').length,
+        active: data.some(isActiveTransfer),
+        waiting: data.some((t) => t.status === 'waiting'),
+        paused: data.some((t) => t.status === 'paused'),
+        cancelable: data.some((t) =>
+          ['waiting', 'queued', 'running', 'paused', 'conflict'].includes(t.status),
+        ),
+        bytes: data.reduce((sum, t) => sum + t.done, 0),
+        size: data.reduce((sum, t) => sum + t.total, 0),
+      }
+    })
+    .filter((batch) => batch.matches.length)
 }
 const all = computed(() => props.tabs.flatMap((t) => t.fileQueue?.rows ?? []))
 const totals = computed(() => {
-  const rows = all.value
+  void now.value
+  const rows = all.value.map((row) => toRaw(row))
   return {
     batches: new Set(rows.map((t) => t.job.batch?.group ?? t.key)).size,
     relay: new Set(rows.filter((t) => t.job.relay).map((t) => t.job.batch?.group ?? t.key)).size,
     waiting: rows.filter((t) => t.status === 'waiting').length,
+    queued: rows.filter((t) => t.status === 'queued').length,
     active: rows.filter((t) => t.status === 'running').length,
     issues: rows.filter((t) => ['failed', 'conflict'].includes(t.status)).length,
   }
+})
+const speeds = computed(() => {
+  let upload = 0,
+    download = 0
+  for (const tab of props.tabs)
+    for (const row of props.queueFor(tab)?.active ?? []) {
+      const rate = currentSpeed(row, now.value)
+      if (row.job.upload || row.job.relay) upload += rate
+      if (!row.job.upload || row.job.relay) download += rate
+    }
+  return { upload, download, total: upload + download }
 })
 const groups = computed(() =>
   props.tabs
@@ -52,20 +120,41 @@ const groups = computed(() =>
     .map((t) => ({
       tab: t,
       q: props.queueFor(t),
-      items: t.fileQueue!.rows.filter(
-        (r) =>
-          filter.value === 'all' ||
-          filter.value === r.status ||
-          (filter.value === 'relay' && r.job.relay),
-      ),
+      items: t.fileQueue!.rows,
     }))
-    .filter((g) => g.items.length)
-    .map((g) => ({ ...g, batches: batches(g.items) })),
+    .map((g) => ({ ...g, batches: batches(g.items) }))
+    .filter((g) => g.batches.length),
 )
-onMounted(() => box.value?.showModal())
-function apply() {
-  if (Number.isInteger(rate.value) && rate.value >= 0 && rate.value <= 1048576)
-    transferLimit.value = rate.value
+let ticker: ReturnType<typeof setInterval> | undefined
+onMounted(async () => {
+  box.value?.showModal()
+  ticker = setInterval(() => {
+    now.value = Date.now()
+  }, 1000)
+  await loadTransferPreferences()
+  draft.value = { ...transferPreferences.value }
+  settingsReady.value = true
+})
+onBeforeUnmount(() => clearInterval(ticker))
+async function apply() {
+  if (
+    saving.value ||
+    fields.some(
+      ({ key, min, max }) =>
+        !Number.isInteger(draft.value[key]) || draft.value[key] < min || draft.value[key] > max,
+    )
+  )
+    return
+  saving.value = true
+  settingsMessage.value = ''
+  try {
+    await saveTransferPreferences({ ...draft.value })
+    settingsMessage.value = '传输设置已保存'
+  } catch {
+    settingsMessage.value = '无法保存传输设置'
+  } finally {
+    saving.value = false
+  }
 }
 </script>
 <template>
@@ -82,29 +171,48 @@ function apply() {
       </button>
     </header>
     <form @submit.prevent="apply">
-      <label>
-        {{ uiText('单任务限速') }}
+      <label v-for="field in fields" :key="field.key">
+        {{ uiText(field.label) }}
         <input
-          :aria-label="uiText('单任务限速')"
+          :aria-label="uiText(field.label)"
           type="number"
           required
-          min="0"
-          max="1048576"
+          :disabled="!settingsReady || saving"
+          :min="field.min"
+          :max="field.max"
           step="1"
-          v-model.number="rate"
+          v-model.number="draft[field.key]"
         />
-        KiB/s
+        <span v-if="field.rate">KiB/s</span>
       </label>
-      <button class="ghost">{{ uiText('应用限速') }}</button>
-      <span class="target">{{ transferLimit ? transferLimit + ' KiB/s' : uiText('不限速') }}</span>
+      <label class="transfer-option">
+        <input type="checkbox" v-model="draft.adaptive" />
+        {{ uiText('根据传输反馈自动调整并发') }}
+      </label>
+      <label class="transfer-option">
+        <input type="checkbox" v-model="draft.autoResume" />
+        {{ uiText('重连后自动恢复中断队列') }}
+      </label>
+      <button class="primary" :disabled="!settingsReady || saving" :title="uiText('保存传输设置')">
+        {{ uiText('应用限速') }}
+      </button>
+      <span role="status" v-if="settingsMessage">{{ uiText(settingsMessage) }}</span>
+      <span class="target">
+        {{
+          transferPreferences.taskRate ? transferPreferences.taskRate + ' KiB/s' : uiText('不限速')
+        }}
+      </span>
     </form>
     <p class="muted">
-      {{ uiText('0 表示不限速。对下一次开始或续传的任务生效，关闭窗口后重置。') }}
+      {{
+        uiText('0 表示不限速。配置会记住，调整并发不会终止正在运行的任务；单任务限速对新任务生效。')
+      }}
     </p>
     <div class="overview">
       <b>{{ totals.batches }} {{ uiText('批 · 跨机') }} {{ totals.relay }} {{ uiText('批') }}</b>
       <span>
-        {{ uiText('传输中') }} {{ totals.active }} {{ uiText('· 等待') }} {{ totals.waiting }}
+        {{ uiText('传输中') }} {{ totals.active }} / {{ transferPreferences.window }} ·
+        {{ uiText('等待名额') }} {{ totals.queued }} {{ uiText('· 等待') }} {{ totals.waiting }}
         {{ uiText('· 异常') }} {{ totals.issues }}
       </span>
       <select :aria-label="uiText('筛选传输')" v-model="filter" class="p-1 rounded bg-slate-900">
@@ -112,6 +220,20 @@ function apply() {
         <option value="relay">{{ uiText('仅跨服务器') }}</option>
         <option v-for="(name, key) of labels" :key="key" :value="key">{{ uiMessage(name) }}</option>
       </select>
+    </div>
+    <div class="speed-overview" aria-live="off">
+      <span>
+        {{ uiText('总速度') }}
+        <b>{{ rateText(speeds.total) }}</b>
+      </span>
+      <span>
+        {{ uiText('上传') }}
+        <b>{{ rateText(speeds.upload) }}</b>
+      </span>
+      <span>
+        {{ uiText('下载') }}
+        <b>{{ rateText(speeds.download) }}</b>
+      </span>
     </div>
     <p v-if="all.length && !groups.length" class="empty">
       {{ uiText('没有符合筛选条件的任务。') }}
@@ -159,17 +281,26 @@ function apply() {
             {{ batch.id.slice(0, 6) }}
           </b>
           <span>
-            {{ filter === 'all' ? '' : uiText('筛选后 ') }}{{ uiText('完成') }} {{ batch.done }} /
-            {{ batch.items.length }}
+            {{ uiText('完成') }} {{ batch.done }} / {{ batch.items.length }} ·
+            {{ fmt(batch.bytes) }} / {{ fmt(batch.size) }}
           </span>
+          <button v-if="q && (batch.active || batch.waiting)" @click="q.pauseBatch(batch.id)">
+            {{ uiText('暂停本批') }}
+          </button>
+          <button v-if="q && batch.paused" @click="q.resumeBatch(batch.id)">
+            {{ uiText('继续本批') }}
+          </button>
+          <button v-if="q && batch.cancelable" @click="q.cancelBatch(batch.id)">
+            {{ uiText('取消本批') }}
+          </button>
           <button
-            v-if="q && batch.failed > 1 && batch.items[0].job.batch"
+            v-if="q && batch.failed && batch.items[0].job.batch"
             @click="q.retryBatch(batch.id)"
           >
             {{ uiText('重试本批失败项') }}
           </button>
         </div>
-        <article v-for="t in batch.items" :key="t.key" :data-state="t.status">
+        <article v-for="t in batch.page" :key="t.key" :data-state="t.status">
           <div class="flex-1 min-w-0">
             <p>
               {{ t.job.relay || !t.job.upload ? t.job.remote : t.job.local }} →
@@ -184,21 +315,34 @@ function apply() {
             <small>
               {{ uiMessage(labels[t.status]) }} · {{ fmt(t.done) }} / {{ fmt(t.total) }}
               {{ t.limit ? uiText(' · 上限 ') + t.limit + ' KiB/s' : '' }}
-              {{ ['failed', 'cancelled'].includes(t.status) ? uiMessage(t.error) : '' }}
+              {{ ['failed', 'cancelled', 'paused'].includes(t.status) ? uiMessage(t.error) : '' }}
+              <template v-if="t.status === 'running'">
+                · {{ rateText(currentSpeed(t, now)) }} · {{ uiText('平均') }}
+                {{ rateText(t.average || 0) }}
+                <template v-if="remainingSeconds(t, now) !== undefined">
+                  · {{ uiText('剩余') }} {{ formatEta(remainingSeconds(t, now)!) }}
+                </template>
+              </template>
             </small>
             <progress v-if="t.status === 'running'" :value="t.done" :max="t.total || 1" />
           </div>
           <template v-if="q">
-            <button v-if="t.status === 'running' && !t.job.dir" @click="q.cancel(t, true)">
+            <button v-if="isActiveTransfer(t) && !t.job.dir" @click="q.cancel(t, true)">
               {{ uiText('暂停') }}
             </button>
             <button
-              v-if="t.checkpoint && ['failed', 'cancelled', 'paused'].includes(t.status)"
-              @click="q.retry(t, true)"
+              v-if="
+                (t.checkpoint || t.recovery || t.status === 'paused') &&
+                ['failed', 'cancelled', 'paused'].includes(t.status)
+              "
+              @click="q.retry(t, !!(t.checkpoint || t.recovery))"
             >
               {{ uiText('继续') }}
             </button>
-            <button v-if="['running', 'waiting', 'paused'].includes(t.status)" @click="q.cancel(t)">
+            <button
+              v-if="['running', 'queued', 'waiting', 'paused'].includes(t.status)"
+              @click="q.cancel(t)"
+            >
               {{ uiText('取消任务') }}
             </button>
             <button
@@ -213,6 +357,14 @@ function apply() {
             </button>
           </template>
         </article>
+        <button
+          v-if="batch.matches.length > (visible[batch.id] || 100)"
+          class="more"
+          @click="visible[batch.id] = (visible[batch.id] || 100) + 100"
+        >
+          {{ uiText('显示更多任务') }} ·
+          {{ Math.min(visible[batch.id] || 100, batch.matches.length) }}/{{ batch.matches.length }}
+        </button>
       </div>
     </section>
   </dialog>
@@ -231,6 +383,7 @@ function apply() {
   margin: 0;
   padding: 9px 14px;
   background: var(--sub);
+  flex-wrap: wrap;
 }
 .overview {
   flex-wrap: wrap;
@@ -246,7 +399,7 @@ function apply() {
   margin-left: auto;
 }
 .center.panel {
-  width: 740px;
+  width: min(900px, 92vw);
 }
 header,
 form,
@@ -269,7 +422,28 @@ b {
   align-items: center;
 }
 .center input[type='number'] {
-  width: 105px;
+  width: 82px;
+}
+.transfer-option {
+  flex-basis: 46%;
+}
+.transfer-option input {
+  accent-color: var(--mint);
+  width: 14px;
+}
+.speed-overview {
+  display: flex;
+  gap: 24px;
+  padding: 9px 0 0;
+  font-size: 12px;
+  color: var(--soft);
+}
+.speed-overview b {
+  color: var(--mint);
+  margin-left: 4px;
+}
+.more {
+  padding: 8px 14px;
 }
 form span.target {
   margin: 0;
