@@ -1978,6 +1978,7 @@ watch(isLocked, (locked) => {
     paste.value = undefined
     draftPrompt.value = undefined
     showExternalEdits.value = false
+    healthOpen.value = false
     closeRequest.value = undefined
     pendingMaintenance.value = undefined
     sessionMenu.value = undefined
@@ -2068,7 +2069,7 @@ void Promise.all([
             TideTerm
           </span>
           <span class="brand-release">
-            <small class="brand-version">1.1.8</small>
+            <small class="brand-version">1.1.9</small>
             <button
               v-if="releaseAvailable"
               class="brand-update"

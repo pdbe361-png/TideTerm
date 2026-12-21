@@ -16,7 +16,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::time::{sleep, timeout};
@@ -24,6 +24,7 @@ use tokio_util::sync::CancellationToken;
 
 const MAX_EDITS: usize = 16;
 const POLL: Duration = Duration::from_millis(650);
+const FULL_SCAN_INTERVAL: Duration = Duration::from_secs(10);
 static UPLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 #[derive(Clone, Serialize, PartialEq, Eq)]
@@ -45,10 +46,37 @@ struct LocalState {
     files: Arc<Files>,
     lease: Option<File>,
     stamp: String,
+    signature: Option<LocalSignature>,
+    scanned_at: Instant,
+    dirty: bool,
     observed: Option<String>,
     blocked: Option<String>,
     saved_at: Option<u64>,
     copy_removed: bool,
+}
+
+#[derive(PartialEq, Eq)]
+struct LocalSignature {
+    len: u64,
+    modified: SystemTime,
+    created: Option<SystemTime>,
+}
+
+async fn local_signature(path: &Path) -> Option<LocalSignature> {
+    let folder = tokio::fs::symlink_metadata(path.parent()?).await.ok()?;
+    let file = tokio::fs::symlink_metadata(path).await.ok()?;
+    if !folder.is_dir()
+        || crate::browse::linked(&folder)
+        || !file.is_file()
+        || crate::browse::linked(&file)
+    {
+        return None;
+    }
+    Some(LocalSignature {
+        len: file.len(),
+        modified: file.modified().ok()?,
+        created: file.created().ok(),
+    })
 }
 
 struct Edit {
@@ -296,6 +324,9 @@ pub async fn external_edit_open(
             files,
             lease: Some(lease),
             stamp: baseline,
+            signature: None,
+            scanned_at: Instant::now(),
+            dirty,
             observed: None,
             blocked: conflict.then(|| "changed".into()),
             saved_at: None,
@@ -395,22 +426,44 @@ async fn watch(app: AppHandle, db: Storage, edit: Arc<Edit>) {
         if local.lease.is_none() {
             return;
         }
-        let text = match drafts::read_local(&edit.local()).await {
-            Ok(text) => text,
-            Err(reason) => {
-                local.observed = None;
-                edit.publish(&app, "localError", true, Some(reason), local.saved_at);
-                continue;
-            }
+        let offline = local.files.stop.is_cancelled();
+        let locked = unlocked(&app).is_err();
+        let retry = edit.retry.load(Ordering::Relaxed);
+        let needs_upload_snapshot =
+            !offline && !locked && (retry || local.dirty && local.blocked.is_none());
+        let signature = local_signature(&edit.local()).await;
+        // Idle files only need metadata polling. Full periodic reads also
+        // catch edits that preserve file size and modification time.
+        let scanned = if !needs_upload_snapshot
+            && signature.is_some()
+            && signature == local.signature
+            && local.scanned_at.elapsed() < FULL_SCAN_INTERVAL
+        {
+            None
+        } else {
+            let text = match drafts::read_local(&edit.local()).await {
+                Ok(text) => text,
+                Err(reason) => {
+                    local.signature = None;
+                    local.dirty = true;
+                    local.observed = None;
+                    edit.publish(&app, "localError", true, Some(reason), local.saved_at);
+                    continue;
+                }
+            };
+            let hash = format!("{:x}:", Sha256::digest(text.as_bytes()));
+            local.dirty = !local.stamp.starts_with(&hash);
+            local.signature = signature;
+            local.scanned_at = Instant::now();
+            Some((text, hash))
         };
-        let hash = format!("{:x}:", Sha256::digest(text.as_bytes()));
-        let dirty = !local.stamp.starts_with(&hash);
-        if local.files.stop.is_cancelled() {
+        let dirty = local.dirty;
+        if offline {
             local.observed = None;
             edit.publish(&app, "offline", dirty, None, local.saved_at);
             continue;
         }
-        if unlocked(&app).is_err() {
+        if locked {
             local.observed = None;
             edit.publish(&app, "locked", dirty, None, local.saved_at);
             continue;
@@ -453,6 +506,9 @@ async fn watch(app: AppHandle, db: Storage, edit: Arc<Edit>) {
             );
             continue;
         }
+        let Some((text, hash)) = scanned else {
+            continue;
+        };
         // Editors may truncate, replace or briefly remove a file during a save.
         // Wait for two matching snapshots before modifying the server.
         if local.observed.as_deref() != Some(hash.as_str()) {
@@ -464,6 +520,8 @@ async fn watch(app: AppHandle, db: Storage, edit: Arc<Edit>) {
         match upload(&app, &db, &edit, &local.files, &local.stamp, text).await {
             Ok(doc) => {
                 local.stamp = doc.stamp;
+                local.signature = None;
+                local.dirty = false;
                 local.observed = None;
                 local.saved_at = Some(now_ms());
                 if drafts::mark_synced(&db, &edit.key, &edit.dir, &edit.name, &local.stamp)
@@ -545,6 +603,8 @@ pub async fn external_edit_rebind(
     let conflict = local.stamp != doc.stamp;
     local.files = files;
     local.target = id.clone();
+    local.signature = None;
+    local.dirty = dirty;
     local.observed = None;
     local.blocked = if conflict {
         Some("changed".into())
@@ -642,6 +702,8 @@ pub async fn external_edit_accept(
     match result {
         Ok(doc) => {
             local.stamp = doc.stamp;
+            local.signature = None;
+            local.dirty = false;
             local.observed = None;
             local.saved_at = Some(now_ms());
             local.blocked = None;

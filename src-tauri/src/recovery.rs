@@ -150,7 +150,12 @@ impl Ticket {
         Ok(())
     }
     pub async fn forget(&self) {
-        let _ = remove(&self.db, &self.scope, &self.key).await;
+        let _ = crate::transfer_completion::CompletedTransfers::forget(
+            &self.db,
+            &self.scope,
+            &self.key,
+        )
+        .await;
     }
 }
 async fn remove(db: &Storage, scope: &str, key: &str) -> Result {

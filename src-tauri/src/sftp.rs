@@ -180,6 +180,9 @@ impl Files {
             let _ = timeout(Duration::from_secs(2), cli.close()).await;
         }
     }
+    pub fn idle_transfer_channels(&self) -> usize {
+        self.pool.lock().map_or(0, |pool| pool.idle.len())
+    }
     fn reserve(&self, attempt: &str, token: CancellationToken) -> Result<Reservation<'_>> {
         let mut slot = self.active.lock().map_err(|_| "busy")?;
         if self.stop.is_cancelled() {
@@ -436,6 +439,7 @@ async fn pump(
             timeout(deadline, dst.write_all(&buf[..n]))
                 .await
                 .map_err(|_| std::io::ErrorKind::TimedOut)??;
+            flow.scheduler.record_bytes(flow.direction, n);
             digest.update(&buf[..n]);
             done += n as u64;
             if let Some(ticket) = &flow.ticket {

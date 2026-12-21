@@ -2,7 +2,10 @@ use crate::{session::Result, storage::Storage};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 use tokio::{sync::Notify, time::Instant};
@@ -207,6 +210,7 @@ struct State {
     sequence: u64,
     waiting: VecDeque<Task>,
     active: HashMap<u64, Task>,
+    peak: usize,
     last: Option<String>,
     adaptation: HashMap<String, Adaptation>,
     bandwidth: Bandwidth,
@@ -272,6 +276,10 @@ pub struct Snapshot {
     pub waiting: usize,
     pub window: usize,
     pub per_session: usize,
+    pub peak: usize,
+    pub uploaded: u64,
+    pub downloaded: u64,
+    pub idle_channels: usize,
     pub sessions: Vec<SessionLoad>,
 }
 
@@ -285,6 +293,8 @@ pub struct SessionLoad {
 
 pub struct Scheduler {
     state: Mutex<State>,
+    uploaded: AtomicU64,
+    downloaded: AtomicU64,
     changed: Notify,
     config_update: tokio::sync::Mutex<()>,
 }
@@ -297,10 +307,13 @@ impl Scheduler {
                 sequence: 0,
                 waiting: VecDeque::new(),
                 active: HashMap::new(),
+                peak: 0,
                 last: None,
                 adaptation: HashMap::new(),
                 bandwidth: Bandwidth::new(),
             }),
+            uploaded: AtomicU64::new(0),
+            downloaded: AtomicU64::new(0),
             changed: Notify::new(),
             config_update: tokio::sync::Mutex::new(()),
         }
@@ -371,6 +384,7 @@ impl Scheduler {
                         let task = state.waiting.remove(index).ok_or("busy")?;
                         state.last = task.sessions.first().cloned();
                         state.active.insert(number, task);
+                        state.peak = state.peak.max(state.active.len());
                         pending.granted = true;
                         self.changed.notify_waiters();
                         return Ok(Lease {
@@ -468,6 +482,10 @@ impl Scheduler {
             waiting: state.waiting.len(),
             window: state.preferences.window,
             per_session: state.preferences.per_session,
+            peak: state.peak,
+            uploaded: self.uploaded.load(Ordering::Relaxed),
+            downloaded: self.downloaded.load(Ordering::Relaxed),
+            idle_channels: 0,
             sessions: sessions
                 .into_iter()
                 .map(|(connection, (active, waiting))| SessionLoad {
@@ -477,6 +495,15 @@ impl Scheduler {
                     waiting,
                 })
                 .collect(),
+        }
+    }
+
+    pub fn record_bytes(&self, direction: Direction, bytes: usize) {
+        if matches!(direction, Direction::Upload | Direction::Relay) {
+            self.uploaded.fetch_add(bytes as u64, Ordering::Relaxed);
+        }
+        if matches!(direction, Direction::Download | Direction::Relay) {
+            self.downloaded.fetch_add(bytes as u64, Ordering::Relaxed);
         }
     }
 }
@@ -532,8 +559,13 @@ pub async fn save_transfer_preferences(
 }
 
 #[tauri::command]
-pub fn transfer_load(db: tauri::State<'_, Storage>) -> Snapshot {
-    db.transfers.snapshot()
+pub fn transfer_load(
+    db: tauri::State<'_, Storage>,
+    sessions: tauri::State<'_, crate::session::Sessions>,
+) -> Snapshot {
+    let mut load = db.transfers.snapshot();
+    load.idle_channels = sessions.idle_transfer_channels();
+    load
 }
 
 #[cfg(test)]

@@ -48,6 +48,7 @@ mod snippets;
 mod ssh;
 mod storage;
 mod sync;
+mod transfer_completion;
 mod transfer_control;
 mod tunnel;
 mod window;

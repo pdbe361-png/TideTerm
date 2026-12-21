@@ -329,6 +329,12 @@ function selectItem(item: Entry, event?: MouseEvent | KeyboardEvent, toggle = fa
     anchor.value = item.name
   }
 }
+function checkItem(item: Entry, event: MouseEvent) {
+  selectItem(item, event, true)
+  // A Shift range may keep the clicked item selected after native activation.
+  const input = event.currentTarget as HTMLInputElement
+  input.checked = checked.value.has(item.name)
+}
 function activate(item: Entry) {
   if (!props.active || state.busy || item.special) return
   selectItem(item)
@@ -810,7 +816,7 @@ function selectAction(id: string) {
             type="checkbox"
             :aria-label="uiAction('选择', side) + ' ' + item.name"
             :checked="checked.has(item.name)"
-            @click.stop.prevent="selectItem(item, $event, true)"
+            @click.stop="checkItem(item, $event)"
             :disabled="item.special || state.busy"
           />
           <button

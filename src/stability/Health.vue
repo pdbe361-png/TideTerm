@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { uiText, uiMessage } from '../i18n'
 import { displayTabName } from '../sessions/navigation'
-import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import type { TimingReport } from './inputTiming'
 import StoragePanel from './StoragePanel.vue'
@@ -10,6 +10,7 @@ import { fmt } from '../files/browser'
 import type { Lag } from './lag'
 import { terminalViewportStats } from './terminalViewport'
 import { journalCacheStats } from '../terminal/journal'
+import { isLocked } from './security'
 import '../files/file-tools.css'
 type Queues = {
   response?: TimingReport
@@ -37,6 +38,17 @@ type Resource = {
   webview_sampled: number
   webview_available: boolean
 }
+type TransferLoad = {
+  active: number
+  waiting: number
+  window: number
+  perSession: number
+  peak: number
+  idleChannels: number
+  uploaded: number
+  downloaded: number
+  sessions: { connection: string; active: number; waiting: number; limit: number }[]
+}
 const props = defineProps<{
   active?: Tab
   tabs: Tab[]
@@ -55,8 +67,27 @@ const box = ref<HTMLDialogElement>(),
   err = ref('')
 const terminalStats = ref(terminalViewportStats())
 const historyStats = ref(journalCacheStats())
+const transfers = ref<TransferLoad>()
+const rates = ref({ upload: 0, download: 0 })
+const tabLimit = ref(100)
+const visibleTabs = computed(() => props.tabs.slice(0, tabLimit.value))
+const tabLoads = shallowRef(new Map<string, Queues>())
+const transferSessions = computed(
+  () => new Map((transfers.value?.sessions ?? []).map((entry) => [entry.connection, entry])),
+)
+const fileWaiting = computed(() =>
+  props.tabs.reduce((sum, tab) => {
+    const queue = tab.fileQueue
+    return (
+      sum +
+      (queue?.counts?.waiting ?? queue?.rows.filter((row) => row.status === 'waiting').length ?? 0)
+    )
+  }, 0),
+)
+let previousTransfer: { uploaded: number; downloaded: number; at: number } | undefined
 let timer: ReturnType<typeof setInterval> | undefined,
-  polling = false
+  polling = false,
+  disposed = false
 const timing = ref<TimingReport>()
 const maxDelay = computed(() =>
   Math.max(
@@ -71,11 +102,34 @@ const measures = [
   ['paint', '等待绘制'],
 ] as const
 async function sample() {
-  if (polling) return
+  if (polling || disposed || isLocked.value || document.hidden) return
   polling = true
   try {
+    const [resources, load] = await Promise.all([
+      invoke<Resource>('resources'),
+      invoke<TransferLoad>('transfer_load').catch(() => undefined),
+    ])
+    if (disposed || isLocked.value || document.hidden) return
     timing.value = props.active ? props.read(props.active.tabId)?.response : undefined
-    state.value = await invoke<Resource>('resources')
+    state.value = resources
+    tabLoads.value = new Map(
+      visibleTabs.value.flatMap((tab) => {
+        const load = props.read(tab.tabId)
+        return load ? [[tab.tabId, load] as const] : []
+      }),
+    )
+    transfers.value = load
+    if (load) {
+      const at = Date.now()
+      if (previousTransfer && at > previousTransfer.at) {
+        const elapsed = (at - previousTransfer.at) / 1000
+        rates.value = {
+          upload: Math.max(0, (load.uploaded - previousTransfer.uploaded) / elapsed),
+          download: Math.max(0, (load.downloaded - previousTransfer.downloaded) / elapsed),
+        }
+      }
+      previousTransfer = { uploaded: load.uploaded, downloaded: load.downloaded, at }
+    }
     terminalStats.value = terminalViewportStats()
     historyStats.value = journalCacheStats()
     err.value = ''
@@ -85,12 +139,19 @@ async function sample() {
     polling = false
   }
 }
+function moreTabs() {
+  tabLimit.value += 100
+  void sample()
+}
 onMounted(() => {
   box.value?.showModal()
   void sample()
   timer = setInterval(sample, 1000)
 })
-onBeforeUnmount(() => clearInterval(timer))
+onBeforeUnmount(() => {
+  disposed = true
+  clearInterval(timer)
+})
 </script>
 <template>
   <dialog
@@ -171,15 +232,25 @@ onBeforeUnmount(() => clearInterval(timer))
       </div>
       <div>
         {{ uiText('文件排队') }}
-        <b>
-          {{
-            tabs.reduce(
-              (v, t) => v + (t.fileQueue?.rows.filter((r) => r.status === 'waiting').length || 0),
-              0,
-            )
-          }}
-          {{ uiText('项') }}
-        </b>
+        <b>{{ fileWaiting }} {{ uiText('项') }}</b>
+      </div>
+    </section>
+    <section v-if="transfers" class="stats transfer-stats" :aria-label="uiText('文件传输负载')">
+      <div data-transfer="active">
+        {{ uiText('活动传输 / 窗口名额') }}
+        <b>{{ transfers.active }} / {{ transfers.window }}</b>
+      </div>
+      <div data-transfer="waiting">
+        {{ uiText('等待名额 / 尚未提交') }}
+        <b>{{ transfers.waiting }} / {{ fileWaiting }}</b>
+      </div>
+      <div data-transfer="peak">
+        {{ uiText('传输峰值 / 空闲通道') }}
+        <b>{{ transfers.peak }} / {{ transfers.idleChannels }}</b>
+      </div>
+      <div data-transfer="rate">
+        {{ uiText('上传 / 下载速度') }}
+        <b>{{ fmt(Math.floor(rates.upload)) }}/s · {{ fmt(Math.floor(rates.download)) }}/s</b>
       </div>
     </section>
     <section class="response" v-if="active">
@@ -338,16 +409,17 @@ onBeforeUnmount(() => clearInterval(timer))
             <th>{{ uiText('最近解析') }}</th>
             <th>{{ uiText('滚动上限') }}</th>
             <th>{{ uiText('心跳') }}</th>
+            <th>{{ uiText('传输 / 等待 / 上限') }}</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="(tab, i) in tabs" :key="tab.connectionId">
+          <tr v-for="(tab, i) in visibleTabs" :key="tab.connectionId">
             <td :title="displayTabName(tab)">{{ i + 1 }} · {{ displayTabName(tab) }}</td>
             <td>{{ tab.dormant ? uiText('离线') : tab.renderer || 'DOM' }}</td>
-            <td>{{ fmt(read(tab.tabId)?.input || 0) }}</td>
-            <td>{{ fmt(read(tab.tabId)?.queued || 0) }}</td>
-            <td>{{ read(tab.tabId)?.parse ?? 0 }} ms</td>
-            <td>{{ read(tab.tabId)?.lines ?? 0 }} {{ uiText('行') }}</td>
+            <td>{{ fmt(tabLoads.get(tab.tabId)?.input || 0) }}</td>
+            <td>{{ fmt(tabLoads.get(tab.tabId)?.queued || 0) }}</td>
+            <td>{{ tabLoads.get(tab.tabId)?.parse ?? 0 }} ms</td>
+            <td>{{ tabLoads.get(tab.tabId)?.lines ?? 0 }} {{ uiText('行') }}</td>
             <td>
               {{
                 tab.phase !== 'online'
@@ -359,9 +431,19 @@ onBeforeUnmount(() => clearInterval(timer))
                       : tab.ping + ' ms'
               }}
             </td>
+            <td>
+              {{
+                transferSessions.has(tab.connectionId)
+                  ? `${transferSessions.get(tab.connectionId)!.active} / ${transferSessions.get(tab.connectionId)!.waiting} / ${transferSessions.get(tab.connectionId)!.limit}`
+                  : '—'
+              }}
+            </td>
           </tr>
         </tbody>
       </table>
+      <button v-if="tabs.length > tabLimit" class="ghost" @click="moreTabs">
+        {{ uiText('显示更多会话') }} · {{ tabLimit }}/{{ tabs.length }}
+      </button>
     </div>
     <h3>{{ uiText('界面延迟 · 最近 20 次') }}</h3>
     <p v-if="!events.length">{{ uiText('未检测到超过 250 ms 的界面调度延迟。') }}</p>

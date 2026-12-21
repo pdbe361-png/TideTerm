@@ -4,7 +4,7 @@ TideTerm 是面向 Windows 的桌面 SSH 客户端。它提供多会话终端、
 
 TideTerm is a desktop SSH client for Windows with multi-session terminals, command suggestions, file transfers, and operations tooling.
 
-当前源码版本为 **1.1.8**。文件列表支持 Ctrl/Shift 多选、批量传输、键盘操作、列显示和顺序记忆，大目录按可见区域渲染。外部编辑支持 8 MiB UTF-8 文本自动回传、冲突差异预览、认证连接恢复及加密草稿恢复。同会话多文件并发、窗口及分方向限速、固定操作列和递归权限随 1.1.7 延续。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
+当前源码版本为 **1.1.9**。稳定性诊断展示窗口及会话传输负载、并发峰值、等待任务、空闲 SFTP 通道和上传下载速度，优化并发任务恢复记录清理及空闲外部编辑监视。文件列表支持 Ctrl/Shift 多选、批量传输、键盘操作、列显示和顺序记忆，大目录按可见区域渲染。外部编辑支持 8 MiB UTF-8 文本自动回传、冲突预览、认证连接恢复及加密草稿恢复。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
 
 ## 功能
 
@@ -34,7 +34,7 @@ npm run desktop
 ./run.ps1 package
 ```
 
-产物保存在 `artifacts/1.1.8/`，包括 NSIS 安装包、便携 ZIP、SHA-256 校验清单、版本绑定的签名与 `latest.json`。GitHub Actions 在推送对应版本标签后构建、测试和验证 Release 草稿，并发布验证通过的五项资产。
+产物保存在 `artifacts/1.1.9/`，包括 NSIS 安装包、便携 ZIP、SHA-256 校验清单、版本绑定的签名与 `latest.json`。GitHub Actions 在推送对应版本标签后构建、测试和验证 Release 草稿，并发布验证通过的五项资产。
 
 如当前 Windows 用户具有受信任的代码签名证书及私钥，可设置环境变量 `TIDETERM_SIGN_THUMBPRINT` 和 `TIDETERM_SIGN_TIMESTAMP`，分别提供证书指纹及 RFC 3161 时间戳服务，再构建签名包。
 
@@ -97,6 +97,8 @@ python -m pip install -r tests/requirements.txt
 ./run.ps1 phase116-test
 ./run.ps1 phase117-test
 ./run.ps1 phase118-test
+./run.ps1 phase119-test
+./run.ps1 stress119
 ```
 
 原生集成测试需要 Microsoft Edge WebView2 和 Python，使用临时数据目录、合成会话及本机回环 SSH 服务。`tests/verify-package.ps1` 可核对安装包、ZIP、版本、更新清单及校验值。在线更新专项需要上一版归档及 Tauri NSIS 编译工具，测试使用临时签名密钥和本机发布服务。执行 `./tests/verify-install.ps1 -PreviousVersion 1.1.5` 可进行独立 QA 安装、升级、回退和卸载测试，`./tests/verify-maintenance-launch.ps1` 使用 Release 应用及隔离 NSIS 测试程序核验真实的退出交接。已安装 VS Code 时，执行 `node tests/verify-external-editor-release.mjs` 验证实际手动编辑器调用，执行 `node tests/verify-external-auto-release.mjs` 验证隔离 VS Code 窗口中实际保存后的自动回传。

@@ -20,6 +20,15 @@ await filesTest(async ({ p, local, remote, start }) => {
       .evaluateAll((inputs) =>
         inputs.map((input) => input.getAttribute('aria-label').split(' ').at(-1)),
       )
+  const checkbox = (pane, side, name) =>
+    pane.getByLabel('选择' + side + ' ' + name, { exact: true })
+  await checkbox(left, '本地', 'a.txt').check()
+  await checkbox(left, '本地', 'c.txt').check()
+  assert.deepEqual(await selected(left), ['a.txt', 'c.txt'])
+  await checkbox(left, '本地', 'c.txt').click({ modifiers: ['Shift'] })
+  assert.deepEqual(await selected(left), ['c.txt'])
+  await checkbox(left, '本地', 'c.txt').uncheck()
+  assert.deepEqual(await selected(left), [])
   await nameButton(left, 'a.txt').click()
   assert.deepEqual(await selected(left), ['a.txt'])
   await nameButton(left, 'c.txt').click({ modifiers: ['Control'] })

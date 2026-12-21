@@ -259,6 +259,14 @@ impl Sessions {
             ..Default::default()
         }
     }
+    pub fn idle_transfer_channels(&self) -> usize {
+        self.entries.lock().map_or(0, |entries| {
+            entries
+                .values()
+                .map(|entry| entry.files.idle_transfer_channels())
+                .sum()
+        })
+    }
     pub fn stop_all(&self) {
         if let Ok(mut entries) = self.entries.lock() {
             // Dropping each entry cancels its file and terminal workers.

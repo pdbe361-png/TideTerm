@@ -13,6 +13,7 @@ pub struct Storage {
     pub editor_root: std::path::PathBuf,
     pub permits: Arc<Semaphore>,
     pub transfers: Arc<crate::transfer_control::Scheduler>,
+    pub completed_transfers: Arc<crate::transfer_completion::CompletedTransfers>,
     credential_service: String,
 }
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Eq)]
@@ -146,6 +147,7 @@ impl Storage {
             transfers: Arc::new(crate::transfer_control::Scheduler::new(
                 transfer_preferences,
             )),
+            completed_transfers: Arc::new(Default::default()),
             credential_service: "TideTerm".into(),
         };
         crate::drafts::init(&store).await?;

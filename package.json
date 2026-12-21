@@ -1,7 +1,7 @@
 {
   "name": "tideterm",
   "private": true,
-  "version": "1.1.8",
+  "version": "1.1.9",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -26,6 +26,8 @@
     "test:phase117": "node tests/t228-parallel-transfer.mjs && node tests/t231-parallel-reconnect.mjs && node tests/t244-pinned-file-actions.mjs && node tests/t245-recursive-mode.mjs && node tests/t246-chmod-hints.mjs && node tests/t247-paste-enter.mjs && node tests/t40.mjs && node tests/t42.mjs && node tests/t43.mjs && node tests/t108.mjs && node tests/t109.mjs",
     "test:stress117": "node tests/t232-small-batch.mjs && node tests/t118-large.mjs",
     "test:phase118": "node tests/t234-file-selection.mjs && node tests/t235-file-columns.mjs && node tests/t236-edit-recovery.mjs && node tests/t225-file-widths.mjs && node tests/t219-file-details.mjs && node tests/t217-external-auto.mjs && node tests/t244-pinned-file-actions.mjs && node tests/t245-recursive-mode.mjs && node tests/t246-chmod-hints.mjs && node tests/t247-paste-enter.mjs",
+    "test:phase119": "node tests/t234-file-selection.mjs && node tests/t239-transfer-stability.mjs && node tests/t228-parallel-transfer.mjs && node tests/t231-parallel-reconnect.mjs && node tests/t217-external-auto.mjs && node tests/t236-edit-recovery.mjs && node tests/t247-paste-enter.mjs && node tests/t159.mjs && node tests/t160.mjs && node tests/t161.mjs && node tests/t162.mjs",
+    "test:stress119": "node tests/t232-small-batch.mjs && node tests/t163-soak.mjs --short",
     "test:bash-wsl": "node tests/integrated-bash.mjs",
     "test:phase95": "node tests/t159.mjs && node tests/t161.mjs && node tests/t160.mjs && node tests/t162.mjs && node tests/t163-soak.mjs --smoke && node tests/t164-ipc.mjs && node tests/upgrade.mjs && node tests/t99.mjs",
     "test:soak95": "node tests/t163-soak.mjs",
