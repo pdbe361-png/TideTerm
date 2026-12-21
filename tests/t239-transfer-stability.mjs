@@ -67,6 +67,15 @@ await fixture((env) =>
     await env.cmd('native')
     await login(p, env, 'password', false, false, false, 'Interactive SSH')
     await p.locator('.native-status').waitFor()
+    assert.equal(
+      await p.locator('.files .task-list').count(),
+      0,
+      'inactive transfer lists unmounted',
+    )
+    assert.ok(
+      (await ipc(p, 'transfer_load')).active > 0,
+      'hidden lists keep native transfers active',
+    )
     const before = await ipc(p, 'resources')
     await click(p, '稳定性诊断')
     await p

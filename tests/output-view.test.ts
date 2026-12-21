@@ -2,7 +2,14 @@ import { expect, it } from 'vitest'
 import type { Terminal } from '@xterm/xterm'
 import { jsonRanges, displayJson, structuredLog } from '../src/terminal/jsonOutput'
 import { outputLine, cellSpans } from '../src/terminal/outputLines'
-import { commandPrompt, copyFormatted, groupOutput } from '../src/terminal/outputViewModel'
+import {
+  commandPrompt,
+  copyFormatted,
+  groupOutput,
+  indexOutput,
+  matchedOutput,
+  filteredGroups,
+} from '../src/terminal/outputViewModel'
 import { LineTimeline, gutterColumns, lineNumberDigits } from '../src/terminal/lineTimeline'
 import { parsePreferences } from '../src/terminal/preferences'
 import { level } from '../src/ops/analysis'
@@ -190,6 +197,29 @@ it('T206 command folding recognizes a shell prompt, keeps output rows and suppor
   expect(copyFormatted(rows, 'raw')).toBe(rows.map(({ text }) => text).join('\n'))
   expect(copyFormatted(rows, 'log')).toContain('INFO  ready')
   expect(copyFormatted(rows, 'json')).toContain('"message": "ready"')
+})
+
+it('T251 filters explicit levels and literal log text, preserving command context and raw numeric IDs', () => {
+  const rows = [
+    'root@demo:~# logs',
+    '{"level":"info","message":"ready with no error"}',
+    '{"level":40,"msg":"\\u4e2d\\u6587 warning","id":900719925474099312345}',
+    '[2026-01-01 10:00:00] ERROR ordinary fixture',
+    'status with error in description',
+    'root@demo:~# ',
+  ].map((text, i) => ({ key: String(i), text }))
+  expect(indexOutput(rows[1].text).level).toBe('info')
+  expect(indexOutput(rows[4].text).level).toBe('other')
+  expect(matchedOutput(rows, 'error', 'error')).toEqual([rows[3]])
+  expect(matchedOutput(rows, '中文 WARNING', 'warn')).toEqual([rows[2]])
+  expect(matchedOutput(rows, 'warning.*', 'all')).toEqual([])
+  const selected = matchedOutput(rows, '', 'warn')
+  const groups = filteredGroups(groupOutput(rows), selected)
+  expect(groups).toHaveLength(1)
+  expect(groups[0]).toMatchObject({ head: rows[0], body: [rows[2]], context: true })
+  expect(copyFormatted(selected, 'raw')).toBe(rows[2].text)
+  expect(copyFormatted(selected, 'json')).toContain('900719925474099312345')
+  expect(copyFormatted(selected, 'log')).toContain('中文 warning')
 })
 
 it('T205 preferences provide independently selectable automatic JSON, time and line numbering', () => {

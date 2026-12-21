@@ -88,7 +88,14 @@ await filesTest(async ({ p, env, local, remote, start }) => {
   } finally {
     clearInterval(ticker)
   }
-  assert.ok((await p.locator('.task').count()) <= 608)
+  assert.ok((await p.locator('.task').count()) <= 88)
+  const pages = p.locator('.queue-pages')
+  const first = await p.locator('.task > span').first().innerText()
+  await pages.getByRole('button', { name: '下一页', exact: true }).click()
+  assert.notEqual(await p.locator('.task > span').first().innerText(), first)
+  assert.ok((await p.locator('.task').count()) <= 88)
+  await pages.getByRole('button', { name: '上一页', exact: true }).click()
+  assert.equal(await p.locator('.task > span').first().innerText(), first)
   for (let bucket = 0; bucket < buckets; bucket++) {
     const directory = join(remote, 'small-batch', String(bucket))
     assert.equal(readdirSync(directory).length, count / buckets)

@@ -664,6 +664,7 @@ onBeforeUnmount(() => {
     </div>
     <TransferQueue
       :q="q"
+      :active="active"
       @copy="copyPath"
       @reveal="remote.load($event.slice(0, $event.lastIndexOf('/')) || '/')"
     />

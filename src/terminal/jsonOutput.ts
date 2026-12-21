@@ -24,7 +24,7 @@ const numericLevels = new Map([
   ['60', 'fatal'],
 ])
 
-function severity(value: string): JsonTone | undefined {
+export function severity(value: string): JsonTone | undefined {
   if (/^(trace|debug)$/i.test(value)) return 'debug'
   if (/^(info|notice)$/i.test(value)) return 'info'
   if (/^(warn|warning)$/i.test(value)) return 'warn'

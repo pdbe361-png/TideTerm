@@ -13,6 +13,8 @@ const props = defineProps<{
   folded?: boolean
   numbers: boolean
   timestamps: boolean
+  context?: boolean
+  located?: boolean
 }>()
 const emit = defineEmits<{ toggle: [] }>()
 const text = computed(() => props.row.text)
@@ -24,7 +26,13 @@ const parts = computed<DisplayPart[]>(() => {
 </script>
 
 <template>
-  <div class="output-row" :class="{ 'command-row': count }" :data-line="row.meta?.number">
+  <div
+    class="output-row"
+    :class="{ 'command-row': count, 'context-row': context, 'located-output': located }"
+    :data-line="row.meta?.number"
+    :data-context="context || undefined"
+    :title="context ? uiText('命令上下文') : undefined"
+  >
     <span v-if="timestamps" class="received-time">{{ displayTime(row.meta?.time) }}</span>
     <span v-if="numbers" class="line-number">{{ row.meta?.number ?? '·' }}</span>
     <button
@@ -113,6 +121,14 @@ const parts = computed<DisplayPart[]>(() => {
 }
 .command-row .output-text {
   color: var(--output-success);
+}
+.context-row {
+  opacity: 0.72;
+}
+.located-output {
+  outline: 1px solid var(--mint);
+  outline-offset: -1px;
+  background: var(--highlight);
 }
 .fold-count {
   margin-left: 10px;

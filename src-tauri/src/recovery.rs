@@ -43,11 +43,16 @@ pub struct RecoveryList {
 
 pub(crate) async fn saved_scope(files: &Files, db: &Storage) -> Result<String> {
     let p = files.profile.get().ok_or("stale")?;
-    let row: String = sqlx::query_scalar("SELECT body FROM profiles WHERE id=?")
-        .bind(&p.id)
-        .fetch_one(&db.db)
-        .await
-        .map_err(|_| "stale")?;
+    // Read the saved profile and host pin in one database snapshot.
+    let (row, pin): (String, String) = sqlx::query_as(
+        "SELECT p.body,k.fingerprint FROM profiles p JOIN known_hosts k ON k.host=? AND k.port=? WHERE p.id=?",
+    )
+    .bind(&p.host)
+    .bind(p.port)
+    .bind(&p.id)
+    .fetch_one(&db.db)
+    .await
+    .map_err(|_| "stale")?;
     let saved: Profile = serde_json::from_str(&row).map_err(|_| "storage")?;
     if saved.blocked
         || saved.host != p.host
@@ -57,7 +62,7 @@ pub(crate) async fn saved_scope(files: &Files, db: &Storage) -> Result<String> {
     {
         return Err("stale".into());
     }
-    file_state::scope(files, db).await
+    file_state::scope_for(p, &pin)
 }
 fn decode(scope: &str, key: String, bytes: &[u8]) -> Result<Record> {
     let data = protection::open(&format!("resume:{scope}:{key}"), bytes).map_err(|_| "partial")?;
@@ -260,19 +265,26 @@ pub async fn queue_files(
     s: State<'_, Sessions>,
     db: State<'_, Storage>,
     id: Id,
-    mut items: Vec<Pending>,
+    items: Vec<Pending>,
 ) -> Result<Vec<Job>> {
     if items.len() > crate::plan::LIMIT || items.is_empty() {
         return Err("limit".into());
     }
     let files = s.files(&id)?;
     let scope = saved_scope(&files, &db).await?;
+    let mut checked_peers = HashSet::new();
     for item in &items {
         if item.job.upload {
             files.allow_write()?;
         }
-        check_peer(&s, &db, &item.job).await?;
+        if let Some(route) = &item.job.relay {
+            let key = (&route.to.tab_id, &route.to.connection_id, &route.to_scope);
+            if checked_peers.insert(key) {
+                check_peer(&s, &db, &item.job).await?;
+            }
+        }
     }
+    drop(checked_peers);
     // Batch the metadata requests on a single SFTP channel. The execution
     // path still checks every saved source stamp before transferring bytes.
     let remote_paths: Vec<_> = items
@@ -304,35 +316,40 @@ pub async fn queue_files(
         }
         let _ = cli.close().await;
     }
-    let mut values = Vec::new();
-    for item in &mut items {
-        let job = &mut item.job;
-        if uuid::Uuid::parse_str(&item.key).is_err() || job.resume.is_some() || job.overwrite {
-            return Err("unsafe".into());
-        }
-        let batch = job.batch.as_mut().ok_or("unsafe")?;
-        if !job.dir && job.relay.is_none() {
-            use crate::resume::Stamp;
-            let stamp = if job.upload {
-                Stamp::local(
-                    &tokio::fs::symlink_metadata(&job.local)
-                        .await
-                        .map_err(|_| "local")?,
-                )?
-            } else {
-                remote_stamps.get(&job.remote).cloned().ok_or("remote")?
-            };
-            if job.size.is_some_and(|sz| sz != stamp.size) {
-                return Err("changed".into());
+    // Local metadata and DPAPI protection are blocking operations. Prepare
+    // the entire bounded batch off the async I/O runtime and commit atomically.
+    let protection_scope = scope.clone();
+    let (items, values) = tokio::task::spawn_blocking(move || {
+        let mut items = items;
+        let mut values = Vec::with_capacity(items.len());
+        for item in &mut items {
+            let job = &mut item.job;
+            if uuid::Uuid::parse_str(&item.key).is_err() || job.resume.is_some() || job.overwrite {
+                return Err("unsafe".into());
             }
-            job.size = Some(stamp.size);
-            batch.stamp = Some(stamp);
+            let batch = job.batch.as_mut().ok_or("unsafe")?;
+            if !job.dir && job.relay.is_none() {
+                use crate::resume::Stamp;
+                let stamp = if job.upload {
+                    Stamp::local(&std::fs::symlink_metadata(&job.local).map_err(|_| "local")?)?
+                } else {
+                    remote_stamps.get(&job.remote).cloned().ok_or("remote")?
+                };
+                if job.size.is_some_and(|sz| sz != stamp.size) {
+                    return Err("changed".into());
+                }
+                job.size = Some(stamp.size);
+                batch.stamp = Some(stamp);
+            }
+            let data = serde_json::to_vec(job).map_err(|_| "storage")?;
+            let body = protection::seal(&format!("resume:{protection_scope}:{}", item.key), &data)
+                .map_err(|_| "storage")?;
+            values.push((item.key.clone(), body));
         }
-        let data = serde_json::to_vec(job).map_err(|_| "storage")?;
-        let body = protection::seal(&format!("resume:{scope}:{}", item.key), &data)
-            .map_err(|_| "storage")?;
-        values.push((item.key.clone(), body));
-    }
+        Ok::<_, String>((items, values))
+    })
+    .await
+    .map_err(|_| "storage")??;
     let mut tx = db.db.begin().await.map_err(|_| "storage")?;
     sqlx::query(EXPIRE)
         .execute(&mut *tx)
@@ -367,20 +384,50 @@ pub async fn forget_files(
 ) -> Result {
     let files = s.files(&id)?;
     let scope = saved_scope(&files, &db).await?;
-    let mut tx = db.db.begin().await.map_err(|_| "storage")?;
-    for key in keys {
-        if ACTIVE.lock().map_err(|_| "busy")?.contains(&key) {
+    if keys.len() > crate::plan::LIMIT {
+        return Err("limit".into());
+    }
+    // Reserve all keys until the transaction finishes, so a retry cannot
+    // start between the busy check and deletion.
+    let reservation = {
+        let mut active = ACTIVE.lock().map_err(|_| "busy")?;
+        if keys.iter().any(|key| active.contains(key)) {
             return Err("busy".into());
         }
-        sqlx::query("DELETE FROM transfer_resume WHERE scope=? AND task=?")
-            .bind(&scope)
-            .bind(key)
+        active.extend(keys.iter().cloned());
+        CancelledRecords(&keys)
+    };
+    let mut tx = db.db.begin().await.map_err(|_| "storage")?;
+    for chunk in keys.chunks(400) {
+        let mut query =
+            sqlx::QueryBuilder::<sqlx::Sqlite>::new("DELETE FROM transfer_resume WHERE scope=");
+        query.push_bind(&scope).push(" AND task IN (");
+        let mut list = query.separated(",");
+        for key in chunk {
+            list.push_bind(key);
+        }
+        list.push_unseparated(")");
+        query
+            .build()
             .execute(&mut *tx)
             .await
             .map_err(|_| "storage")?;
     }
     tx.commit().await.map_err(|_| "storage")?;
+    drop(reservation);
     Ok(())
+}
+
+struct CancelledRecords<'a>(&'a [String]);
+
+impl Drop for CancelledRecords<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut active) = ACTIVE.lock() {
+            for key in self.0 {
+                active.remove(key);
+            }
+        }
+    }
 }
 
 #[cfg(all(test, windows))]
@@ -391,4 +438,47 @@ fn t109_scope() {
     let end = protected.len() - 1;
     protected[end] ^= 1;
     assert!(protection::open("resume:host1:key", &protected).is_err());
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn saved_scope_uses_current_profile_and_pin_in_one_snapshot() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = Storage::new(directory.path()).await.unwrap();
+    let profile: Profile = serde_json::from_value(serde_json::json!({
+        "id": "fixture-profile", "name": "test", "host": "fixture.invalid",
+        "port": 2222, "user": "fixture", "auth": "password"
+    }))
+    .unwrap();
+    sqlx::query("INSERT INTO profiles(id,body) VALUES(?,?)")
+        .bind(&profile.id)
+        .bind(serde_json::to_string(&profile).unwrap())
+        .execute(&db.db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO known_hosts(host,port,fingerprint) VALUES(?,?,?)")
+        .bind(&profile.host)
+        .bind(profile.port)
+        .bind("fixture-pin")
+        .execute(&db.db)
+        .await
+        .unwrap();
+    let files = Files::new(false);
+    assert!(files.profile.set(profile.clone()).is_ok());
+    let original = saved_scope(&files, &db).await.unwrap();
+    assert_eq!(original, file_state::scope(&files, &db).await.unwrap());
+    assert_eq!(
+        original,
+        file_state::scope_for(&profile, "fixture-pin").unwrap()
+    );
+    let mut changed = profile.clone();
+    changed.user = "different".into();
+    sqlx::query("UPDATE profiles SET body=? WHERE id=?")
+        .bind(serde_json::to_string(&changed).unwrap())
+        .bind(&profile.id)
+        .execute(&db.db)
+        .await
+        .unwrap();
+    assert_eq!(saved_scope(&files, &db).await.unwrap_err(), "stale");
+    db.db.close().await;
 }

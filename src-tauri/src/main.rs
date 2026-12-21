@@ -228,6 +228,7 @@ fn main() {
                 #[cfg(debug_assertions)]
                 placement::window_placement_fixture,
                 clipboard::copy_text,
+                export_terminal_output,
                 #[cfg(debug_assertions)]
                 clipboard::clipboard_fixture,
                 open_session,

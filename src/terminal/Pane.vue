@@ -284,15 +284,26 @@ const outputLimited = ref(false),
 const initialFold = ref<string>()
 let outputTimer: ReturnType<typeof setTimeout> | undefined
 function assignOutput(sample: RecentOutput) {
+  const previous = new Map(outputRows.value.map((row) => [row.key, row]))
   const seen = new Set<string>()
   const rows = sample.lines.map(({ first, text }) => {
     const meta = timeline?.metadata(first)
     let key = meta ? 'line-' + meta.number : 'row-' + first
     if (seen.has(key)) key += '-' + first
     seen.add(key)
+    const old = previous.get(key)
+    if (
+      old &&
+      old.text === text &&
+      old.meta?.number === meta?.number &&
+      old.meta?.time === meta?.time &&
+      old.meta?.continuation === meta?.continuation
+    )
+      return old
     return { key, text, meta }
   })
-  outputRows.value = rows
+  if (rows.length !== outputRows.value.length || rows.some((row, i) => row !== outputRows.value[i]))
+    outputRows.value = rows
   outputLimited.value = sample.limited
 }
 function refreshOutput() {

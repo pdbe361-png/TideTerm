@@ -73,6 +73,7 @@ export type Transfer = {
   average?: number
   rateAt?: number
   interrupted?: boolean
+  priority?: boolean
 }
 type Issue = { code: string; part?: string; resume?: Transfer['checkpoint'] }
 export type Recovery = {
@@ -170,6 +171,9 @@ export function useTransfers(
   const waitingRows = new Map(
     rows.filter((row) => row.status === 'waiting').map((row) => [row.key, row]),
   )
+  const priorityRows = new Map(
+    rows.filter((row) => row.status === 'waiting' && row.priority).map((row) => [row.key, row]),
+  )
   const directories = new Map(
     rows.filter((row) => row.job.dir).map((row) => [directoryKey(row, destination(row)), row]),
   )
@@ -220,7 +224,11 @@ export function useTransfers(
     counts[previous]--
     counts[status]++
     row.status = status
-    if (previous === 'waiting') waitingRows.delete(row.key)
+    if (previous === 'waiting') {
+      waitingRows.delete(row.key)
+      priorityRows.delete(row.key)
+      row.priority = undefined
+    }
     if (status === 'waiting') waitingRows.set(row.key, row)
     if (wasActive && !isActiveTransfer(row)) {
       const index = activeKeys.indexOf(row.key)
@@ -447,11 +455,12 @@ export function useTransfers(
   }
   function nextTask() {
     const normal = !state.paused && !conflict.value
-    function ready(row: Transfer) {
-      if (row.status !== 'waiting') return false
+    function ready(row: Transfer, parentsFirst = false): Transfer | undefined {
+      if (row.status !== 'waiting') return
       const path = destination(row)
       let ancestor = path.slice(0, path.lastIndexOf('/'))
       let blocked = false
+      let prerequisite = row
       while (ancestor) {
         const parent = directories.get(directoryKey(row, ancestor))
         if (!parent) break
@@ -459,19 +468,46 @@ export function useTransfers(
           setStatus(row, 'failed')
           row.error = describe('parentFailed')
           forced.delete(row.key)
-          return false
+          return
         }
         blocked ||= parent.status !== 'done'
+        if (parent.status === 'waiting') prerequisite = parent
         ancestor = ancestor.slice(0, ancestor.lastIndexOf('/'))
       }
-      return !blocked
+      if (!blocked) return row
+      // A prioritized file must still wait for its own directory chain.
+      if (parentsFirst && prerequisite !== row) return ready(prerequisite)
     }
     for (const key of forced.keys()) {
       const row = waitingRows.get(key)
-      if (row && ready(row)) return row
+      const next = row && ready(row)
+      if (next) return next
     }
-    if (normal) for (const row of waitingRows.values()) if (ready(row)) return row
+    if (normal) {
+      for (const row of priorityRows.values()) {
+        const next = ready(row, true)
+        if (next) return next
+      }
+      for (const row of waitingRows.values()) if (ready(row)) return row
+    }
     return undefined
+  }
+  function setPriority(row: Transfer, enabled: boolean) {
+    if (row.status !== 'waiting') return
+    row.priority = enabled || undefined
+    if (enabled) priorityRows.set(row.key, row)
+    else priorityRows.delete(row.key)
+  }
+  function prioritize(row: Transfer) {
+    const current = rowByKey.get(row.key)
+    if (!valid() || !current) return
+    setPriority(current, !current.priority)
+    void drain()
+  }
+  function prioritizeBatch(group: string, enabled: boolean) {
+    if (!valid()) return
+    for (const row of batchRows(group)) setPriority(row, enabled)
+    void drain()
   }
   async function drain(selected?: Transfer, overwrite = false) {
     if (selected) forced.set(selected.key, overwrite)
@@ -689,6 +725,7 @@ export function useTransfers(
       counts[row.status]--
       rowByKey.delete(row.key)
       forced.delete(row.key)
+      priorityRows.delete(row.key)
       if (row.job.dir) directories.delete(directoryKey(row, destination(row)))
     }
     rows.splice(0, rows.length, ...rows.filter((t) => !remove.has(t)))
@@ -730,6 +767,8 @@ export function useTransfers(
     answer,
     toggle,
     retry,
+    prioritize,
+    prioritizeBatch,
     retryBatch,
     pauseBatch,
     resumeBatch,

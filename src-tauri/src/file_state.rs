@@ -2,7 +2,7 @@ use crate::{
     protection,
     session::{Id, Result, Sessions},
     sftp::Files,
-    storage::Storage,
+    storage::{Profile, Storage},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -16,6 +16,10 @@ pub async fn scope(files: &Files, db: &Storage) -> Result<String> {
             .fetch_one(&db.db)
             .await
             .map_err(|_| "stale")?;
+    scope_for(p, &pin)
+}
+
+pub(crate) fn scope_for(p: &Profile, pin: &str) -> Result<String> {
     let key = serde_json::to_vec(&(
         &p.id,
         p.host.to_lowercase(),

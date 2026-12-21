@@ -215,11 +215,12 @@ pub async fn check_parents(cli: &SftpSession, job: &Job) -> Result {
         parents.push((local, remote));
     }
     for (dir, path) in parents.into_iter().rev() {
-        let meta = fs::symlink_metadata(dir).await.map_err(|_| "local")?;
+        let (local, remote) = tokio::join!(fs::symlink_metadata(dir), cli.symlink_metadata(path));
+        let meta = local.map_err(|_| "local")?;
         if linked(&meta) || !meta.is_dir() {
             return Err("unsafe".into());
         }
-        let meta = cli.symlink_metadata(path).await.map_err(|_| "remote")?;
+        let meta = remote.map_err(|_| "remote")?;
         if !meta.is_dir() {
             return Err("unsafe".into());
         }
@@ -234,14 +235,16 @@ pub async fn directory(cli: &SftpSession, job: &Job) -> Result {
         if linked(&meta) || !meta.is_dir() {
             return Err("changed".into());
         }
-        if !cli
-            .try_exists(job.remote.clone())
+        match crate::sftp::remote_metadata(cli, &job.remote)
             .await
             .map_err(|_| "remote")?
         {
-            cli.create_dir(job.remote.clone())
+            Some(meta) if meta.is_dir() => return Ok(()),
+            Some(_) => return Err("unsafe".into()),
+            None => cli
+                .create_dir(job.remote.clone())
                 .await
-                .map_err(|_| "remote")?;
+                .map_err(|_| "remote")?,
         }
     }
     if !cli

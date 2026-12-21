@@ -57,3 +57,53 @@ export function commandLine(input: string) {
   const done = tokens.map((t) => t.value)
   return { done, fragment, prefix, lead: input.slice(0, tokens[0]?.at ?? prefix.length) }
 }
+
+export function ownershipPosition(
+  words: string[],
+): 'identity' | 'from' | 'reference' | 'path' | undefined {
+  const [command, ...args] = words
+  if (command !== 'chown' && command !== 'chgrp') return
+  let identity = false
+  let options = true
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i]
+    if (options && word === '--') {
+      options = false
+      continue
+    }
+    if (options && (word === '--reference' || word.startsWith('--reference='))) {
+      if (word === '--reference' && !args[++i]) return 'reference'
+      if (word === '--reference=') return
+      identity = true
+      continue
+    }
+    if (options && command === 'chown' && (word === '--from' || word.startsWith('--from='))) {
+      if (word === '--from' && !args[++i]) return 'from'
+      if (word === '--from=') return
+      continue
+    }
+    if (options && word.startsWith('-')) {
+      if (
+        !/^(?:-[RcvfhHLP]+|--(?:recursive|changes|verbose|silent|quiet|no-dereference|dereference|preserve-root|no-preserve-root))$/.test(
+          word,
+        )
+      )
+        return
+      continue
+    }
+    if (!identity) {
+      const name = /^[+\w.@-]+$/u
+      const parts = word.split(':')
+      if (
+        command === 'chgrp'
+          ? !name.test(word)
+          : parts.length > 2 ||
+            !parts.some(Boolean) ||
+            !parts.every((part) => !part || name.test(part))
+      )
+        return
+      identity = true
+    }
+  }
+  return identity ? 'path' : 'identity'
+}

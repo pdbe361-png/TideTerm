@@ -119,6 +119,9 @@ impl Files {
         self.connect_config(russh_sftp::client::Config {
             max_concurrent_reads: 32,
             max_concurrent_writes: 32,
+            // A sequential SFTP server may take longer than ten seconds to
+            // answer a full pipelined window. Keep this below the pump deadline.
+            request_timeout_secs: 30,
             ..Default::default()
         })
         .await
@@ -408,7 +411,8 @@ async fn pump(
     flow: &Flow,
 ) -> Result {
     let rate = u64::from(flow.rate) * 1024;
-    let mut buf = vec![0; 262144];
+    let remaining = point.source.size.saturating_sub(point.bytes);
+    let mut buf = vec![0; remaining.clamp(1, 262144) as usize];
     let start = Instant::now();
     let offset = point.bytes;
     let deadline = io_timeout();
@@ -424,7 +428,10 @@ async fn pump(
     let mut last = Instant::now();
     let io = async {
         loop {
-            let chunk = flow.scheduler.chunk_size(flow.direction, flow.rate);
+            let chunk = flow
+                .scheduler
+                .chunk_size(flow.direction, flow.rate)
+                .min(buf.len());
             let n = timeout(deadline, src.read(&mut buf[..chunk]))
                 .await
                 .map_err(|_| std::io::ErrorKind::TimedOut)??;
@@ -492,6 +499,17 @@ async fn pump(
     Ok(())
 }
 pub mod relay;
+pub(crate) async fn remote_metadata(
+    cli: &SftpSession,
+    path: &str,
+) -> Result<Option<russh_sftp::protocol::FileAttributes>> {
+    match cli.symlink_metadata(path).await {
+        Ok(meta) => Ok(Some(meta)),
+        Err(SftpError::Status(status)) if status.status_code == StatusCode::NoSuchFile => Ok(None),
+        Err(_) => Err("sftp".into()),
+    }
+}
+
 async fn copy(
     cli: &SftpSession,
     job: Job,
@@ -531,14 +549,9 @@ async fn copy(
         {
             return Err("changed".into());
         }
-        let exists = cli.try_exists(remote.clone()).await.map_err(|_| "sftp")?;
-        if exists
-            && !cli
-                .symlink_metadata(remote.clone())
-                .await
-                .map_err(|_| "remote")?
-                .is_regular()
-        {
+        let existing = remote_metadata(cli, &remote).await?;
+        let exists = existing.is_some();
+        if existing.is_some_and(|meta| !meta.is_regular()) {
             return Err("special".into());
         }
         if job
@@ -617,12 +630,16 @@ async fn copy(
         }
         status
     } else {
-        if let Ok(info) = fs::symlink_metadata(&local).await {
-            if crate::browse::linked(&info) || !info.is_file() {
-                return Err("special".into());
+        let exists = match fs::symlink_metadata(&local).await {
+            Ok(info) => {
+                if crate::browse::linked(&info) || !info.is_file() {
+                    return Err("special".into());
+                }
+                true
             }
-        }
-        let exists = fs::try_exists(&local).await.map_err(|_| "local")?;
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(_) => return Err("local".into()),
+        };
         if job
             .guard
             .as_ref()

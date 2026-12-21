@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { ref } from 'vue'
 import type { Tab } from '../sessions/store'
-import { commandLine } from './commandLine'
+import { commandLine, ownershipPosition } from './commandLine'
 import { permitted } from './privacy'
 import type { Entry } from './catalog'
 
@@ -39,7 +39,7 @@ export type Request = {
 }
 
 const pathCommands = new Set(
-  'cd ls cat head tail less more vim vi nano nvim du stat file wc grep cp mv mkdir rmdir touch find realpath readlink source chmod'.split(
+  'cd ls cat head tail less more vim vi nano nvim du stat file wc grep cp mv mkdir rmdir touch find realpath readlink source chmod chown chgrp'.split(
     ' ',
   ),
 )
@@ -53,7 +53,7 @@ function pathRequest(
   if (
     !pathCommands.has(cmd) ||
     fragment.startsWith('-') ||
-    (!fragment && !['cd', 'ls', 'chmod'].includes(cmd))
+    (!fragment && !['cd', 'ls', 'chmod', 'chown', 'chgrp'].includes(cmd))
   )
     return
   if (cmd === 'chmod') {
@@ -63,6 +63,10 @@ function pathRequest(
       !/^(?:[0-7]{3,4}|[ugoa]*[+=-][rwxXstugo]+(?:,[ugoa]*[+=-][rwxXstugo]+)*)$/.test(mode)
     )
       return
+  }
+  if (cmd === 'chown' || cmd === 'chgrp') {
+    const position = ownershipPosition(done)
+    if (position !== 'path' && position !== 'reference') return
   }
   if (done.some((v) => /[;&|$()<>\x60]/.test(v))) return
   // Accept plain or already escaped words. Quoted or expanding words stay with the shell.

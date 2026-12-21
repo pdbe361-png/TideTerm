@@ -52,6 +52,28 @@ it('T246 only queries remote chmod paths after a permission operand', () => {
     fragment: 'script',
   })
 })
+it('T252 ownership requests only access paths with a settled identity or reference-file option', () => {
+  const path = { source: 'paths', folder: '/var/', fragment: 'lo' }
+  for (const cmd of [
+    'sudo chown -R owner:group /var/lo',
+    'chown --from old:group :newgroup /var/lo',
+    'chgrp --recursive group /var/lo',
+    'chgrp --reference /var/lo',
+    'chgrp --reference /tmp/ref /var/lo',
+    'chown -- root /var/lo',
+  ])
+    expect(requestFor(cmd), cmd).toMatchObject(path)
+  for (const cmd of [
+    'chown ',
+    'chgrp -R /var/lo',
+    'chown --from /var/lo',
+    'chown : /var/lo',
+    'chown --unknown root /var/lo',
+    'chown user $HOME/',
+    'rsync other:/var/lo',
+  ])
+    expect(requestFor(cmd, '/tmp'), cmd).toBeUndefined()
+})
 it('T124 suggests containers only in object positions and matches their state', () => {
   const rows = [
     { name: 'api-1', kind: 'running' },

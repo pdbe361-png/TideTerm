@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { uiText, uiMessage } from '../i18n'
 import { displayTabName } from '../sessions/navigation'
-import { computed, onMounted, onBeforeUnmount, reactive, ref, toRaw } from 'vue'
+import { computed, onMounted, onBeforeUnmount, reactive, ref, toRaw, watch } from 'vue'
 import { X } from 'lucide-vue-next'
 import type { Tab } from '../sessions/store'
 import { tabAddress } from '../sessions/navigation'
@@ -45,8 +45,13 @@ const labels = {
   conflict: '待确认',
 }
 const filter = ref('all')
+const query = ref('')
+const needle = computed(() => query.value.trim().toLowerCase())
+watch([filter, query], () => {
+  for (const id of Object.keys(visible)) delete visible[id]
+})
 const rateText = (rate: number) => fmt(Math.floor(rate)) + '/s'
-function batches(rows: Transfer[]) {
+function batches(rows: Transfer[], sessionMatches: boolean) {
   // Summaries sample once a second. Individual visible rows still update as
   // progress arrives without rescanning every finished item per packet.
   void now.value
@@ -60,12 +65,20 @@ function batches(rows: Transfer[]) {
   return [...groups]
     .map(([id, items]) => {
       const data = items.map((row) => toRaw(row))
-      const matches = items.filter(
-        (r) =>
+      const term = needle.value
+      const matches = items.filter((r) => {
+        const raw = toRaw(r)
+        const statusMatches =
           filter.value === 'all' ||
-          filter.value === toRaw(r).status ||
-          (filter.value === 'relay' && toRaw(r).job.relay),
-      )
+          filter.value === raw.status ||
+          (filter.value === 'relay' && raw.job.relay)
+        if (!statusMatches) return false
+        if (!term || sessionMatches) return true
+        const job = raw.job
+        return [job.local, job.remote, job.relay?.dest, job.relay?.label].some((value) =>
+          value?.toLowerCase().includes(term),
+        )
+      })
       const page = matches.slice(0, visible[id] || 100)
       const keys = new Set(page.map((row) => row.key))
       return {
@@ -80,6 +93,9 @@ function batches(rows: Transfer[]) {
         done: data.filter((t) => t.status === 'done').length,
         active: data.some(isActiveTransfer),
         waiting: data.some((t) => t.status === 'waiting'),
+        prioritized: items
+          .filter((row) => toRaw(row).status === 'waiting')
+          .every((row) => !!row.priority),
         paused: data.some((t) => t.status === 'paused'),
         cancelable: data.some((t) =>
           ['waiting', 'queued', 'running', 'paused', 'conflict'].includes(t.status),
@@ -122,7 +138,15 @@ const groups = computed(() =>
       q: props.queueFor(t),
       items: t.fileQueue!.rows,
     }))
-    .map((g) => ({ ...g, batches: batches(g.items) }))
+    .map((g) => ({
+      ...g,
+      batches: batches(
+        g.items,
+        [displayTabName(g.tab), tabAddress(g.tab)].some((value) =>
+          value.toLowerCase().includes(needle.value),
+        ),
+      ),
+    }))
     .filter((g) => g.batches.length),
 )
 let ticker: ReturnType<typeof setInterval> | undefined
@@ -220,6 +244,12 @@ async function apply() {
         <option value="relay">{{ uiText('仅跨服务器') }}</option>
         <option v-for="(name, key) of labels" :key="key" :value="key">{{ uiMessage(name) }}</option>
       </select>
+      <input
+        class="task-search"
+        v-model="query"
+        :aria-label="uiText('搜索传输任务')"
+        :placeholder="uiText('文件名、路径或会话')"
+      />
     </div>
     <div class="speed-overview" aria-live="off">
       <span>
@@ -251,6 +281,7 @@ async function apply() {
           v-if="
             q &&
             filter === 'all' &&
+            !needle &&
             items.some((t) => ['done', 'failed', 'cancelled'].includes(t.status))
           "
           :title="uiText('清除此会话已结束的任务及其续传记录，保留临时文件')"
@@ -287,6 +318,13 @@ async function apply() {
           <button v-if="q && (batch.active || batch.waiting)" @click="q.pauseBatch(batch.id)">
             {{ uiText('暂停本批') }}
           </button>
+          <button
+            v-if="q && batch.waiting"
+            :title="uiText('优先调度尚未提交的任务')"
+            @click="q.prioritizeBatch(batch.id, !batch.prioritized)"
+          >
+            {{ uiText(batch.prioritized ? '取消本批优先' : '优先本批') }}
+          </button>
           <button v-if="q && batch.paused" @click="q.resumeBatch(batch.id)">
             {{ uiText('继续本批') }}
           </button>
@@ -314,6 +352,7 @@ async function apply() {
             </p>
             <small>
               {{ uiMessage(labels[t.status]) }} · {{ fmt(t.done) }} / {{ fmt(t.total) }}
+              <span v-if="t.priority">· {{ uiText('优先') }}</span>
               {{ t.limit ? uiText(' · 上限 ') + t.limit + ' KiB/s' : '' }}
               {{ ['failed', 'cancelled', 'paused'].includes(t.status) ? uiMessage(t.error) : '' }}
               <template v-if="t.status === 'running'">
@@ -327,6 +366,9 @@ async function apply() {
             <progress v-if="t.status === 'running'" :value="t.done" :max="t.total || 1" />
           </div>
           <template v-if="q">
+            <button v-if="t.status === 'waiting'" @click="q.prioritize(t)">
+              {{ uiText(t.priority ? '取消优先' : '优先传输') }}
+            </button>
             <button v-if="isActiveTransfer(t) && !t.job.dir" @click="q.cancel(t, true)">
               {{ uiText('暂停') }}
             </button>
@@ -397,6 +439,11 @@ async function apply() {
   width: auto;
   min-width: 132px;
   margin-left: auto;
+}
+.center .task-search {
+  width: auto;
+  min-width: 160px;
+  flex: 1;
 }
 .center.panel {
   width: min(900px, 92vw);

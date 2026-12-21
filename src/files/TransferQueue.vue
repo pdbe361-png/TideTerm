@@ -17,7 +17,7 @@ import {
   type Transfers,
 } from './queue'
 const emit = defineEmits<{ copy: [path: string]; reveal: [path: string] }>()
-const props = defineProps<{ q: Transfers }>()
+const props = defineProps<{ q: Transfers; active: boolean }>()
 const expanded = ref(true)
 const labels = {
   waiting: '等待中',
@@ -33,22 +33,34 @@ const ended = computed(() =>
   props.q.rows.some((t) => ['done', 'failed', 'cancelled'].includes(t.status)),
 )
 const list = ref<HTMLDivElement>()
-const visibleCount = ref(600)
+const pageSize = 80
+const page = ref(0)
+const pages = computed(() => Math.max(1, Math.ceil(props.q.rows.length / pageSize)))
 const visibleRows = computed(() => {
-  const first = props.q.rows.slice(0, visibleCount.value)
+  if (!props.active || !expanded.value) return []
+  const first = props.q.rows.slice(page.value * pageSize, (page.value + 1) * pageSize)
   const keys = new Set(first.map((row) => row.key))
   return [...first, ...props.q.active.filter((row) => !keys.has(row.key))]
 })
+watch(pages, (count) => {
+  if (page.value >= count) page.value = count - 1
+})
+function changePage(delta: number) {
+  page.value = Math.max(0, Math.min(pages.value - 1, page.value + delta))
+  if (list.value) list.value.scrollTop = 0
+}
 const now = ref(Date.now())
 let ticker: ReturnType<typeof setInterval> | undefined
 watch(
-  () => props.q.active.length > 0,
+  () => props.active && props.q.active.length > 0,
   (active) => {
     clearInterval(ticker)
-    if (active)
+    if (active) {
+      now.value = Date.now()
       ticker = setInterval(() => {
         now.value = Date.now()
       }, 1000)
+    }
   },
   { immediate: true },
 )
@@ -88,7 +100,7 @@ watch(
         {{ uiText('清记录') }}
       </button>
     </div>
-    <div v-if="q.current && q.active.length === 1" class="current">
+    <div v-if="active && q.current && q.active.length === 1" class="current">
       <div class="flex justify-between items-center">
         <span>
           {{ fmt(q.current.done) }} / {{ fmt(q.current.total) }}
@@ -108,7 +120,7 @@ watch(
         :max="q.current.total || 1"
       />
     </div>
-    <div v-if="expanded" ref="list" class="task-list">
+    <div v-if="expanded && active" ref="list" class="task-list">
       <div
         v-for="t in visibleRows"
         :key="t.key"
@@ -127,7 +139,10 @@ watch(
         >
           {{ t.job.remote.split('/').pop() }}{{ t.job.relay ? ' → ' + t.job.relay.label : '' }}
         </span>
-        <small :title="uiMessage(t.error)">{{ uiMessage(labels[t.status]) }}</small>
+        <small :title="uiMessage(t.error)">
+          {{ uiMessage(labels[t.status]) }}
+          <span v-if="t.priority">· {{ uiText('优先') }}</span>
+        </small>
         <template v-if="t.status === 'done' && t.job.upload">
           <button @click="emit('copy', t.job.remote)" :aria-label="uiText('复制上传路径')">
             {{ uiText('复制路径') }}
@@ -136,6 +151,13 @@ watch(
             {{ uiText('所在目录') }}
           </button>
         </template>
+        <button
+          v-if="t.status === 'waiting'"
+          @click="q.prioritize(t)"
+          :title="uiText('优先调度尚未提交的任务')"
+        >
+          {{ uiText(t.priority ? '取消优先' : '优先传输') }}
+        </button>
         <button
           v-if="
             ['waiting', 'queued'].includes(t.status) &&
@@ -188,11 +210,11 @@ watch(
           <progress :value="t.done" :max="t.total || 1" />
         </div>
       </div>
-      <button v-if="q.rows.length > visibleCount" class="more" @click="visibleCount += 600">
-        {{ uiText('显示更多任务') }} · {{ Math.min(visibleCount, q.rows.length) }}/{{
-          q.rows.length
-        }}
-      </button>
+    </div>
+    <div v-if="expanded && active && pages > 1" class="queue-pages">
+      <button :disabled="page === 0" @click="changePage(-1)">{{ uiText('上一页') }}</button>
+      <small>{{ page + 1 }} / {{ pages }} · {{ q.rows.length }} {{ uiText('项') }}</small>
+      <button :disabled="page + 1 >= pages" @click="changePage(1)">{{ uiText('下一页') }}</button>
     </div>
   </section>
 </template>
@@ -256,8 +278,15 @@ button:hover {
   width: 100%;
   padding-left: 18px;
 }
-.more {
-  margin: 7px;
+.queue-pages {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  padding: 3px;
+}
+.queue-pages button:disabled {
+  color: var(--soft);
 }
 .detail-msg {
   font-size: 11px;

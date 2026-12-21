@@ -1,10 +1,21 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { Braces, Copy, Pause, Play, X } from 'lucide-vue-next'
+import { invoke, isTauri } from '@tauri-apps/api/core'
 import { uiText } from '../i18n'
 import { copyText } from '../stability/clipboard'
 import OutputViewRow from './OutputViewRow.vue'
-import { copyFormatted, groupOutput, type OutputMode, type ViewRow } from './outputViewModel'
+import {
+  copyFormatted,
+  groupOutput,
+  filteredGroups,
+  matchedOutput,
+  indexOutput,
+  type OutputMode,
+  type ViewRow,
+  type OutputIndex,
+  type LogLevel,
+} from './outputViewModel'
 
 const props = defineProps<{
   rows: ViewRow[]
@@ -25,27 +36,104 @@ const modes: { value: OutputMode; label: string }[] = [
 const view = ref<HTMLElement>(),
   closeButton = ref<HTMLButtonElement>()
 const collapsed = ref(new Set<string>(props.initialFold ? [props.initialFold] : []))
-const groups = computed(() => groupOutput(props.rows))
+const filteredCollapsed = ref(new Set<string>())
+const query = ref('')
+const level = ref<LogLevel | 'all'>('all')
+const levels: { value: LogLevel | 'all'; label: string }[] = [
+  { value: 'all', label: '全部级别' },
+  { value: 'debug', label: '调试' },
+  { value: 'info', label: '信息' },
+  { value: 'warn', label: '警告' },
+  { value: 'error', label: '错误' },
+  { value: 'success', label: '成功' },
+  { value: 'other', label: '其他' },
+]
+const filtering = computed(() => !!query.value.trim() || level.value !== 'all')
+const indices = new WeakMap<ViewRow, OutputIndex>()
+function indexed(row: ViewRow) {
+  let entry = indices.get(row)
+  if (!entry) {
+    entry = indexOutput(row.text)
+    indices.set(row, entry)
+  }
+  return entry
+}
+const matches = computed(() => matchedOutput(props.rows, query.value, level.value, indexed))
+const originalGroups = computed(() => groupOutput(props.rows))
+const groups = computed(() =>
+  filtering.value ? filteredGroups(originalGroups.value, matches.value) : originalGroups.value,
+)
 const commands = computed(() => groups.value.filter((group) => group.command))
+const folds = computed(() => (filtering.value ? filteredCollapsed.value : collapsed.value))
+const jumpNumber = ref<string | number>('')
+const located = ref<number>()
+const jumpMessage = ref('')
+const saving = ref(false)
+const native = isTauri()
 
+function setFolds(next: Set<string>) {
+  if (filtering.value) filteredCollapsed.value = next
+  else collapsed.value = next
+}
 function toggle(key: string) {
-  const next = new Set(collapsed.value)
+  const next = new Set(folds.value)
   if (next.has(key)) next.delete(key)
   else next.add(key)
-  collapsed.value = next
+  setFolds(next)
 }
 function all(folded: boolean) {
-  collapsed.value = new Set(folded ? commands.value.map(({ head }) => head.key) : [])
+  setFolds(new Set(folded ? commands.value.map(({ head }) => head.key) : []))
+}
+function resetFilter() {
+  query.value = ''
+  level.value = 'all'
+}
+function selectedText(raw: boolean) {
+  return raw
+    ? matches.value.map(({ text }) => text).join('\n')
+    : copyFormatted(matches.value, mode.value)
 }
 async function copy(raw: boolean) {
   try {
-    await copyText(
-      raw ? props.rows.map(({ text }) => text).join('\n') : copyFormatted(props.rows, mode.value),
-    )
+    await copyText(selectedText(raw))
     emit('notify', '已复制到剪贴板')
   } catch {
     emit('notify', '无法写入剪贴板')
   }
+}
+async function save(raw: boolean) {
+  if (!native || saving.value || !matches.value.length) return
+  saving.value = true
+  try {
+    if (await invoke<boolean>('export_terminal_output', { text: selectedText(raw), raw }))
+      emit('notify', '已保存终端输出')
+  } catch (reason) {
+    emit(
+      'notify',
+      String(reason) === 'exists' ? '文件已存在，请选择不同的文件名' : '无法保存终端输出',
+    )
+  } finally {
+    saving.value = false
+  }
+}
+async function jumpToLine() {
+  const number = Number(jumpNumber.value)
+  const group = groups.value.find(
+    (item) =>
+      item.head.meta?.number === number || item.body.some((row) => row.meta?.number === number),
+  )
+  if (!Number.isSafeInteger(number) || number < 1 || !group) {
+    jumpMessage.value = '当前输出范围中没有此行'
+    return
+  }
+  jumpMessage.value = ''
+  located.value = number
+  if (props.following) emit('follow', false)
+  const next = new Set(folds.value)
+  next.delete(group.head.key)
+  setFolds(next)
+  await nextTick()
+  view.value?.querySelector(`[data-line="${number}"]`)?.scrollIntoView({ block: 'center' })
 }
 async function scrollLatest() {
   if (!props.following) return
@@ -55,12 +143,24 @@ async function scrollLatest() {
 watch(
   () => props.rows,
   () => {
-    const available = new Set(commands.value.map(({ head }) => head.key))
+    const available = new Set(
+      originalGroups.value.filter((group) => group.command).map(({ head }) => head.key),
+    )
     if ([...collapsed.value].some((key) => !available.has(key)))
       collapsed.value = new Set([...collapsed.value].filter((key) => available.has(key)))
+    if ([...filteredCollapsed.value].some((key) => !available.has(key)))
+      filteredCollapsed.value = new Set(
+        [...filteredCollapsed.value].filter((key) => available.has(key)),
+      )
     void scrollLatest()
   },
 )
+watch([query, level], () => {
+  filteredCollapsed.value = new Set()
+  located.value = undefined
+  jumpMessage.value = ''
+  void scrollLatest()
+})
 watch(() => [props.following, mode.value], scrollLatest)
 onMounted(() => {
   closeButton.value?.focus()
@@ -111,16 +211,53 @@ onMounted(() => {
       </small>
       <span class="grow"></span>
       <button :disabled="!commands.length" @click="all(true)">{{ uiText('全部折叠') }}</button>
-      <button :disabled="!collapsed.size" @click="all(false)">{{ uiText('全部展开') }}</button>
-      <button :disabled="!rows.length" @click="copy(true)">
+      <button :disabled="!folds.size" @click="all(false)">{{ uiText('全部展开') }}</button>
+      <button :disabled="!matches.length" @click="copy(true)">
         <Copy :size="13" />
         {{ uiText('复制原文') }}
       </button>
-      <button :disabled="!rows.length" @click="copy(false)">{{ uiText('复制当前格式') }}</button>
+      <button :disabled="!matches.length" @click="copy(false)">{{ uiText('复制当前格式') }}</button>
+      <button v-if="native" :disabled="!matches.length || saving" @click="save(true)">
+        {{ uiText('保存原文') }}
+      </button>
+      <button v-if="native" :disabled="!matches.length || saving" @click="save(false)">
+        {{ uiText('保存当前格式') }}
+      </button>
+    </div>
+    <div class="output-filter">
+      <input
+        v-model="query"
+        :aria-label="uiText('筛选日志内容')"
+        :placeholder="uiText('筛选日志内容')"
+      />
+      <select v-model="level" :aria-label="uiText('筛选日志级别')">
+        <option v-for="item in levels" :key="item.value" :value="item.value">
+          {{ uiText(item.label) }}
+        </option>
+      </select>
+      <small>{{ uiText('匹配') }} {{ matches.length }} / {{ rows.length }}</small>
+      <button v-if="filtering" @click="resetFilter">{{ uiText('清除筛选') }}</button>
+      <span class="grow"></span>
+      <template v-if="!selection">
+        <input
+          class="line-jump"
+          v-model="jumpNumber"
+          type="number"
+          min="1"
+          :aria-label="uiText('日志行号')"
+          :placeholder="uiText('行号')"
+          @keydown.enter.stop.prevent="jumpToLine"
+        />
+        <button @click="jumpToLine">{{ uiText('定位行') }}</button>
+      </template>
+      <small v-if="jumpMessage" role="status">{{ uiText(jumpMessage) }}</small>
     </div>
     <div ref="view" class="output-view-scroll" tabindex="0">
       <div v-if="!rows.length" class="output-view-empty">
         {{ uiText('当前没有可阅读的普通终端输出。') }}
+      </div>
+      <div v-else-if="!matches.length" class="output-view-empty">
+        {{ uiText('没有符合筛选条件的日志。') }}
       </div>
       <template v-for="group in groups" :key="group.head.key">
         <OutputViewRow
@@ -129,10 +266,12 @@ onMounted(() => {
           :timestamps="timestamps"
           :numbers="numbers"
           :count="group.command ? group.body.length : undefined"
-          :folded="collapsed.has(group.head.key)"
+          :folded="folds.has(group.head.key)"
+          :context="group.context"
+          :located="located !== undefined && located === group.head.meta?.number"
           @toggle="toggle(group.head.key)"
         />
-        <template v-if="!collapsed.has(group.head.key)">
+        <template v-if="!folds.has(group.head.key)">
           <OutputViewRow
             v-for="row in group.body"
             :key="row.key"
@@ -140,6 +279,7 @@ onMounted(() => {
             :mode="mode"
             :numbers="numbers"
             :timestamps="timestamps"
+            :located="located !== undefined && located === row.meta?.number"
           />
         </template>
       </template>
@@ -167,7 +307,8 @@ onMounted(() => {
   border-top: 1px solid var(--line);
 }
 .output-view-header,
-.output-view-tools {
+.output-view-tools,
+.output-filter {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -187,6 +328,32 @@ onMounted(() => {
 .output-view-tools {
   gap: 6px;
   padding-block: 5px;
+}
+.output-filter {
+  padding-block: 5px;
+  gap: 8px;
+  font-size: 12px;
+}
+.output-filter input,
+.output-filter select {
+  min-width: 0;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 4px 7px;
+  color: inherit;
+}
+.output-filter input {
+  width: min(250px, 45%);
+}
+.output-filter .line-jump {
+  width: 88px;
+}
+.output-filter button {
+  color: var(--mint);
+}
+.output-filter small {
+  color: var(--soft);
 }
 .output-modes {
   display: flex;

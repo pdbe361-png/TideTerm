@@ -1,5 +1,5 @@
 import { historyOptions } from './learned'
-import { commandLine } from './commandLine'
+import { commandLine, ownershipPosition } from './commandLine'
 import { permitted } from './privacy'
 import { uiMessage, uiText } from '../i18n'
 export type Entry = {
@@ -114,6 +114,11 @@ const rows = [
   ['chmod u+x ', '给属主添加执行权限'],
   ['chmod -R ', '递归修改目录及其内容的权限'],
   ['chown ', '修改文件或目录的所有者'],
+  ['chgrp ', '修改文件或目录的所属组'],
+  ['rsync -av ', '归档模式同步文件并显示详情'],
+  ['rsync -av --dry-run ', '预览同步操作'],
+  ['tar -czf ', '创建 gzip 压缩归档'],
+  ['tar -xzf ', '解压 gzip 归档'],
   ['readlink -f ', '解析符号链接的真实路径'],
   ['sha256sum ', '计算文件 SHA256 摘要'],
   ['tar -tf ', '查看归档文件列表'],
@@ -200,7 +205,10 @@ const rows = [
   ['go version', '查看 Go 版本'],
   ['java -XshowSettings:vm -version', '查看 JVM 设置'],
   ['tmux ls', '查看终端复用会话'],
+  ['tmux attach -t ', '连接指定 tmux 会话'],
+  ['tmux new-session -s ', '创建命名 tmux 会话'],
   ['screen -ls', '查看 Screen 会话'],
+  ['screen -r ', '恢复指定 Screen 会话'],
   ['crontab -l', '查看当前用户的计划任务'],
 ]
 const parameters: Record<string, string[][]> = {
@@ -294,11 +302,18 @@ const parameters: Record<string, string[][]> = {
   journalctl: [
     ['-f', '跟踪日志'],
     ['-u ', '指定服务'],
+    ['--unit ', '指定服务'],
+    ['-b', '本次开机日志'],
+    ['-k', '查看内核日志'],
+    ['-xe', '近期系统事件及说明'],
     ['--since today', '当日日志'],
     ['-n 100', '最后 100 行'],
     ['--no-pager', '直接打印'],
     ['--until ', '截止时间'],
     ['--priority ', '按优先级过滤'],
+    ['-p ', '按优先级过滤'],
+    ['-o ', '指定输出格式'],
+    ['--output ', '指定输出格式'],
   ],
   ls: [
     ['-la', '包括隐藏文件及权限'],
@@ -312,6 +327,66 @@ const parameters: Record<string, string[][]> = {
     ['-c ', '仅显示权限发生变化的项目'],
     ['--preserve-root ', '递归时保护根目录'],
     ['--help', '显示 chmod 用法'],
+  ],
+  chown: [
+    ['-R ', '递归修改目录及其内容的所有者'],
+    ['--recursive ', '递归修改目录及其内容的所有者'],
+    ['-h ', '修改符号链接本身'],
+    ['-v ', '显示每个处理项目的详情'],
+    ['-c ', '仅显示发生变化的项目'],
+    ['--from ', '仅修改匹配原所有者的项目'],
+    ['--reference ', '沿用参考文件的所有者'],
+    ['--preserve-root ', '递归时保护根目录'],
+  ],
+  chgrp: [
+    ['-R ', '递归修改目录及其内容的所属组'],
+    ['--recursive ', '递归修改目录及其内容的所属组'],
+    ['-h ', '修改符号链接本身'],
+    ['-v ', '显示每个处理项目的详情'],
+    ['-c ', '仅显示发生变化的项目'],
+    ['--reference ', '沿用参考文件的所属组'],
+    ['--preserve-root ', '递归时保护根目录'],
+  ],
+  rsync: [
+    ['-a ', '归档模式，保留常用属性'],
+    ['-av ', '归档模式同步文件并显示详情'],
+    ['-v ', '显示详细信息'],
+    ['-z ', '压缩传输数据'],
+    ['-P ', '保留部分文件并显示进度'],
+    ['--progress ', '显示传输进度'],
+    ['--dry-run ', '预览同步操作'],
+    ['-n ', '预览同步操作'],
+    ['--exclude ', '排除匹配的文件'],
+    ['--include ', '包含匹配的文件'],
+    ['--bwlimit ', '限制传输速率'],
+    ['-e ', '指定远程 Shell'],
+  ],
+  tar: [
+    ['-czf ', '创建 gzip 压缩归档'],
+    ['-xzf ', '解压 gzip 归档'],
+    ['-tf ', '查看归档文件列表'],
+    ['-cf ', '创建未压缩归档'],
+    ['-xf ', '解开归档文件'],
+    ['-C ', '切换归档操作目录'],
+    ['-f ', '指定归档文件'],
+    ['--file ', '指定归档文件'],
+    ['--exclude ', '排除匹配的文件'],
+    ['-v ', '显示详细信息'],
+  ],
+  'tmux attach': [
+    ['-t ', '指定目标 tmux 会话'],
+    ['-d ', '分离其他客户端'],
+  ],
+  'tmux new-session': [
+    ['-s ', '指定新 tmux 会话名称'],
+    ['-c ', '指定初始工作目录'],
+    ['-d ', '在后台创建会话'],
+  ],
+  screen: [
+    ['-ls', '查看 Screen 会话'],
+    ['-r ', '恢复指定 Screen 会话'],
+    ['-S ', '指定 Screen 会话名称'],
+    ['-x ', '连接已有 Screen 会话'],
   ],
   tail: [
     ['-f ', '持续跟踪'],
@@ -347,6 +422,18 @@ const optionValues: Record<string, string[][]> = {
     ['100 ', '最近 100 条'],
     ['50 ', '最近 50 条'],
   ],
+  'journalctl --priority': [
+    ['err ', '错误及更高级别'],
+    ['warning ', '警告及更高级别'],
+    ['info ', '信息及更高级别'],
+    ['debug ', '包含调试日志'],
+  ],
+  'journalctl -o': [
+    ['short-iso ', 'ISO 时间格式'],
+    ['json ', 'JSON 日志'],
+    ['json-pretty ', '缩进 JSON 日志'],
+    ['cat ', '仅输出消息内容'],
+  ],
   'tail -n': [
     ['100 ', '末尾 100 行'],
     ['50 ', '末尾 50 行'],
@@ -372,6 +459,7 @@ export function optionsFor(input: string): Entry[] {
   const { done, fragment, prefix } = line
   const base = baseFor(done, parameterBases)
   if (!base || done.includes('--')) return []
+  if ((base === 'chown' || base === 'chgrp') && ownershipPosition(done) !== 'identity') return []
   if (base === 'chmod') {
     const args = done.slice(1)
     // Once a mode is complete, the remaining operands are file paths.
@@ -408,6 +496,8 @@ export function optionsFor(input: string): Entry[] {
   const last = done.at(-1)!
   const values =
     optionValues[base + ' ' + last] ??
+    (base === 'journalctl' && last === '-p' ? optionValues['journalctl --priority'] : undefined) ??
+    (base === 'journalctl' && last === '--output' ? optionValues['journalctl -o'] : undefined) ??
     (parameters[base].some(([s]) => s.startsWith(last + ' ')) ? optionValues[last] : undefined)
   if (values)
     return values
@@ -415,7 +505,9 @@ export function optionsFor(input: string): Entry[] {
       .map(([v, help]) => ({ text: prefix + v, help, source: '参数' }))
   if (
     ['--format', '--filter', '--until', '--user', '--workdir', '--priority', '-u'].includes(last) ||
-    (last === '-n' && base.startsWith('kubectl'))
+    (last === '-n' && base.startsWith('kubectl')) ||
+    (extendedBases.has(base) && !!argumentType(base, last)) ||
+    (base === 'journalctl' && last === '--unit')
   )
     return []
   return parameters[base]
@@ -444,6 +536,31 @@ const argumentTypes: Record<string, [string, string]> = {
   '-name': ['模式', '匹配文件名称'],
   '-type': ['类型', '匹配文件类型'],
   '-mtime': ['天数', '按文件修改时间筛选'],
+  'journalctl --unit': ['服务', '限制到指定服务的日志'],
+  'journalctl -p': ['级别', '按日志优先级过滤'],
+  'journalctl --output': ['格式', '指定结果的输出格式'],
+  'chown --from': ['原用户或组', '仅修改匹配原所有者的项目'],
+  'chown --reference': ['参考文件', '沿用参考文件的所有者'],
+  'chgrp --reference': ['参考文件', '沿用参考文件的所属组'],
+  'rsync --exclude': ['模式', '排除匹配的文件'],
+  'rsync --include': ['模式', '包含匹配的文件'],
+  'rsync --bwlimit': ['速率', '限制传输速率'],
+  'rsync -e': ['命令', '指定远程 Shell'],
+  'tar -czf': ['归档文件', '指定归档文件'],
+  'tar -xzf': ['归档文件', '指定归档文件'],
+  'tar -tf': ['归档文件', '指定归档文件'],
+  'tar -cf': ['归档文件', '指定归档文件'],
+  'tar -xf': ['归档文件', '指定归档文件'],
+  'tar -f': ['归档文件', '指定归档文件'],
+  'tar --file': ['归档文件', '指定归档文件'],
+  'tar -C': ['目录', '切换归档操作目录'],
+  'tar --exclude': ['模式', '排除匹配的文件'],
+  'tmux attach -t': ['会话', '指定目标 tmux 会话'],
+  'tmux new-session -s': ['会话名', '指定新 tmux 会话名称'],
+  'tmux new-session -c': ['目录', '指定初始工作目录'],
+  'screen -r': ['会话', '恢复指定 Screen 会话'],
+  'screen -S': ['会话名', '指定 Screen 会话名称'],
+  'screen -x': ['会话', '连接已有 Screen 会话'],
 }
 const positionalHelp: Record<string, ParameterHelp[]> = {
   'docker exec': [
@@ -468,18 +585,51 @@ const positionalHelp: Record<string, ParameterHelp[]> = {
     { label: '<权限>', detail: '八进制数字（如 755、644）或符号权限（如 u+x）' },
     { label: '<文件或目录>', detail: '要修改权限的文件或目录路径' },
   ],
+  rsync: [
+    { label: '<源路径>', detail: '要同步的文件或目录' },
+    { label: '<目标路径>', detail: '同步目标，可为本地路径或远程地址' },
+  ],
+  tar: [{ label: '<文件或目录>', detail: '要归档或解包的路径' }],
 }
 const positionalBases = Object.keys(positionalHelp).sort((a, b) => b.length - a.length)
+const extendedBases = new Set([
+  'chown',
+  'chgrp',
+  'rsync',
+  'tar',
+  'tmux attach',
+  'tmux new-session',
+  'screen',
+])
 const argumentType = (base: string, flag: string) =>
-  base === 'chmod' ? undefined : (argumentTypes[base + ' ' + flag] ?? argumentTypes[flag])
+  base === 'chmod' || extendedBases.has(base)
+    ? argumentTypes[base + ' ' + flag]
+    : (argumentTypes[base + ' ' + flag] ?? argumentTypes[flag])
 
 // Static descriptions only. No shell evaluation and no argument values are kept.
 export function parameterHelp(input: string): ParameterHelp | undefined {
   if (!input.includes(' ') || !permitted(input)) return
   const line = commandLine(input)
-  if (!line || line.done.includes('--')) return
+  if (!line) return
   const { done, fragment } = line
   const base = baseFor(done, parameterBases)
+  const ownership = base === 'chown' || base === 'chgrp' ? ownershipPosition(done) : undefined
+  if (base === 'chown' || base === 'chgrp') {
+    if (!ownership) return
+    if (!fragment.startsWith('-') || done.includes('--')) {
+      if (ownership === 'from')
+        return { label: '--from <原用户或组>', detail: '仅修改匹配原所有者的项目' }
+      if (ownership === 'reference')
+        return { label: '--reference <参考文件>', detail: argumentType(base, '--reference')![1] }
+      if (ownership === 'path')
+        return { label: '<文件或目录>', detail: '要修改所有者或所属组的路径' }
+      return base === 'chown'
+        ? { label: '<用户[:组]>', detail: '指定新的所有者或所属组' }
+        : { label: '<组>', detail: '指定新的所属组' }
+    }
+    if (ownership !== 'identity') return
+  }
+  if (done.includes('--')) return
   const flags = base
     ? parameters[base].map(([example, detail]) => ({ flag: example.split(' ')[0], detail }))
     : []

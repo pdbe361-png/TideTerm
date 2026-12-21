@@ -4,13 +4,75 @@ import {
   displayJson,
   jsonRanges,
   structuredLog,
+  severity,
   type DisplayPart,
   type StructuredLog,
 } from './jsonOutput'
 
 export type ViewRow = { key: string; text: string; meta?: LineMetadata }
 export type OutputMode = 'log' | 'json' | 'raw'
-export type ViewGroup = { head: ViewRow; body: ViewRow[]; command: boolean }
+export type ViewGroup = { head: ViewRow; body: ViewRow[]; command: boolean; context?: boolean }
+export type LogLevel = 'debug' | 'info' | 'warn' | 'error' | 'success' | 'other'
+export type OutputIndex = { text: string; level: LogLevel }
+
+function logLevel(tone: string | undefined): LogLevel {
+  switch (tone) {
+    case 'debug':
+    case 'info':
+    case 'warn':
+    case 'error':
+    case 'success':
+      return tone
+    default:
+      return 'other'
+  }
+}
+
+export function indexOutput(text: string): OutputIndex {
+  const ranges = jsonRanges(text)
+  const logs = ranges.flatMap((range) => (range.log ? [range.log] : []))
+  // Prefer an explicit JSON level over words inside the log's message.
+  if (logs.length) {
+    return {
+      text: [text, ...logs.map((log) => log.message)].join('\n').toLowerCase(),
+      level: logLevel(logs[0].tone),
+    }
+  }
+  const declared = ranges
+    .flatMap((range) => range.tokens)
+    .find((token) => logLevel(token.tone) !== 'other')
+  if (declared) return { text: text.toLowerCase(), level: logLevel(declared.tone) }
+  const prefix = text.match(
+    /^\s*(?:(?:\[\d[^\]\r\n]{0,48}\]|\d{4}-\d{2}-\d{2}[ T][\d:.+Z-]+)\s*)?\[?(trace|debug|info|notice|warn(?:ing)?|err(?:or)?|fatal|critical|panic|emerg|alert|success|ok|passed)\]?(?=$|[\s:,-])/i,
+  )
+  return { text: text.toLowerCase(), level: logLevel(severity(prefix?.[1] ?? '')) }
+}
+
+export function matchedOutput(
+  rows: ViewRow[],
+  query: string,
+  level: LogLevel | 'all',
+  index: (row: ViewRow) => OutputIndex = (row) => indexOutput(row.text),
+) {
+  const term = query.trim().toLowerCase()
+  if (!term && level === 'all') return rows
+  return rows.filter((row) => {
+    const value = index(row)
+    return (level === 'all' || value.level === level) && (!term || value.text.includes(term))
+  })
+}
+
+export function filteredGroups(groups: ViewGroup[], matches: ViewRow[]): ViewGroup[] {
+  const keys = new Set(matches.map((row) => row.key))
+  return groups.flatMap((group) => {
+    const headMatches = keys.has(group.head.key)
+    const body = group.body.filter((row) => keys.has(row.key))
+    if (!headMatches && !body.length) return []
+    return [
+      { head: group.head, body, command: group.command && body.length > 0, context: !headMatches },
+    ]
+  })
+}
 
 // Conservative display-only boundaries from common prompts already recognized by
 // TideTerm. A solitary dollar sign, comment or log prefix is not a command header.

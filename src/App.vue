@@ -77,12 +77,18 @@ import { copyText, setClipboardExpiry } from './stability/clipboard'
 import { useUiTheme } from './stability/theme'
 import { setLanguage } from './i18n'
 import { refreshTerminalViewport } from './stability/terminalViewport'
+import { ReleaseNotice } from './stability/releaseNotice'
 const RemoteEditor = defineAsyncComponent(() => import('./files/RemoteEditor.vue'))
 import type { Id, LocalShell } from './ipc'
 import Files from './files/Files.vue'
 const TransferCenter = defineAsyncComponent(() => import('./files/TransferCenter.vue'))
 const ExternalEditCenter = defineAsyncComponent(() => import('./files/ExternalEditCenter.vue'))
-import { useExternalEdits, editError, type EditDocument } from './files/externalEdits'
+import {
+  useExternalEdits,
+  editError,
+  type EditDocument,
+  type ExternalEdit,
+} from './files/externalEdits'
 import { layouts } from './ops/layout'
 import { captureKey } from './ops/analysis'
 import { useOps } from './ops/store'
@@ -925,6 +931,19 @@ const externalEdits = useExternalEdits((row) => {
 })
 const externalRows = externalEdits.rows
 const showExternalEdits = ref(false)
+function locateExternalEdit(row: ExternalEdit) {
+  const tab = sessions.tabs.find((item) => item.tabId === row.target.tabId)
+  if (!tab) {
+    toast('原编辑标签已关闭')
+    return
+  }
+  showExternalEdits.value = false
+  nav.select(tab.tabId)
+  if (tab.phase === 'online') {
+    filePanels.value.add(tab.tabId)
+    focusDock('files')
+  }
+}
 const draftPrompt = ref<{ doc: EditDocument; editor: ExternalEditor }>()
 const draftCancel = ref<HTMLButtonElement>()
 const externalConnections = computed(() =>
@@ -1241,10 +1260,10 @@ const windowRisk = computed(
     composing.value ||
     snippetsDialog.value,
 )
-let exiting = false
+const exiting = ref(false)
 async function exitWindow() {
-  if (exiting) return
-  exiting = true
+  if (exiting.value) return
+  exiting.value = true
   try {
     await rememberWindowLayout()
     // Active workers have a bounded opportunity to save transfer checkpoints.
@@ -1252,7 +1271,7 @@ async function exitWindow() {
     await invoke('shutdown_sessions').catch(() => {})
     await getCurrentWindow().destroy()
   } catch {
-    exiting = false
+    exiting.value = false
     toast('窗口关闭失败，请重试')
   }
 }
@@ -1273,7 +1292,7 @@ if (isTauri()) {
   const listener = getCurrentWindow()
     .onCloseRequested((event) => {
       event.preventDefault()
-      if (exiting) return
+      if (exiting.value) return
       if (isLocked.value) {
         if (!windowRisk.value && !closeRequest.value) void exitWindow()
         else window.dispatchEvent(new Event('tideterm-locked-close'))
@@ -1302,7 +1321,7 @@ function requestClose(t: Tab) {
   else closeTab(t)
 }
 function requestMaintenance(plan: MaintenanceRequest) {
-  if (closeRequest.value || exiting || isLocked.value) return
+  if (closeRequest.value || exiting.value || isLocked.value) return
   pendingMaintenance.value = plan
   closeRequest.value = 'window'
 }
@@ -1389,28 +1408,25 @@ const desktopStatus = ref<DesktopStatus>({
   shortcutFailed: false,
 })
 const releaseAvailable = ref('')
-let checkedRelease = false
-let releaseRequest = 0
-watch(
-  [settingsReady, isLocked, () => preferences.value.checkUpdatesOnStart],
-  ([ready, locked, enabled]) => {
-    if (!enabled) {
-      checkedRelease = false
-      releaseAvailable.value = ''
-      releaseRequest++
-      return
-    }
-    if (!ready || locked || checkedRelease || !isTauri()) return
-    checkedRelease = true
-    const request = ++releaseRequest
-    void invoke<{ available: boolean; version?: string }>('check_release')
-      .then((update) => {
-        if (request === releaseRequest && update.available && update.version)
-          releaseAvailable.value = update.version
-      })
-      .catch(() => {})
-  },
+const releaseNotice = new ReleaseNotice(
+  () => invoke<{ available: boolean; version?: string }>('check_release'),
+  (version) => (releaseAvailable.value = version),
 )
+watch(
+  [
+    () => preferences.value.checkUpdatesOnStart,
+    () =>
+      isTauri() &&
+      settingsReady.value &&
+      !isLocked.value &&
+      !offline.value &&
+      !exiting.value &&
+      closeRequest.value !== 'window',
+  ],
+  ([enabled, eligible]) => releaseNotice.configure(enabled, eligible),
+  { immediate: true, flush: 'sync' },
+)
+onUnmounted(() => releaseNotice.dispose())
 function openReleaseCenter() {
   if (!releaseAvailable.value) return
   centerBatch.value = undefined
@@ -2069,7 +2085,7 @@ void Promise.all([
             TideTerm
           </span>
           <span class="brand-release">
-            <small class="brand-version">1.1.9</small>
+            <small class="brand-version">1.1.10</small>
             <button
               v-if="releaseAvailable"
               class="brand-update"
@@ -3457,6 +3473,7 @@ void Promise.all([
       :rebind="externalEdits.rebind"
       :compare="externalEdits.compare"
       :accept="externalEdits.accept"
+      @locate="locateExternalEdit"
       @notify="toast"
       @close="showExternalEdits = false"
     />

@@ -99,3 +99,30 @@ it('T246 chmod offers modes and flags at the correct operand, including sudo', (
   expect(parameterHelp('chmod -R ')?.label).toBe('<权限>')
   expect(parameterHelp('chmod -c 644 ')?.label).toBe('<文件或目录>')
 })
+
+it('T252 adds context-specific ownership, archive, sync, log and multiplexer hints', () => {
+  expect(optionsFor('sudo chown -R').map((row) => row.text)).toEqual(['sudo chown -R '])
+  expect(parameterHelp('chown -R ')?.label).toBe('<用户[:组]>')
+  expect(parameterHelp('chown --from ')?.label).toBe('--from <原用户或组>')
+  expect(parameterHelp('chown --from old:group new:group ')?.label).toBe('<文件或目录>')
+  expect(parameterHelp('chgrp --reference ')?.label).toBe('--reference <参考文件>')
+  expect(parameterHelp('chgrp --reference sample ')?.label).toBe('<文件或目录>')
+  expect(optionsFor('chown root ')).toEqual([])
+  expect(optionsFor('rsync --ex').map((row) => row.text)).toContain('rsync --exclude ')
+  expect(optionsFor('rsync --exclude ')).toEqual([])
+  expect(parameterHelp('rsync --exclude pattern ')?.label).toBe('<源路径>')
+  expect(parameterHelp('rsync -n source/')?.label).toBe('<源路径>')
+  expect(parameterHelp('rsync -av source/ ')?.label).toBe('<目标路径>')
+  expect(parameterHelp('tar -czf ')?.label).toBe('-czf <归档文件>')
+  expect(optionsFor('tar -czf -')).toEqual([])
+  expect(parameterHelp('tar -czf archive.tar.gz ')?.label).toBe('<文件或目录>')
+  expect(optionsFor('journalctl -p w').map((row) => row.text)).toEqual(['journalctl -p warning '])
+  expect(optionsFor('journalctl --output json').map((row) => row.text)).toEqual([
+    'journalctl --output json ',
+    'journalctl --output json-pretty ',
+  ])
+  expect(optionsFor('journalctl --unit ')).toEqual([])
+  expect(parameterHelp('tmux attach -t ')?.label).toBe('-t <会话>')
+  expect(parameterHelp('tmux new-session -c ')?.label).toBe('-c <目录>')
+  expect(parameterHelp('screen -r ')?.label).toBe('-r <会话>')
+})
