@@ -15,6 +15,13 @@ pub enum Job {
     Deploy { id: String, rev: i64 },
     Docker { action: Action, object: String },
     Systemd { action: Action, object: String },
+    Multiplexer { tool: Multiplexer },
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Multiplexer {
+    Tmux,
+    Screen,
 }
 impl Job {
     fn changes_remote(&self) -> bool {
@@ -23,6 +30,7 @@ impl Job {
             Self::Docker { action, .. } | Self::Systemd { action, .. } => {
                 matches!(action, Action::Start | Action::Stop | Action::Restart)
             }
+            Self::Multiplexer { .. } => false,
         }
     }
 }
@@ -92,6 +100,10 @@ async fn plan(store: &Storage, job: Job) -> Result<(String, Vec<u8>, u64)> {
     match job {
         Job::Docker { action, object } => Ok((control(true, action, &object)?, vec![], 60)),
         Job::Systemd { action, object } => Ok((control(false, action, &object)?, vec![], 60)),
+        Job::Multiplexer { tool } => Ok((match tool {
+            Multiplexer::Tmux => "LC_ALL=C tmux list-sessions -F '#{session_name}\t#{session_attached}\t#{session_windows}'",
+            Multiplexer::Screen => "LC_ALL=C screen -ls",
+        }.into(), vec![], 15)),
         Job::Deploy { id, rev } => {
             let raw: String = sqlx::query_scalar("SELECT body FROM organizer WHERE id=? AND rev=?")
                 .bind(id)

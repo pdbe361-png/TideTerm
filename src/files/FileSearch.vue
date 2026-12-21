@@ -5,7 +5,7 @@ import { invoke, Channel } from '@tauri-apps/api/core'
 import type { Id } from '../ipc'
 import { uid } from '../sessions/store'
 import { fmt } from './browser'
-const props = defineProps<{ id: Id; root: string; label: string }>()
+const props = defineProps<{ id: Id; root: string; label: string; logs?: boolean }>()
 type Hit = {
   path: string
   line: number
@@ -28,7 +28,7 @@ const emit = defineEmits<{ close: []; open: [path: string, hit: Hit] }>()
 const query = ref(''),
   recursive = ref(false),
   sensitive = ref(false),
-  filter = ref(''),
+  filter = ref(props.logs ? '*.log,*.log.*,*.out,*.err' : ''),
   encoding = ref('auto'),
   box = ref<HTMLDialogElement>(),
   busy = ref(false),
@@ -108,7 +108,7 @@ onMounted(() => box.value?.showModal())
 </script>
 <template>
   <dialog class="panel file-modal" ref="box" @cancel.prevent="context ? (context = '') : close()">
-    <h2>{{ uiText('查找文件内容') }}</h2>
+    <h2>{{ uiText(logs ? '搜索远端日志' : '查找文件内容') }}</h2>
     <p class="target">{{ label }} · {{ root }}</p>
     <template v-if="context">
       <p>
@@ -149,6 +149,9 @@ onMounted(() => box.value?.showModal())
           </select>
         </div>
         <div class="flex items-center gap-4">
+          <button type="button" :disabled="busy" @click="filter = '*.log,*.log.*,*.out,*.err'">
+            {{ uiText('日志文件筛选') }}
+          </button>
           <label>
             <input type="checkbox" v-model="recursive" :disabled="busy" />
             {{ uiText('包含子目录') }}

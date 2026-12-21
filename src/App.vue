@@ -284,6 +284,23 @@ function closeCenter() {
   centerReleaseVersion.value = undefined
   centerMonitorStart.value = false
 }
+function attachMultiplexer(connection: string, command: string) {
+  const tab = sessions.active
+  if (
+    !tab ||
+    tab.connectionId !== connection ||
+    tab.phase !== 'online' ||
+    tab.target.type !== 'ssh' ||
+    isReadOnly(tab.target) ||
+    tab.masked ||
+    isLocked.value
+  ) {
+    toast('连接已变化，请重新检测复用会话。')
+    return
+  }
+  closeCenter()
+  fillCommand(command)
+}
 function openMonitoring() {
   if (isLocked.value) return
   centerBatch.value = undefined
@@ -2085,7 +2102,7 @@ void Promise.all([
             TideTerm
           </span>
           <span class="brand-release">
-            <small class="brand-version">1.2.0</small>
+            <small class="brand-version">1.2.1</small>
             <button
               v-if="releaseAvailable"
               class="brand-update"
@@ -3527,6 +3544,7 @@ void Promise.all([
       :save-monitor-settings="saveMonitorSettings"
       @close="closeCenter"
       @maintenance="requestMaintenance"
+      @attach="attachMultiplexer"
     />
     <RemoteEditor
       v-if="documentOpen"

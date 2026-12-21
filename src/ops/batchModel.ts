@@ -84,6 +84,8 @@ export type Run = {
   paused: boolean
   stopReason: string
   rows: Row[]
+  historyError?: boolean
+  keepOutput?: boolean
 }
 export type ResultOutput = { stdout: string; stderr: string }
 export const defaultTemplate = (): TaskTemplate => ({ mode: 'command', body: '', parameters: [] })

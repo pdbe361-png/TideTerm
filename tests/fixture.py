@@ -78,6 +78,7 @@ class AtomicServer(paramiko.SFTPServer):
 class Remote(paramiko.SFTPServerInterface):
     modes={}
     owners={}
+    link_targets={}
     deny_owner=False
     mode_links=set()
     mode_denied=set()
@@ -133,6 +134,13 @@ class Remote(paramiko.SFTPServerInterface):
             raise PermissionError(13, 'outside fixture')
         return target
 
+    def canonicalize(self,name):
+        normalized=super().canonicalize(name)
+        for link,target in self.link_targets.items():
+            if normalized==link or normalized.startswith(link+'/'):
+                return target+normalized[len(link):]
+        return normalized
+
     def list_folder(self, name):
         if native:hint_requests.append("paths")
         try:
@@ -142,6 +150,7 @@ class Remote(paramiko.SFTPServerInterface):
 
     def attributes(self,target,filename=None):
         attr=paramiko.SFTPAttributes.from_stat(target.stat(),filename)
+        if '/'+target.relative_to(sandbox).as_posix() in self.link_targets:attr.st_mode=stat.S_IFLNK|0o777
         if str(target) in self.mode_links:attr.st_mode=stat.S_IFLNK|0o777
         if str(target) in self.modes:attr.st_mode=(attr.st_mode&~0o777)|self.modes[str(target)]
         if str(target) in self.owners:attr.st_uid,attr.st_gid=self.owners[str(target)]
@@ -152,7 +161,11 @@ class Remote(paramiko.SFTPServerInterface):
             return self.attributes(self.local(name))
         except OSError as e:
             return paramiko.SFTPServer.convert_errno(e.errno)
-    lstat = stat
+    def lstat(self,name):
+        raw=super().canonicalize(name)
+        if raw in self.link_targets:
+            return self.attributes(sandbox/raw.lstrip('/'))
+        return self.stat(name)
 
     def open(self, name, flags, attr):
         try:
@@ -270,6 +283,10 @@ def batch_reply(server,channel,body):
 def manager(command):
     container=b'a'*64
     unit=b'orders.service'
+    if command==b"LC_ALL=C tmux list-sessions -F '#{session_name}\t#{session_attached}\t#{session_windows}'":
+        return b'fixture-ops\t0\t2\nfixture-attached\t1\t1\nbad;unsafe\t0\t1\n'
+    if command==b'LC_ALL=C screen -ls':
+        return b'There are screens on:\n\t1234.fixture-session (Detached)\n\t5678.fixture-active (Attached)\n\t7777.bad;unsafe (Detached)\n'
     if command==b"docker ps -a --no-trunc --format '{{.ID}}\\t{{.Names}}\\t{{.State}}\\t{{.Image}}'":
         return container+b'\torders\trunning\tapp:1.0\nbad\tunsupported\tx\tx\n'
     if command==b'LC_ALL=C SYSTEMD_COLORS=0 systemctl list-units --type=service --all --no-legend --no-pager --plain --full':
@@ -625,6 +642,10 @@ for line in sys.stdin:
         Remote.modes[str(sandbox/'auto-config.yaml')]=0o640
     if cmd=='denyOwner':Remote.deny_owner=True
     if cmd=='allowOwner':Remote.deny_owner=False
+    if cmd.startswith('fileLink '):
+        _,name,target=cmd.split(' ',2)
+        Remote.link_targets[name]=target
+        (sandbox/name.lstrip('/')).touch()
     if cmd=='modeFixture':
         Remote.mode_changes.clear()
         Remote.mode_links.add(str(sandbox/'chmod-tree'/'link'))
@@ -633,6 +654,9 @@ for line in sys.stdin:
             Remote.modes[str(sandbox/name)]=mode
     if cmd=='modeStats':
         emit({'changes':Remote.mode_changes,'modes':{str(Path(name).relative_to(sandbox)).replace('\\','/'):mode for name,mode in Remote.modes.items()}})
+        continue
+    if cmd=='ownerStats':
+        emit({'owners':{str(Path(name).relative_to(sandbox)).replace('\\','/'):owner for name,owner in Remote.owners.items()}})
         continue
     if cmd=='stallFiles':stall_files=True
     if cmd=='slowFiles':slow_files=True;file_delay=.015

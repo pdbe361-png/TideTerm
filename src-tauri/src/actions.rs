@@ -263,7 +263,7 @@ pub struct TreeModeReview {
 }
 
 #[derive(PartialEq, Serialize)]
-struct ModeSnapshot {
+pub(crate) struct ModeSnapshot {
     permissions: Option<u32>,
     size: Option<u64>,
     uid: Option<u32>,

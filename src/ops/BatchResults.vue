@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { uiText } from '../i18n'
 import { batchError, phases, reasons, type Run, type ResultOutput } from './batchModel'
-const props = defineProps<{ run: Run }>()
+const props = defineProps<{ run: Run; archived?: boolean }>()
 const emit = defineEmits<{ changed: []; retry: [unknown: boolean] }>()
 const selected = ref(''),
   output = ref<ResultOutput>(),
@@ -24,7 +24,10 @@ async function read() {
   const run = props.run.run,
     profileId = row.value.target.profileId
   try {
-    const next = await invoke<ResultOutput | null>('batch_output', { run, profileId })
+    const next = await invoke<ResultOutput | null>(
+      props.archived ? 'batch_history_output' : 'batch_output',
+      { run, profileId },
+    )
     if (props.run.run === run && selected.value === profileId) output.value = next ?? undefined
   } catch (e) {
     error.value = batchError(e)
@@ -101,7 +104,10 @@ async function control(action: string) {
       {{ uiText(reasons[run.stopReason] ?? run.stopReason) }}
     </p>
     <p v-if="error" role="alert">{{ uiText(error) }}</p>
-    <div class="op-row wrap" v-if="!run.endedAt">
+    <p v-if="run.historyError" role="alert">
+      {{ uiText('批量历史存储异常，已停止等待项。请核对实际执行结果。') }}
+    </p>
+    <div class="op-row wrap" v-if="!run.endedAt && !archived">
       <button
         v-if="!run.stopReason"
         :disabled="busy"

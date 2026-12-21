@@ -5,6 +5,8 @@ import { uiText } from '../i18n'
 import { endpoint } from '../ops/store'
 import { useMonitor, type AlertRecord, type Host } from './store'
 import HostDetails from './HostDetails.vue'
+import Archive from './Archive.vue'
+import Presets from './Presets.vue'
 import {
   concurrencyChoices,
   cooldownChoices,
@@ -19,6 +21,7 @@ import {
 } from './model'
 
 const props = defineProps<{ saveSettings: (settings: MonitorSettings) => Promise<void> }>()
+const emit = defineEmits<{ close: [] }>()
 const monitor = useMonitor()
 const draft = ref({ ...monitor.settings })
 const search = ref('')
@@ -199,6 +202,9 @@ function alertValue(alert: AlertRecord) {
       </div>
     </div>
     <p v-if="monitor.error" role="alert" class="monitor-error">{{ uiText(monitor.error) }}</p>
+    <p v-if="monitor.archiveError" role="alert" class="monitor-error">
+      {{ uiText(monitor.archiveError) }}
+    </p>
     <div class="monitor-summary">
       <div>
         <small>{{ uiText('已选择的在线连接') }}</small>
@@ -217,6 +223,14 @@ function alertValue(alert: AlertRecord) {
         <b :class="{ warning: monitor.alerts.length }">{{ monitor.alerts.length }}</b>
       </div>
     </div>
+
+    <Presets
+      :draft="draft"
+      :disabled="enqueued || saving"
+      @load="draft = $event"
+      @connect="emit('close')"
+    />
+    <Archive />
 
     <details
       class="monitor-fold targets"

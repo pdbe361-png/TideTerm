@@ -13,6 +13,7 @@ use russh::ChannelMsg;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -80,6 +81,10 @@ pub struct Snapshot {
     pub ended_at: Option<u64>,
     pub paused: bool,
     pub stop_reason: String,
+    #[serde(default)]
+    pub history_error: bool,
+    #[serde(default)]
+    pub keep_output: bool,
     pub rows: Vec<Row>,
 }
 
@@ -112,12 +117,15 @@ struct RunData {
     snapshot: Snapshot,
     outputs: Vec<Option<Output>>,
     identities: Vec<Identity>,
+    revision: u64,
 }
 struct Run {
     data: Mutex<RunData>,
     cancel: CancellationToken,
     wake: Notify,
     done: Notify,
+    finalized: AtomicBool,
+    persisted: AtomicU64,
 }
 impl Run {
     fn new(plan: &Plan) -> Arc<Self> {
@@ -142,6 +150,7 @@ impl Run {
             data: Mutex::new(RunData {
                 outputs: vec![None; rows.len()],
                 identities: plan.prepared.iter().map(|p| p.identity.clone()).collect(),
+                revision: 1,
                 snapshot: Snapshot {
                     run: plan.review.token.clone(),
                     name: plan.review.name.clone(),
@@ -152,13 +161,63 @@ impl Run {
                     ended_at: None,
                     paused: false,
                     stop_reason: String::new(),
+                    history_error: false,
+                    keep_output: plan.keep_output,
                     rows,
                 },
             }),
             cancel: CancellationToken::new(),
             wake: Notify::new(),
             done: Notify::new(),
+            finalized: AtomicBool::new(false),
+            persisted: AtomicU64::new(0),
         })
+    }
+    async fn persist(&self, store: &Storage) -> Result {
+        let (record, revision) = {
+            let data = self.data.lock().map_err(|_| "busy")?;
+            if self.persisted.load(Ordering::Relaxed) == data.revision {
+                return Ok(());
+            }
+            (
+                crate::batch_history::Record {
+                    snapshot: data.snapshot.clone(),
+                    stamps: data.identities.iter().map(Identity::stamp).collect(),
+                    outputs: data
+                        .outputs
+                        .iter()
+                        .zip(&data.snapshot.rows)
+                        .map(|(out, row)| {
+                            out.as_ref().and_then(|o| {
+                                crate::batch_history::retained(
+                                    o,
+                                    row.has_secret,
+                                    data.snapshot.keep_output,
+                                )
+                            })
+                        })
+                        .collect(),
+                    owner: std::process::id(),
+                    updated: now(),
+                    keep_output: data.snapshot.keep_output,
+                },
+                data.revision,
+            )
+        };
+        crate::batch_history::write(store, record).await?;
+        self.persisted.store(revision, Ordering::Relaxed);
+        Ok(())
+    }
+    fn history_failed(&self) {
+        if let Ok(mut data) = self.data.lock() {
+            if !data.snapshot.history_error {
+                data.revision += 1;
+            }
+            data.snapshot.history_error = true;
+            if data.snapshot.ended_at.is_none() {
+                Self::pending(&mut data.snapshot, "storage", Phase::Skipped);
+            }
+        }
     }
     fn snapshot(&self) -> Result<Snapshot> {
         Ok(self.data.lock().map_err(|_| "busy")?.snapshot.clone())
@@ -179,6 +238,7 @@ impl Run {
         if let Ok(mut data) = self.data.lock() {
             if data.snapshot.ended_at.is_none() {
                 Self::pending(&mut data.snapshot, reason, Phase::Cancelled);
+                data.revision += 1;
                 self.cancel.cancel();
                 self.wake.notify_one();
             }
@@ -201,6 +261,7 @@ impl Run {
             _ => return Err("invalid".into()),
         }
         self.wake.notify_one();
+        data.revision += 1;
         Ok(())
     }
     fn start_row(&self, index: usize) -> bool {
@@ -219,6 +280,7 @@ impl Run {
         }
         row.phase = Phase::Running;
         row.started_at = Some(now());
+        data.revision += 1;
         true
     }
     fn finish_row(&self, index: usize, result: Finished, elapsed: u64) {
@@ -231,6 +293,7 @@ impl Run {
             row.elapsed_ms = elapsed;
             row.finished_at = Some(now());
             data.outputs[index] = Some(result.output);
+            data.revision += 1;
             if result.phase.failure()
                 && data.snapshot.schedule.stop_on_failure
                 && data.snapshot.stop_reason.is_empty()
@@ -254,7 +317,11 @@ impl Run {
             }
             data.snapshot.ended_at = Some(now());
             data.snapshot.paused = false;
+            data.revision += 1;
         }
+    }
+    fn finalized(&self) {
+        self.finalized.store(true, Ordering::Release);
         self.done.notify_one();
     }
 }
@@ -272,7 +339,7 @@ impl BatchState {
         inner
             .run
             .as_ref()
-            .is_some_and(|run| run.snapshot().map_or(true, |s| s.ended_at.is_none()))
+            .is_some_and(|run| !run.finalized.load(Ordering::Acquire))
     }
     fn current(&self) -> Result<Option<Arc<Run>>> {
         Ok(self.0.lock().map_err(|_| "busy")?.run.clone())
@@ -292,7 +359,7 @@ impl BatchState {
             let _ = timeout(Duration::from_secs(3), async {
                 loop {
                     let done = run.done.notified();
-                    if run.snapshot().map_or(true, |s| s.ended_at.is_some()) {
+                    if run.finalized.load(Ordering::Acquire) {
                         break;
                     }
                     done.await;
@@ -301,27 +368,37 @@ impl BatchState {
             .await;
         }
     }
-    fn check_retry(&self, retry: &Retry, plan: &Plan) -> Result {
-        let run = self.current()?.ok_or("stale")?;
-        let data = run.data.lock().map_err(|_| "busy")?;
-        if data.snapshot.run != retry.run
-            || data.snapshot.ended_at.is_none()
-            || data.snapshot.template != plan.template
-            || data.snapshot.source != plan.source
+    async fn check_retry(&self, store: &Storage, retry: &Retry, plan: &Plan) -> Result {
+        let (snapshot, stamps) = if let Some(run) = self
+            .current()?
+            .filter(|run| run.snapshot().is_ok_and(|s| s.run == retry.run))
+        {
+            let data = run.data.lock().map_err(|_| "busy")?;
+            (
+                data.snapshot.clone(),
+                data.identities
+                    .iter()
+                    .map(Identity::stamp)
+                    .collect::<Vec<_>>(),
+            )
+        } else {
+            let record = crate::batch_history::read(store, &retry.run).await?;
+            (record.snapshot, record.stamps)
+        };
+        if snapshot.ended_at.is_none()
+            || snapshot.template != plan.template
+            || (plan.source.is_some() && snapshot.source != plan.source)
         {
             return Err("stale".into());
         }
         for p in &plan.prepared {
-            let index = data
-                .snapshot
+            let index = snapshot
                 .rows
                 .iter()
                 .position(|row| row.target.profile_id == p.binding.profile_id)
                 .ok_or("stale")?;
-            if !data.snapshot.rows[index]
-                .phase
-                .retryable(retry.checked_unknown)
-                || !data.identities[index].same_target(&p.identity)
+            if !snapshot.rows[index].phase.retryable(retry.checked_unknown)
+                || stamps.get(index) != Some(&p.identity.stamp())
             {
                 return Err("retry".into());
             }
@@ -353,7 +430,7 @@ pub async fn batch_preview(
     });
     let plan = batch_plan::prepare(&db, &s, request).await?;
     if let Some(retry) = retry.as_ref() {
-        state.check_retry(retry, &plan)?;
+        state.check_retry(&db, retry, &plan).await?;
     }
     let review = plan.review.clone();
     let mut inner = state.0.lock().map_err(|_| "busy")?;
@@ -412,6 +489,12 @@ pub async fn batch_start(
             return Err("stale".into());
         }
         inner.run = Some(run.clone());
+    }
+    if run.persist(&db).await.is_err() {
+        run.history_failed();
+        run.end();
+        run.finalized();
+        return Err("storage".into());
     }
     let store = db.inner().clone();
     tokio::spawn(dispatch(store, run, plan));
@@ -608,6 +691,9 @@ async fn dispatch(store: Storage, run: Arc<Run>, plan: Plan) {
     let mut tasks = JoinSet::new();
     let mut indexes = HashMap::new();
     loop {
+        if run.persist(&store).await.is_err() {
+            run.history_failed();
+        }
         let snap = match run.snapshot() {
             Ok(s) => s,
             Err(_) => break,
@@ -637,6 +723,11 @@ async fn dispatch(store: Storage, run: Arc<Run>, plan: Plan) {
                 run.finish_row(index, Finished::error(Phase::NotStarted, "worker"), 0);
                 continue;
             };
+            if run.persist(&store).await.is_err() {
+                run.finish_row(index, Finished::error(Phase::NotStarted, "storage"), 0);
+                run.history_failed();
+                continue;
+            }
             let context = store.clone();
             let cancel = run.cancel.clone();
             let start = Instant::now();
@@ -667,6 +758,10 @@ async fn dispatch(store: Storage, run: Arc<Run>, plan: Plan) {
         }
     }
     run.end();
+    if run.persist(&store).await.is_err() {
+        run.history_failed();
+    }
+    run.finalized();
 }
 
 #[cfg(test)]

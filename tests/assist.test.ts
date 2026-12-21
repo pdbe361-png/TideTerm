@@ -44,6 +44,31 @@ it('T59 过滤敏感输入、控制符和隐私前缀', () => {
     expect(permitted(value)).toBe(false)
   expect(permitted('ls -la /tmp')).toBe(true)
 })
+it('T263 深层脚本路径可记录和推荐，长秘密参数继续过滤', () => {
+  const path = '/opt/example_project_service/scripts/refresh.sh'
+  const entry = { source: '历史', text: path, help: '' }
+  for (const value of [
+    path,
+    path.slice(0, -3),
+    'bash ' + path,
+    './example_project_service/scripts/refresh.sh',
+  ])
+    expect(permitted(value)).toBe(true)
+  for (const value of [
+    path + ' ' + 'x'.repeat(60),
+    path + ' --token=fixture',
+    '/opt/' + 'x'.repeat(60) + '/refresh.sh',
+    'echo aAa012+/Az9Bz1Ee6uxVZZuXAz8fe3Wuez300=',
+  ])
+    expect(permitted(value)).toBe(false)
+  expect(
+    suggest(path.slice(0, -3), [entry], '', 7, {
+      hintBuiltin: false,
+      hintParams: false,
+      prefixOnly: true,
+    })[0].text,
+  ).toBe(path)
+})
 it('T60 500 条历史检索耗时与候选数量', () => {
   const list = Array.from({ length: 500 }, (_, i) => ({
     text: 'docker logs ' + i,

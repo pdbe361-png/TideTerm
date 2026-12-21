@@ -64,6 +64,8 @@ pub struct Request {
     pub overrides: HashMap<String, HashMap<String, String>>,
     pub schedule: Schedule,
     pub retry: Option<Retry>,
+    #[serde(default)]
+    pub keep_output: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -91,6 +93,28 @@ fn address(profile: &Profile) -> String {
     format!("{}@{}:{}", profile.user, profile.host, profile.port)
 }
 impl Identity {
+    pub fn stamp(&self) -> String {
+        use sha2::{Digest, Sha256};
+        fn login(p: &Profile, pin: &str) -> serde_json::Value {
+            serde_json::json!([
+                p.id,
+                p.host.to_lowercase(),
+                p.port,
+                p.user,
+                p.auth,
+                p.key_path,
+                p.jump_id,
+                p.blocked,
+                p.meta.as_ref().map_or("", |m| m.env.as_str()),
+                pin
+            ])
+        }
+        let data = serde_json::json!([
+            login(&self.profile, &self.pin),
+            self.jump.as_ref().map(|(p, pin)| login(p, pin))
+        ]);
+        format!("{:x}", Sha256::digest(data.to_string().as_bytes()))
+    }
     pub fn target(&self, binding: &Binding) -> TargetInfo {
         let p = &self.profile;
         TargetInfo {
@@ -105,15 +129,6 @@ impl Identity {
             jump: self.jump.as_ref().map(|(p, _)| address(p)),
             jump_fingerprint: self.jump.as_ref().map(|(_, pin)| pin.clone()),
         }
-    }
-    pub fn same_target(&self, other: &Self) -> bool {
-        self.profile.same_login(&other.profile)
-            && self.pin == other.pin
-            && match (&self.jump, &other.jump) {
-                (None, None) => true,
-                (Some((a, ap)), Some((b, bp))) => a.same_login(b) && ap == bp,
-                _ => false,
-            }
     }
 }
 
@@ -248,6 +263,7 @@ pub struct Plan {
     pub prepared: Vec<Prepared>,
     pub template: TaskTemplate,
     pub source: Option<TemplateRef>,
+    pub keep_output: bool,
     pub expires: Instant,
 }
 
@@ -323,6 +339,7 @@ pub async fn prepare(store: &Storage, sessions: &Sessions, request: Request) -> 
         prepared,
         template: request.template,
         source: request.source,
+        keep_output: request.keep_output,
         expires: Instant::now() + std::time::Duration::from_secs(300),
     })
 }

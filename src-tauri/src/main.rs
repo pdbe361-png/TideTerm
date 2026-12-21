@@ -5,6 +5,7 @@ mod audit;
 mod backup;
 mod batch;
 mod batch_catalog;
+mod batch_history;
 mod batch_plan;
 mod batch_run;
 mod browse;
@@ -16,6 +17,7 @@ mod desktop;
 mod diagnostics;
 mod drafts;
 mod external_edit;
+mod file_bulk;
 mod file_state;
 mod hello;
 mod identity;
@@ -30,6 +32,7 @@ mod lock;
 mod maintenance;
 mod metrics;
 mod monitor;
+mod monitor_archive;
 mod monitor_data;
 mod notice;
 mod online;
@@ -296,6 +299,10 @@ fn main() {
                 batch_run::batch_status,
                 batch_run::batch_output,
                 batch_run::batch_control,
+                batch_history::batch_history_list,
+                batch_history::batch_history_read,
+                batch_history::batch_history_output,
+                batch_history::batch_history_export,
                 organizer::ops_list,
                 organizer::startup_workspace,
                 organizer::ops_put,
@@ -317,6 +324,16 @@ fn main() {
                 monitor::monitor_start,
                 monitor::monitor_stop,
                 monitor::monitor_status,
+                monitor_archive::monitor_archive_settings,
+                monitor_archive::monitor_archive_record,
+                monitor_archive::monitor_archive_query,
+                monitor_archive::monitor_archive_ack,
+                monitor_archive::monitor_archive_export,
+                monitor_archive::monitor_presets,
+                monitor_archive::monitor_preset_put,
+                monitor_archive::monitor_preset_delete,
+                monitor_archive::monitor_webhook_config,
+                monitor_archive::monitor_webhook_test,
                 remote::remote_text,
                 remote::external_text,
                 external_edit::external_edit_list,
@@ -347,6 +364,9 @@ fn main() {
                 backup::isolated_storage,
                 backup::config_snapshots,
                 actions::file_action,
+                file_bulk::file_bulk_preview,
+                file_bulk::file_bulk_apply,
+                file_bulk::file_link_target,
                 actions::directory_mode_preview,
                 actions::directory_mode_apply,
                 transfer_control::transfer_preferences,

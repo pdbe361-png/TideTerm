@@ -18,6 +18,7 @@ import {
 import BatchTargets from './BatchTargets.vue'
 import BatchTemplateEditor from './BatchTemplateEditor.vue'
 import BatchResults from './BatchResults.vue'
+import BatchHistory from './BatchHistory.vue'
 import { batchSelection } from './batchSelection'
 
 const emit = defineEmits<{ close: [] }>()
@@ -34,7 +35,9 @@ const template = ref(defaultTemplate()),
   review = ref<Review>(),
   run = ref<Run>(),
   busy = ref(false),
-  showResults = ref(false)
+  showResults = ref(false),
+  showHistory = ref(false),
+  keepOutput = ref(false)
 const retry = ref<{ run: string; checkedUnknown: boolean }>()
 const active = computed(() => !!run.value && !run.value.endedAt)
 const chosen = computed(() =>
@@ -125,6 +128,7 @@ async function prepare() {
         ),
         schedule: schedule.value,
         retry: retry.value ?? null,
+        keepOutput: keepOutput.value,
       },
     })
   } catch (e) {
@@ -150,6 +154,7 @@ async function start() {
     overrides.value = {}
     retry.value = undefined
     showResults.value = true
+    showHistory.value = false
     await refreshStatus()
   } catch (e) {
     review.value = undefined
@@ -158,8 +163,8 @@ async function start() {
     busy.value = false
   }
 }
-function retryRows(unknown: boolean) {
-  const current = run.value
+function retryRows(unknown: boolean, historic?: Run) {
+  const current = historic ?? run.value
   if (!current?.endedAt) return
   const rows = current.rows.filter((r) =>
     unknown
@@ -168,16 +173,27 @@ function retryRows(unknown: boolean) {
   )
   selected.value = rows.map((r) => r.target.profileId)
   template.value = JSON.parse(JSON.stringify(current.template))
-  templateId.value = current.source?.id ?? ''
+  templateId.value = historic ? '' : (current.source?.id ?? '')
   name.value = current.name
   schedule.value = { ...current.schedule }
   values.value = {}
   overrides.value = {}
   retry.value = { run: current.run, checkedUnknown: unknown }
   showResults.value = false
+  showHistory.value = false
+  keepOutput.value = !!current.keepOutput
 }
 function newTask() {
   retry.value = undefined
+  showResults.value = false
+  showHistory.value = false
+}
+function openResults() {
+  showResults.value = true
+  showHistory.value = false
+}
+function openHistory() {
+  showHistory.value = true
   showResults.value = false
 }
 onBeforeUnmount(() => {
@@ -193,24 +209,32 @@ onBeforeUnmount(() => {
     <p v-if="error" role="alert">{{ uiText(error) }}</p>
     <div class="op-row task-switch">
       <button
-        :class="{ primary: !showResults }"
+        :class="{ primary: !showResults && !showHistory }"
         :disabled="active || busy || !!review"
         @click="newTask"
       >
         {{ uiText('配置批量任务') }}
       </button>
       <button
-        :class="{ primary: showResults }"
+        :class="{ primary: showResults && !showHistory }"
         :disabled="!run || busy || !!review"
-        @click="showResults = true"
+        @click="openResults"
       >
         {{ uiText('执行结果') }}
+      </button>
+      <button
+        :class="{ primary: showHistory }"
+        :disabled="busy || !!review"
+        @click="openHistory"
+      >
+        {{ uiText('批量任务历史') }}
       </button>
       <span class="grow"></span>
       <small v-if="active">{{ uiText('批量任务在当前窗口后台运行') }}</small>
     </div>
+    <BatchHistory v-if="showHistory" @retry="(historic, unknown) => retryRows(unknown, historic)" />
     <BatchResults
-      v-if="showResults && run"
+      v-else-if="showResults && run"
       :run="run"
       @changed="refreshStatus"
       @retry="retryRows"
@@ -320,6 +344,11 @@ onBeforeUnmount(() => {
           {{ uiText('失败后停止排队') }}
         </label>
       </div>
+      <label class="op-row">
+        <input v-model="keepOutput" type="checkbox" :disabled="busy" />
+        {{ uiText('保存脱敏输出到任务历史') }}
+        <small>{{ uiText('含敏感参数的执行输出不写入历史。') }}</small>
+      </label>
       <div class="op-actions">
         <small class="grow">{{ uiText('仅使用上方已认证的可写 SSH 连接。') }}</small>
         <button class="primary" :disabled="!canPreview" @click="prepare">

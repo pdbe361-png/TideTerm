@@ -18,6 +18,8 @@ import RecoveryList from './RecoveryList.vue'
 import SyncDialog from './SyncDialog.vue'
 import FileSearch from './FileSearch.vue'
 import FileAction from './FileAction.vue'
+import FileBulk from './FileBulk.vue'
+import LinkTarget from './LinkTarget.vue'
 import './file-tools.css'
 import DirectoryPane from './DirectoryPane.vue'
 
@@ -79,6 +81,36 @@ const action = ref<{
   create: boolean
   operation?: 'rename' | 'delete' | 'touch' | 'mkdir'
 }>()
+const bulkAction = ref<{ paths: string[]; operation: 'rename' | 'owner' }>()
+const linkPath = ref('')
+function openBulk(names: string[], operation: 'rename' | 'owner') {
+  if (!currentTarget() || remote.state.busy || q.current) return
+  if (readOnly.value) {
+    emit('notify', '当前连接已启用只读保护')
+    return
+  }
+  if (names.length > 100) {
+    emit('notify', '单次最多选择 100 个文件项目。')
+    return
+  }
+  const paths = names.map(remote.child)
+  if (paths.length && paths.every(acceptable)) bulkAction.value = { paths, operation }
+}
+function doneBulk(message: string) {
+  bulkAction.value = undefined
+  void refresh()
+  emit('notify', message)
+}
+function openLink(name: string) {
+  if (currentTarget() && !remote.state.busy && acceptable(remote.child(name)))
+    linkPath.value = remote.child(name)
+}
+async function loadLink(path: string, dir: boolean) {
+  linkPath.value = ''
+  if (!currentTarget() || !acceptable(path)) return
+  await remote.load(dir ? path : path.slice(0, path.lastIndexOf('/')) || '/')
+  if (!dir) emit('notify', '已定位链接目标所在目录。')
+}
 function openActions(name = '', operation?: 'rename' | 'delete' | 'touch' | 'mkdir') {
   if (!currentTarget() || remote.state.busy || q.current) return
   if (readOnly.value && (!name || operation)) {
@@ -278,6 +310,11 @@ watch(
 )
 const comparing = ref(false)
 const searchRoot = ref('')
+const logSearch = ref(false)
+function openSearch(path: string, logs = false) {
+  searchRoot.value = path
+  logSearch.value = logs
+}
 function editFile(name: string, external = false) {
   if (currentTarget()) viewText(dest(name), undefined, external)
 }
@@ -293,6 +330,8 @@ watch(
   (on) => {
     if (!on) {
       action.value = undefined
+      bulkAction.value = undefined
+      linkPath.value = ''
       cd.value = ''
       cdTarget.value = ''
     }
@@ -545,7 +584,7 @@ onBeforeUnmount(() => {
       </select>
       <button
         :disabled="!remote.state.listing.path || remote.state.busy"
-        @click="searchRoot = remote.state.listing.path"
+        @click="openSearch(remote.state.listing.path)"
         :title="uiText('查找文件内容')"
       >
         {{ uiText('内容搜索') }}
@@ -606,6 +645,7 @@ onBeforeUnmount(() => {
       :root="searchRoot"
       :label="uiMessage(tabAddress(tab))"
       :id="id"
+      :logs="logSearch"
       @close="searchRoot = ''"
       @open="viewText"
     />
@@ -618,6 +658,23 @@ onBeforeUnmount(() => {
       :initial-operation="action.operation"
       @close="action = undefined"
       @done="doneAction"
+    />
+    <FileBulk
+      v-if="active && bulkAction"
+      :id="id"
+      :paths="bulkAction.paths"
+      :operation="bulkAction.operation"
+      :label="tabAddress(tab)"
+      @close="bulkAction = undefined"
+      @done="doneBulk"
+    />
+    <LinkTarget
+      v-if="active && linkPath"
+      :id="id"
+      :path="linkPath"
+      :label="tabAddress(tab)"
+      @close="linkPath = ''"
+      @navigate="loadLink"
     />
     <div class="directories">
       <DirectoryPane
@@ -659,6 +716,9 @@ onBeforeUnmount(() => {
         :running="!!q.current"
         @file="begin($event)"
         @actions="openActions"
+        @bulk="openBulk"
+        @link="openLink"
+        @log-search="openSearch($event, true)"
         @edit="editFile"
       />
     </div>

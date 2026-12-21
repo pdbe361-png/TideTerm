@@ -4,7 +4,7 @@ TideTerm 是面向 Windows 的桌面 SSH 客户端。它提供多会话终端、
 
 TideTerm is a desktop SSH client for Windows with multi-session terminals, command suggestions, file transfers, and operations tooling.
 
-当前源码版本为 **1.2.0**。新增批量运维、目标集、参数化命令和脚本模板、独立 SSH 执行通道、多服务器并发与分批调度、逐机结果及未知状态核验。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
+当前源码版本为 **1.2.1**。新增批量任务历史和导出、历史监控和告警、监控策略与 Webhook、批量文件重命名及属主、符号链接导航、远端日志搜索、终端复用和固定运维头部。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
 
 ## 功能
 
@@ -19,6 +19,16 @@ TideTerm is a desktop SSH client for Windows with multi-session terminals, comma
 - 主密码、Windows Hello 与离机锁定、生产命令确认、只读连接、脱敏操作审计、加密配置备份和自动快照。
 - 敏感终端内容遮罩、可选剪贴板过期清理、浅色/深色/系统主题、独立配置和便携数据目录。
 - GitHub 在线检查与下载、绑定版本的 Tauri 更新签名及历史回退、本地安装管理、Authenticode 发布文件验证和配置快照。
+
+## 1.2.1 使用指南
+
+- **批量运维 → 批量任务历史**：任务元数据自动保留在本机加密数据库，按任务名、目标和结果筛选，选择要导出的历史任务。可以按次选择保存脱敏输出，含运行时敏感参数的目标跳过输出归档。失败或未知状态的目标需要重新核验并预览；未知远端状态先核对实际执行情况。
+- **综合监控 → 监控历史**：查看已保存会话的每分钟历史采样、趋势、峰值排行和告警确认，按项目、分组及会话筛选并导出。默认 7 天、32 MiB 加密记录预算，提供保存开关和期限/预算设置。
+- **综合监控 → 监控策略与通知**：保留目标和采样告警参数，载入已认证的当前连接后明确启动。Webhook 默认关闭，启用后发送会话名称及告警指标到用户配置的 HTTPS URL；提供测试通知及移除入口。
+- **远程文件面板**：Ctrl/Shift 多选后右键批量重命名或修改 UID/GID。目录递归操作先查看范围与跳过项，确认时复核。双击符号链接可核验并导航真实路径；右键目录可搜索远端日志。
+- **运维中心 → 终端复用**：检测现有 tmux/screen 会话，确认后将命令填入当前命令栏，用户确认发送。重连后重新检测。各运维页面标题及关闭按钮固定可见，内容独立滚动。普通深层脚本路径可进入命令历史和下拉候选。
+
+使用 `./run.ps1 phase121-test` 运行专项及相关桌面回归。
 
 ## 构建
 
@@ -35,7 +45,7 @@ npm run desktop
 ./run.ps1 package
 ```
 
-产物保存在 `artifacts/1.2.0/`，包括 NSIS 安装包、便携 ZIP、SHA-256 校验清单、版本绑定的签名与 `latest.json`。GitHub Actions 在推送对应版本标签后构建、测试和验证 Release 草稿，并发布验证通过的五项资产。
+产物保存在 `artifacts/1.2.1/`，包括 NSIS 安装包、便携 ZIP、SHA-256 校验清单、版本绑定的签名与 `latest.json`。GitHub Actions 在推送对应版本标签后构建、测试和验证 Release 草稿，并发布验证通过的五项资产。
 
 如当前 Windows 用户具有受信任的代码签名证书及私钥，可设置环境变量 `TIDETERM_SIGN_THUMBPRINT` 和 `TIDETERM_SIGN_TIMESTAMP`，分别提供证书指纹及 RFC 3161 时间戳服务，再构建签名包。
 

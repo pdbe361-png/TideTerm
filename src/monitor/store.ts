@@ -80,8 +80,10 @@ export const useMonitor = defineStore('monitor', () => {
   const unread = ref(0)
   const alertRevision = ref(0)
   const error = ref('')
+  const archiveError = ref('')
   const settings = ref(defaultMonitorSettings())
   const previous = new Map<string, Snapshot>()
+  const archivedMinute = new Map<string, number>()
   const intentional = new Set<string>()
   const engine = new MonitorAlerts()
   const running = computed(() => phase.value === 'starting' || phase.value === 'running')
@@ -109,15 +111,38 @@ export const useMonitor = defineStore('monitor', () => {
     if (validMonitorSettings(value)) settings.value = { ...value }
   }
 
-  function record(host: Host, received: Alert[]) {
-    if (!received.length) return
-    for (const alert of received) {
-      alerts.value.unshift({ ...alert, id: uid(), name: host.name })
+  function record(host: Host, received: Alert[], point?: Point) {
+    const created = received.map((alert) => ({ ...alert, id: uid(), name: host.name }))
+    if (created.length) {
+      for (const alert of created) alerts.value.unshift(alert)
+      if (alerts.value.length > ALERT_LIMIT) alerts.value.splice(ALERT_LIMIT)
+      unread.value = Math.min(999, unread.value + received.length)
+      alertRevision.value++
+      if (settings.value.desktopAlert) void invoke('monitor_notice').catch(() => {})
     }
-    if (alerts.value.length > ALERT_LIMIT) alerts.value.splice(ALERT_LIMIT)
-    unread.value = Math.min(999, unread.value + received.length)
-    alertRevision.value++
-    if (settings.value.desktopAlert) void invoke('monitor_notice').catch(() => {})
+    const key = host.id.connectionId
+    const minute = point ? Math.floor(point.time / 60_000) : undefined
+    const newPoint = minute !== undefined && minute !== archivedMinute.get(key)
+    if (newPoint) archivedMinute.set(key, minute)
+    if ((!newPoint && !created.length) || !run.value) return
+    const expected = run.value
+    void invoke('monitor_archive_record', {
+      run: expected,
+      id: host.id,
+      point: newPoint ? point : null,
+      alerts: created.map(({ id, time, kind, subject, value, threshold }) => ({
+        id,
+        time,
+        kind,
+        subject,
+        value,
+        threshold,
+      })),
+    }).catch((reason) => {
+      if (run.value !== expected || reason === 'stale' || reason === 'locked') return
+      if (newPoint && archivedMinute.get(key) === minute) archivedMinute.delete(key)
+      archiveError.value = '监控历史保存失败，请检查本地数据库。'
+    })
   }
 
   function markRead() {
@@ -164,6 +189,7 @@ export const useMonitor = defineStore('monitor', () => {
         record(
           host,
           engine.sample(key, point, event.sample.data, settings.value, performance.now()),
+          point,
         )
         break
       }
@@ -217,6 +243,8 @@ export const useMonitor = defineStore('monitor', () => {
     selected.value = next.map((host) => host.id.connectionId)
     configure(value)
     previous.clear()
+    archivedMinute.clear()
+    archiveError.value = ''
     intentional.clear()
     if (resume) engine.resetInventory()
     else engine.clear()
@@ -273,6 +301,8 @@ export const useMonitor = defineStore('monitor', () => {
     hosts.value = []
     activeHost.value = ''
     previous.clear()
+    archivedMinute.clear()
+    archiveError.value = ''
     intentional.clear()
     engine.clear()
     clearAlerts()
@@ -295,6 +325,7 @@ export const useMonitor = defineStore('monitor', () => {
     unread,
     alertRevision,
     error,
+    archiveError,
     settings,
     running,
     busy,

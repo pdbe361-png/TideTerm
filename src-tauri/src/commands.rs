@@ -84,7 +84,7 @@ pub async fn select_key() -> Option<String> {
         .map(|f| f.path().to_string_lossy().into_owned())
 }
 
-fn publish_terminal_output(path: &Path, bytes: &[u8]) -> Result {
+pub(crate) fn publish_terminal_output(path: &Path, bytes: &[u8]) -> Result {
     let parent = path.parent().ok_or("write")?;
     let mut output = tempfile::NamedTempFile::new_in(parent).map_err(|_| "write")?;
     output.write_all(bytes).map_err(|_| "write")?;

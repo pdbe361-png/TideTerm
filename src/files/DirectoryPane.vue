@@ -60,6 +60,9 @@ const emit = defineEmits<{
   edit: [name: string, external?: boolean]
   batch: [names?: string[]]
   actions: [name: string, operation?: 'rename' | 'delete' | 'touch' | 'mkdir']
+  bulk: [names: string[], operation: 'rename' | 'owner']
+  link: [name: string]
+  logSearch: [path: string]
   copy: [path: string]
   terminalPath: [path: string]
   cd: [path: string]
@@ -336,7 +339,11 @@ function checkItem(item: Entry, event: MouseEvent) {
   input.checked = checked.value.has(item.name)
 }
 function activate(item: Entry) {
-  if (!props.active || state.busy || item.special) return
+  if (!props.active || state.busy) return
+  if (item.special) {
+    if (!props.local && item.symlink) emit('link', item.name)
+    return
+  }
   selectItem(item)
   if (item.dir) navigate(child(item.name))
   else {
@@ -365,7 +372,12 @@ function fileClick(item: Entry, event: MouseEvent) {
     activate(item)
 }
 function fileDouble(item: Entry, event: MouseEvent) {
-  if (!event.ctrlKey && !event.metaKey && !event.shiftKey && activation(item) === 'double')
+  if (
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    (activation(item) === 'double' || (!props.local && item.symlink))
+  )
     activate(item)
 }
 function rowClick(item: Entry, event: MouseEvent) {
@@ -382,6 +394,12 @@ const menuItems = computed<MenuEntry[]>(() => {
   if (menu.value.selected && menu.value.selected.length > 1)
     return [
       { id: 'batchSelected', label: props.local ? '上传所选' : '下载所选' },
+      ...(!props.local
+        ? [
+            { id: 'batchRename', label: '批量重命名', disabled: props.running },
+            { id: 'batchOwner', label: '修改所有者和所属组', disabled: props.running },
+          ]
+        : []),
       { id: 'copySelected', label: '复制所选路径' },
       { id: 'clearSelection', label: '取消选择' },
     ]
@@ -398,14 +416,22 @@ const menuItems = computed<MenuEntry[]>(() => {
             { id: 'mkdir', label: '新建目录', disabled: props.running },
             { id: 'touch', label: '新建文件', disabled: props.running },
             { id: 'cd', label: '在终端切换到此目录' },
+            { id: 'logSearch', label: '搜索远端日志' },
           ]),
     ]
   const rows: MenuEntry[] = [{ id: 'copy', label: '复制完整路径' }]
-  if (item.special) return rows
+  if (item.special) {
+    if (!props.local && item.symlink) rows.unshift({ id: 'link', label: '查看链接目标' })
+    return rows
+  }
   if (item.dir) {
     rows.unshift({ id: 'open', label: '打开目录' })
     rows.push({ id: 'batchItem', label: props.local ? '上传此目录' : '下载此目录' })
-    if (!props.local) rows.push({ id: 'cd', label: '在终端切换到此目录' })
+    if (!props.local)
+      rows.push(
+        { id: 'cd', label: '在终端切换到此目录' },
+        { id: 'logSearch', label: '搜索远端日志' },
+      )
   } else {
     rows.unshift({ id: 'transfer', label: props.local ? '上传文件' : '下载文件' })
     if (!props.local)
@@ -420,6 +446,7 @@ const menuItems = computed<MenuEntry[]>(() => {
     rows.push(
       { id: 'terminal', label: '填入终端路径' },
       { id: 'rename', label: '重命名', disabled: props.running },
+      { id: 'owner', label: '修改所有者和所属组', disabled: props.running },
       { id: 'details', label: '属性与更多操作', disabled: props.running },
       { id: 'delete', label: '删除', danger: true, disabled: props.running },
     )
@@ -449,7 +476,14 @@ async function focusItem(name: string) {
   button?.focus()
 }
 function rowKey(event: KeyboardEvent, item: Entry) {
-  if (!props.active || state.busy || item.special) return
+  if (!props.active || state.busy) return
+  if (item.special) {
+    if (!props.local && item.symlink && event.key === 'Enter') {
+      event.preventDefault()
+      emit('link', item.name)
+    }
+    return
+  }
   const key = event.key
   const control = event.ctrlKey || event.metaKey
   if (key === 'Enter') {
@@ -541,13 +575,17 @@ function selectAction(id: string) {
     )
   if (old && !item) return
   const path = item ? child(item.name) : target.path
-  if (['batchSelected', 'copySelected', 'clearSelection'].includes(id)) {
+  if (
+    ['batchSelected', 'copySelected', 'clearSelection', 'batchRename', 'batchOwner'].includes(id)
+  ) {
     const selected = target.selected ?? []
     const available = new Set(choices.value)
     if (!selected.length || selected.some((name) => !available.has(name))) return
     if (id === 'batchSelected') emit('batch', selected)
     else if (id === 'copySelected') emit('copy', selected.map(child).join('\n'))
-    else {
+    else if ((id === 'batchRename' || id === 'batchOwner') && !props.local && !props.running)
+      emit('bulk', selected, id === 'batchRename' ? 'rename' : 'owner')
+    else if (id === 'clearSelection') {
       state.checked = []
       highlighted.value = ''
       anchor.value = ''
@@ -556,6 +594,8 @@ function selectAction(id: string) {
   else if (id === 'resetWidths') emit('fileWidth', null, null)
   else if (id === 'choose') void choose()
   else if (id === 'copy') emit('copy', path)
+  else if (id === 'link' && !props.local && item?.symlink) emit('link', item.name)
+  else if (id === 'logSearch' && !props.local && (!item || item.dir)) emit('logSearch', path)
   else if (id === 'open' && item?.dir && !item.special) navigate(path)
   else if (id === 'transfer' && item && !item.dir && !item.special) emit('file', item)
   else if (id === 'batchItem' && item?.dir && !item.special) emit('itemBatch', item)
@@ -571,6 +611,7 @@ function selectAction(id: string) {
       if ((id === 'edit' || id === 'external') && item && !item.dir)
         emit('edit', item.name, id === 'external')
       else if ((id === 'rename' || id === 'delete') && item) emit('actions', item.name, id)
+      else if (id === 'owner' && item) emit('bulk', [item.name], 'owner')
       else if (id === 'details' && item) emit('actions', item.name)
       else if ((id === 'touch' || id === 'mkdir') && !item) emit('actions', '', id)
     }
@@ -826,7 +867,7 @@ function selectAction(id: string) {
             @dragend="endDrag"
             :title="item.name"
             :aria-label="item.name"
-            :disabled="state.busy || item.special"
+            :disabled="state.busy || (item.special && (local || !item.symlink))"
             @click="fileClick(item, $event)"
             @dblclick.prevent="fileDouble(item, $event)"
             @keydown="rowKey($event, item)"
@@ -867,7 +908,16 @@ function selectAction(id: string) {
             >
               <Ellipsis />
             </button>
-            <small v-if="item.special">{{ uiText('不支持') }}</small>
+            <button
+              v-if="item.symlink && !local"
+              class="icon tiny"
+              :aria-label="uiText('查看链接目标') + ' ' + item.name"
+              :disabled="state.busy"
+              @click="emit('link', item.name)"
+            >
+              <FolderOpen />
+            </button>
+            <small v-else-if="item.special">{{ uiText('不支持') }}</small>
             <template v-else-if="!item.dir">
               <small
                 v-if="

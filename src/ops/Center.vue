@@ -21,6 +21,7 @@ import {
 } from 'lucide-vue-next'
 import Batch from './Batch.vue'
 import BatchOperations from './BatchOperations.vue'
+import Multiplexer from './Multiplexer.vue'
 import Scripts from './Scripts.vue'
 import Docker from './Docker.vue'
 import Services from './Services.vue'
@@ -49,6 +50,7 @@ const pages = [
   { title: '容器管理', icon: Container, component: Docker },
   { title: '服务管理', icon: Boxes, component: Services },
   { title: '日志分析', icon: ChartColumn, component: Logs },
+  { title: '终端复用', icon: PanelsTopLeft, component: Multiplexer },
   { title: '工作区', icon: PanelsLeftBottom, component: Layouts },
   { title: '配置备份', icon: Archive, component: Backup },
   { title: '主机指纹', icon: ShieldCheck, component: KnownHosts },
@@ -65,7 +67,14 @@ const props = defineProps<{
   monitorStart?: boolean
   saveMonitorSettings: (settings: MonitorSettings) => Promise<void>
 }>()
-const emit = defineEmits<{ close: []; maintenance: [plan: MaintenanceRequest] }>()
+const emit = defineEmits<{
+  close: []
+  maintenance: [plan: MaintenanceRequest]
+  attach: [connection: string, command: string]
+}>()
+function attach(connection: string, command: string) {
+  emit('attach', connection, command)
+}
 function requestMaintenance(plan: MaintenanceRequest) {
   emit('maintenance', plan)
 }
@@ -125,24 +134,27 @@ function choose(index: number) {
           <X />
         </button>
       </header>
-      <p v-if="err" role="alert">{{ uiMessage(err) }}</p>
-      <component
-        v-else
-        :is="view.component"
-        :key="view.title"
-        v-bind="
-          view.component === Batch
-            ? { start }
-            : view.component === Configuration
-              ? { releaseVersion }
-              : view.component === Dashboard
-                ? { saveSettings: saveMonitorSettings }
-                : {}
-        "
-        @close="close"
-        @lock="locked = $event"
-        v-on="view.component === Configuration ? { execute: requestMaintenance } : {}"
-      />
+      <div class="op-content" :key="view.title">
+        <p v-if="err" role="alert">{{ uiMessage(err) }}</p>
+        <component
+          v-else
+          :is="view.component"
+          :key="view.title"
+          v-bind="
+            view.component === Batch
+              ? { start }
+              : view.component === Configuration
+                ? { releaseVersion }
+                : view.component === Dashboard
+                  ? { saveSettings: saveMonitorSettings }
+                  : {}
+          "
+          @close="close"
+          @lock="locked = $event"
+          @attach="attach"
+          v-on="view.component === Configuration ? { execute: requestMaintenance } : {}"
+        />
+      </div>
     </section>
   </dialog>
 </template>

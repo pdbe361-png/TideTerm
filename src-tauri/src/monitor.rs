@@ -4,6 +4,7 @@ use crate::{
     monitor_data::{self, Base, Details},
     session::{Id, Result, Sessions},
     sftp::Files,
+    storage::Profile,
 };
 use russh::ChannelMsg;
 use serde::{Deserialize, Serialize};
@@ -119,7 +120,15 @@ struct Active {
 }
 
 #[derive(Clone, Default)]
-pub struct MonitorState(Arc<Mutex<Option<Active>>>);
+pub struct MonitorState(
+    Arc<Mutex<Option<Active>>>,
+    Arc<Mutex<Option<ArchiveAccess>>>,
+);
+
+struct ArchiveAccess {
+    run: String,
+    targets: Vec<(Id, Profile)>,
+}
 
 struct RunGuard {
     state: MonitorState,
@@ -175,6 +184,19 @@ impl MonitorState {
                 active.cancel.cancel();
             }
         }
+        if let Ok(mut archive) = self.1.lock() {
+            *archive = None;
+        }
+    }
+
+    pub(crate) fn archive_profile(&self, run: &str, id: &Id) -> Result<Profile> {
+        let archive = self.1.lock().map_err(|_| "stale")?;
+        archive
+            .as_ref()
+            .filter(|access| access.run == run)
+            .and_then(|access| access.targets.iter().find(|(target, _)| target == id))
+            .map(|(_, profile)| profile.clone())
+            .ok_or_else(|| "stale".into())
     }
 
     async fn stop(&self, run: &str) -> Result<()> {
@@ -283,8 +305,23 @@ pub fn monitor_start(
     }
     let targets = resolve_targets(&sessions, targets)?;
     let (guard, cancel, counts) = state.reserve(run.clone(), targets.len())?;
+    *state.1.lock().map_err(|_| "busy")? = Some(ArchiveAccess {
+        run: run.clone(),
+        targets: targets
+            .iter()
+            .map(|target| {
+                Ok((
+                    target.id.clone(),
+                    target.files.profile.get().ok_or("stale")?.clone(),
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?,
+    });
     if app.state::<crate::lock::Security>().locked() {
         cancel.cancel();
+        if let Ok(mut archive) = state.1.lock() {
+            *archive = None;
+        }
         return Err("locked".into());
     }
     let semaphore = Arc::new(Semaphore::new(sampling.concurrency));
