@@ -7,6 +7,8 @@ export function hasCloseRisk(t: Tab) {
     t.protected ||
     t.transfer ||
     t.forward ||
+    t.tunnels?.length ||
+    t.pendingTunnels?.length ||
     t.lastResult === '运行中' ||
     t.fileQueue?.rows.some((j) => !['cancelled', 'done', 'failed'].includes(j.status))
   )

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { profileBlocked } from '../ipc'
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { uiText } from '../i18n'
@@ -355,7 +356,7 @@ function connectMissing() {
     )
     if (
       !connecting &&
-      !profile.blocked &&
+      !profileBlocked(profile) &&
       profile.user &&
       (profile.auth !== 'key' || profile.keyPath)
     )
@@ -660,7 +661,15 @@ onBeforeUnmount(() => {
             {{ uiText('主机指纹') }}
             <code>{{ row.target.fingerprint }}</code>
           </p>
-          <p v-if="row.target.jump">{{ row.target.jump }} · {{ row.target.jumpFingerprint }}</p>
+          <p v-if="row.target.proxy">{{ uiText('代理') }} · {{ row.target.proxy }}</p>
+          <p v-for="(hop, index) in row.target.hops ?? []" :key="index">
+            {{ uiText('跳板机') }} {{ index + 1 }} ·
+            <span v-if="hop.proxy">{{ hop.proxy }} →</span>
+            {{ hop.endpoint }} · {{ hop.fingerprint }}
+          </p>
+          <p v-if="row.target.jump && !row.target.hops?.length">
+            {{ row.target.jump }} · {{ row.target.jumpFingerprint }}
+          </p>
           <p>{{ uiText('部署路径') }} {{ row.paths.destination || row.paths.directory }}</p>
           <p v-if="row.paths.upload">{{ uiText('远端暂存文件路径') }} {{ row.paths.upload }}</p>
           <p v-if="row.paths.backup">{{ uiText('远端备份') }} {{ row.paths.backup }}</p>

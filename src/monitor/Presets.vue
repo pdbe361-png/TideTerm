@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { profileBlocked } from '../ipc'
 import { computed, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { uiText } from '../i18n'
@@ -38,7 +39,7 @@ function matches(profile: Profile) {
       tab.target.type === 'ssh' &&
       !tab.temporary &&
       !tab.masked &&
-      !profile.blocked &&
+      !profileBlocked(profile) &&
       identity(tab.target.profile) === identity(profile) &&
       tab.target.profile.id === profile.id &&
       tab.target.profile.auth === profile.auth &&
@@ -146,7 +147,7 @@ function connectMissing() {
         tab.phase !== 'offline',
     )
     if (
-      !profile.blocked &&
+      !profileBlocked(profile) &&
       profile.user &&
       (profile.auth !== 'key' || profile.keyPath) &&
       !connecting

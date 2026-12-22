@@ -71,7 +71,9 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { NButton } from 'naive-ui/es/button'
 import type { Profile } from './ipc'
-import { isReadOnly } from './ipc'
+import { isReadOnly, profileBlocked, proxyName } from './ipc'
+import { resolveHops } from './sessions/route'
+import { mergeRestores, type TunnelInfo } from './terminal/tunnelModel'
 import { riskyCommand } from './terminal/risk'
 import { isLocked, securityStatus, lockApplication } from './stability/security'
 import { copyText, setClipboardExpiry } from './stability/clipboard'
@@ -739,7 +741,7 @@ async function connect(p: Profile, save = false, open = true, readOnly = false) 
     if (save) await sessions.save(p, editingSource)
     editing.value = false
     if (open) {
-      if (p.blocked || !p.user || (p.auth === 'key' && !p.keyPath)) {
+      if (profileBlocked(p) || !p.user || (p.auth === 'key' && !p.keyPath)) {
         edit(p)
         toast('请先核对登录或代理设置')
         return
@@ -782,12 +784,67 @@ function recoveryRequest(t: Tab) {
   }
 }
 function loginIdentity(p: Profile) {
-  return JSON.stringify([identity(p), p.auth, p.keyPath, p.blocked, p.meta?.env || ''])
+  return JSON.stringify([identity(p), p.auth, p.keyPath, profileBlocked(p), p.meta?.env || ''])
 }
 function sameJump(t: Tab, p: Profile) {
-  if (!p.jumpId) return !t.jumpProfile
-  const jump = sessions.profiles.find((item) => item.id === p.jumpId)
-  return !!jump && !!t.jumpProfile && loginIdentity(jump) === loginIdentity(t.jumpProfile)
+  const route = resolveHops(p, sessions.profiles)
+  const before = t.routeHops ?? (t.jumpProfile ? [t.jumpProfile] : [])
+  return (
+    !!route &&
+    route.length === before.length &&
+    route.every((hop, index) => loginIdentity(hop) === loginIdentity(before[index]!))
+  )
+}
+function routeLabel(t: Tab) {
+  if (t.target.type !== 'ssh') return ''
+  const hops = t.routeHops ?? resolveHops(t.target.profile, sessions.profiles)
+  const proxies = [...(hops ?? []), t.target.profile].filter((p) => p.proxy).length
+  const proxy = proxies ? ' · ' + uiText('代理') + ' × ' + proxies : ''
+  if (!hops?.length) return (t.target.profile.jumpId ? uiText(' · 经跳板机') : '') + proxy
+  const position =
+    t.phase !== 'online' && t.phase !== 'offline' && t.routeIndex !== undefined
+      ? ' ' + Math.min(t.routeIndex + 1, hops.length + 1) + '/' + (hops.length + 1)
+      : ''
+  return ' · ' + uiText('跳板机') + ' × ' + hops.length + position + proxy
+}
+function routeTitle(t: Tab) {
+  const address = (p: Profile) =>
+    (p.proxy ? proxyName(p) + ' → ' : '') + p.user + '@' + p.host + ':' + p.port
+  return t.target.type === 'ssh'
+    ? [...(t.routeHops ?? []), t.target.profile].map(address).join(' → ')
+    : uiMessage(tabAddress(t))
+}
+async function restoreTunnels(t: Tab, generation: string) {
+  const current = () =>
+    sessions.tabs.includes(t) && t.connectionId === generation && t.phase === 'online'
+  if (!current() || isLocked.value || !t.pendingTunnels?.length || t.tunnelRecovery?.running) return
+  t.tunnelRecovery = { running: true, restored: 0, failures: [] }
+  const status = t.tunnelRecovery
+  const restoring = () => current() && t.tunnelRecovery === status && status.running
+  const id = { tabId: t.tabId, connectionId: generation }
+  try {
+    for (const restore of [...t.pendingTunnels]) {
+      if (!restoring() || isLocked.value) return
+      try {
+        const row = await invoke<TunnelInfo>('tunnel_restore', { id, restore })
+        if (!restoring()) return
+        t.tunnels = [...(t.tunnels ?? []).filter((r) => r.id !== row.id), row]
+        status.restored++
+      } catch (e) {
+        if (!restoring() || isLocked.value) return
+        status.failures.push({ port: restore.port, code: String(e) })
+        // An ambiguous remote listener closes this generation. Wait for the
+        // native disconnect event before deciding whether anything can recover.
+        if (e === 'closed' || e === 'tunnelUnknown') return
+      }
+      t.pendingTunnels = (t.pendingTunnels ?? []).filter(
+        (r) => r.template.id !== restore.template.id,
+      )
+    }
+    if (status.failures.length) toast('部分隧道恢复失败，请打开 SSH 隧道查看')
+  } finally {
+    if (t.tunnelRecovery === status) status.running = false
+  }
 }
 function connectionState(t: Tab, generation: string, phase: string, retry: boolean) {
   if (t.connectionId !== generation || !sessions.tabs.includes(t) || t.target.type !== 'ssh') return
@@ -797,6 +854,7 @@ function connectionState(t: Tab, generation: string, phase: string, retry: boole
     t.everOnline = true
     t.onlineSince = Date.now()
     t.autoRecovering = false
+    void restoreTunnels(t, generation)
   } else if (phase === 'offline') {
     if (t.onlineSince != null && Date.now() - t.onlineSince >= 30000) t.retries = 0
     t.onlineSince = undefined
@@ -817,6 +875,7 @@ function refreshRecoveryProfiles() {
 }
 async function reconnect(t: Tab, automatic = false) {
   if (t.phase === 'closing' || isLocked.value) return
+  const wasOnline = t.phase === 'online'
   if (!automatic) {
     if (t.phase === 'online') monitor.intentionalClose(t)
     reconnectQueue.cancel(t.tabId)
@@ -833,22 +892,18 @@ async function reconnect(t: Tab, automatic = false) {
         toast('会话已删除，请重新选择')
         return
       }
-      if (profile.blocked || !profile.user || (profile.auth === 'key' && !profile.keyPath)) {
+      if (
+        profileBlocked(profile) ||
+        !profile.user ||
+        (profile.auth === 'key' && !profile.keyPath)
+      ) {
         edit(profile)
         return
       }
       const old = target.profile
       t.target = { ...t.target, profile }
       if (t.name === old.name) t.name = profile.name
-      if (
-        old.host !== profile.host ||
-        old.port !== profile.port ||
-        old.user !== profile.user ||
-        old.jumpId !== profile.jumpId ||
-        old.auth !== profile.auth ||
-        old.keyPath !== profile.keyPath ||
-        old.meta?.env !== profile.meta?.env
-      ) {
+      if (loginIdentity(old) !== loginIdentity(profile)) {
         toast('登录目标已更新，请重新核对后连接')
         return
       }
@@ -879,13 +934,32 @@ async function reconnect(t: Tab, automatic = false) {
       await refreshRecoveryProfiles()
       if (!same()) return
       const latest = sessions.profiles.find((p) => p.id === before.id)
-      if (!latest || latest.blocked || loginIdentity(latest) !== expected || !sameJump(t, latest)) {
+      if (
+        !latest ||
+        profileBlocked(latest) ||
+        loginIdentity(latest) !== expected ||
+        !sameJump(t, latest)
+      ) {
         t.phase = 'offline'
         t.recovery = undefined
         t.reason = '已保存的登录目标或身份配置发生变化，请核对后手动连接'
         return
       }
       t.target = { ...t.target, profile: latest }
+    }
+    if (!automatic && wasOnline && t.target.type === 'ssh') {
+      try {
+        const rows = await invoke<TunnelInfo[]>('tunnel_list', {
+          id: { tabId: t.tabId, connectionId: generation },
+        })
+        if (same())
+          t.pendingTunnels = mergeRestores(
+            t.pendingTunnels ?? [],
+            rows.filter((r) => r.status === 'listening' && r.restore).map((r) => r.restore!),
+          )
+      } catch {
+        // A transport that has just failed publishes its own recovery snapshot.
+      }
     }
     const pane = panes.get(generation)
     if (pane) await pane.disconnect()
@@ -906,6 +980,8 @@ async function reconnect(t: Tab, automatic = false) {
   }
   t.onlineSince = undefined
   t.forward = undefined
+  t.tunnels = undefined
+  t.tunnelRecovery = undefined
   t.transfer = undefined
   t.ping = undefined
   t.missed = 0
@@ -2021,6 +2097,8 @@ watch(isLocked, (locked) => {
     tabMenuScope.value = undefined
     hideTabPreview()
     composing.value = false
+  } else {
+    for (const tab of sessions.tabs) void restoreTunnels(tab, tab.connectionId)
   }
 })
 onUnmounted(() => window.removeEventListener('focus', refreshOnFocus))
@@ -2624,10 +2702,9 @@ void Promise.all([
         <span
           v-if="sessions.active.target.type === 'ssh'"
           class="muted truncate"
-          :title="uiMessage(tabAddress(sessions.active))"
+          :title="routeTitle(sessions.active)"
         >
-          {{ uiMessage(tabAddress(sessions.active))
-          }}{{ sessions.active.target.profile.jumpId ? uiText(' · 经跳板机') : '' }}
+          {{ uiMessage(tabAddress(sessions.active)) }}{{ routeLabel(sessions.active) }}
         </span>
         <Environment
           v-if="sessions.active.target.type === 'ssh'"
@@ -2694,12 +2771,23 @@ void Promise.all([
           v-if="toolVisible('tunnel') && sessions.active.target.type === 'ssh'"
           class="icon"
           :disabled="sessions.active.phase !== 'online'"
-          :class="{ on: sessions.active.forward }"
+          :class="{
+            on: sessions.active.tunnels?.length || sessions.active.forward,
+            'text-amber-300': sessions.active.tunnelRecovery?.failures.length,
+          }"
           :aria-label="uiText('SSH 隧道')"
           :title="
-            sessions.active.forward
-              ? uiText('本地端口 ') + sessions.active.forward.local + uiText(' 正在监听')
-              : uiText('SSH 隧道 · 本地端口转发')
+            sessions.active.tunnelRecovery?.running
+              ? uiText('隧道恢复中')
+              : sessions.active.tunnelRecovery?.failures.length
+                ? uiText('部分隧道恢复失败，请打开 SSH 隧道查看')
+                : sessions.active.tunnels?.length
+                  ? uiText('SSH 隧道') +
+                    ' · ' +
+                    sessions.active.tunnels.length +
+                    ' ' +
+                    uiText('正在监听')
+                  : uiText('SSH 隧道 · 本地、远程、动态转发')
           "
           @click="tunnelId = sessions.active.connectionId"
         >

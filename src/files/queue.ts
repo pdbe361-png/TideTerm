@@ -162,6 +162,14 @@ export function useTransfers(
           tab.target.profile.user,
           tab.target.profile.port,
           tab.target.profile.jumpId,
+          ...(tab.target.profile.proxy
+            ? [
+                tab.target.profile.proxy.kind,
+                tab.target.profile.proxy.host,
+                tab.target.profile.proxy.port,
+                tab.target.profile.proxy.user,
+              ]
+            : []),
         ])
       : ''
   if (tab.fileQueue?.endpoint !== endpoint) tab.fileQueue = { rows: [], paused: false, endpoint }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { profileBlocked } from '../ipc'
 import { uiText, uiMessage } from '../i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { computed, ref, onMounted, watch } from 'vue'
@@ -390,7 +391,7 @@ onMounted(() => modal.value?.showModal())
             </small>
           </div>
           <button
-            :disabled="!!checking || !!p.jumpId || p.blocked"
+            :disabled="!!checking || !!p.jumpId || !!p.proxy || profileBlocked(p)"
             :title="uiText('仅尝试连接此会话的 TCP 端口，不登录。跳板或代理会话不可用。')"
             @click="check(p)"
           >

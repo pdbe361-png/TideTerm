@@ -1,4 +1,4 @@
-import type { Id, Profile } from '../ipc'
+import { profileBlocked, type Id, type Profile } from '../ipc'
 import { identity } from '../sessions/catalog'
 import type { Tab } from '../sessions/store'
 
@@ -44,8 +44,10 @@ export type TargetInfo = {
   group: string
   authentication: string
   fingerprint: string
+  proxy?: string | null
   jump?: string | null
   jumpFingerprint?: string | null
+  hops?: { endpoint: string; fingerprint: string; proxy?: string | null }[]
 }
 export type Review = {
   token: string
@@ -161,7 +163,7 @@ export function filterTargets(profiles: Profile[], filters: Filters, members?: s
 }
 
 export function eligibleConnections(profile: Profile, tabs: Tab[]) {
-  if (profile.blocked) return []
+  if (profileBlocked(profile)) return []
   return tabs.filter(
     (tab) =>
       tab.target.type === 'ssh' &&
@@ -174,7 +176,7 @@ export function eligibleConnections(profile: Profile, tabs: Tab[]) {
       identity(tab.target.profile) === identity(profile) &&
       tab.target.profile.auth === profile.auth &&
       tab.target.profile.keyPath === profile.keyPath &&
-      !tab.target.profile.blocked &&
+      !profileBlocked(tab.target.profile) &&
       (tab.target.profile.meta?.env ?? '') === (profile.meta?.env ?? ''),
   )
 }

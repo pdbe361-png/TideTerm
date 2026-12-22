@@ -222,11 +222,7 @@ onBeforeUnmount(() => {
       >
         {{ uiText('执行结果') }}
       </button>
-      <button
-        :class="{ primary: showHistory }"
-        :disabled="busy || !!review"
-        @click="openHistory"
-      >
+      <button :class="{ primary: showHistory }" :disabled="busy || !!review" @click="openHistory">
         {{ uiText('批量任务历史') }}
       </button>
       <span class="grow"></span>
@@ -262,7 +258,13 @@ onBeforeUnmount(() => {
           <div class="review-meta">
             <small>{{ uiText('认证方式') }} {{ entry.target.authentication }}</small>
             <small>{{ uiText('主机指纹') }} {{ entry.target.fingerprint }}</small>
-            <small v-if="entry.target.jump">
+            <small v-if="entry.target.proxy">{{ uiText('代理') }} · {{ entry.target.proxy }}</small>
+            <small v-for="(hop, index) in entry.target.hops ?? []" :key="index">
+              {{ uiText('跳板机') }} {{ index + 1 }} ·
+              <span v-if="hop.proxy">{{ hop.proxy }} →</span>
+              {{ hop.endpoint }} · {{ hop.fingerprint }}
+            </small>
+            <small v-if="entry.target.jump && !entry.target.hops?.length">
               {{ uiText('跳板机') }} {{ entry.target.jump }} · {{ entry.target.jumpFingerprint }}
             </small>
             <small>{{ uiText('连接代次') }} {{ entry.target.connectionId }}</small>

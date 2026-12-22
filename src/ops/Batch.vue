@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { profileBlocked } from '../ipc'
 import { uiMessage, uiText, uiAction } from '../i18n'
 import { computed, onMounted, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
@@ -46,7 +47,7 @@ function review() {
   }
   if (
     (kind.value === 'connect' || kind.value === 'readOnly') &&
-    entries.some((p) => p.blocked || !p.user || (p.auth === 'key' && !p.keyPath))
+    entries.some((p) => profileBlocked(p) || !p.user || (p.auth === 'key' && !p.keyPath))
   ) {
     err.value = '选中项包含待核实的代理或不完整登录配置，请先编辑相应会话。'
     return

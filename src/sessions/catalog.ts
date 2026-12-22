@@ -1,3 +1,4 @@
+import { proxyKey } from '../ipc'
 import type { Metadata, Profile } from '../ipc'
 export const environments = ['生产', '测试', '开发']
 export const details = (p?: Profile): Metadata => ({
@@ -128,8 +129,16 @@ export function changed(before: Profile, group: string, patch: Partial<Metadata>
   if (before.group !== group) delete meta.rank
   return { before, group, meta }
 }
-export const identity = (p: Profile) =>
-  JSON.stringify([p.host.trim().toLowerCase(), p.port, p.user.trim(), p.jumpId || ''])
+export const identity = (p: Profile) => {
+  const login = [
+    p.host.trim().toLowerCase(),
+    p.port,
+    p.user.trim(),
+    p.jumpId || '',
+    ...(p.proxy ? [proxyKey(p)] : []),
+  ]
+  return JSON.stringify(login)
+}
 export function duplicates(rows: Profile[]) {
   const counts = new Map<string, number>()
   for (const p of rows) counts.set(identity(p), (counts.get(identity(p)) || 0) + 1)
@@ -146,6 +155,7 @@ export function copyProfile(p: Profile, id: string, other = false): Profile {
     name: p.name + (other ? ' · 新账号' : ' · 副本'),
     user: other ? '' : p.user,
     remember: false,
+    ...(p.proxy ? { proxy: { ...p.proxy, remember: false } } : {}),
     keyPath: '',
     favorite: false,
   }
@@ -157,7 +167,8 @@ export function accounts(p: Profile, rows: Profile[]) {
       r.host.toLowerCase() === p.host.toLowerCase() &&
       r.port === p.port &&
       r.user !== p.user &&
-      (r.jumpId || '') === (p.jumpId || ''),
+      (r.jumpId || '') === (p.jumpId || '') &&
+      JSON.stringify(proxyKey(r)) === JSON.stringify(proxyKey(p)),
   )
 }
 export type Preset = {

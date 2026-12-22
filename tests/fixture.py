@@ -200,22 +200,60 @@ class Remote(paramiko.SFTPServerInterface):
 
 allowed=None
 forwarded=0
+direct_destinations=[]
+remote_lock=threading.Lock()
+remote_listeners={}
+reject_remote=False
+remote_spoof_origin=False
+remote_cancel_delay=0
+
+def bridge_socket(channel,test_endpoint):
+    test_endpoint.settimeout(None)
+    def copy(src,dst,done):
+        try:
+            while data:=src.recv(16384): dst.sendall(data)
+        except (OSError,EOFError): pass
+        finally:
+            try: done()
+            except (OSError,EOFError): pass
+    a=threading.Thread(target=copy,args=(channel,test_endpoint,lambda:test_endpoint.shutdown(socket.SHUT_WR)),daemon=True)
+    a.start()
+    copy(test_endpoint,channel,channel.shutdown_write)
+    a.join(2)
+
 def bridge(channel,port):
     try:
         with socket.create_connection(('127.0.0.1',port),timeout=4) as test_endpoint:
-            test_endpoint.settimeout(None)
-            def copy(src,dst,done):
-                try:
-                    while data:=src.recv(16384): dst.sendall(data)
-                except (OSError,EOFError): pass
-                finally:
-                    try: done()
-                    except (OSError,EOFError): pass
-            a=threading.Thread(target=copy,args=(channel,test_endpoint,lambda:test_endpoint.shutdown(socket.SHUT_WR)),daemon=True)
-            a.start()
-            copy(test_endpoint,channel,channel.shutdown_write)
-            a.join(2)
+            bridge_socket(channel,test_endpoint)
     finally: channel.close()
+
+def close_remote(t,port):
+    with remote_lock: listener=remote_listeners.pop((t,port),None)
+    if listener:
+        try: listener.close()
+        except OSError: pass
+
+def remote_client(t,client,origin,port):
+    try:
+        with client:
+            source=('198.51.100.5',origin[1]) if remote_spoof_origin else origin
+            channel=t.open_forwarded_tcpip_channel(source,('127.0.0.1',port))
+            try: bridge_socket(channel,client)
+            finally: channel.close()
+    except (OSError,EOFError,paramiko.SSHException): pass
+
+def remote_serve(t,listener,port):
+    listener.settimeout(.2)
+    try:
+        while t.is_active():
+            try: client,origin=listener.accept()
+            except socket.timeout: continue
+            except OSError: break
+            threading.Thread(target=remote_client,args=(t,client,origin,port),daemon=True).start()
+    finally: close_remote(t,port)
+
+def remote_ports():
+    with remote_lock: return sorted(p for t,p in remote_listeners)
 
 def extra_channels(t,server):
     # Paramiko's channel registry uses weak references. Keep accepted session
@@ -465,8 +503,9 @@ class Server(paramiko.ServerInterface):
             channel.close()
         threading.Thread(target=send_sample,daemon=True).start()
         return True
-    def __init__(self):
+    def __init__(self, transport):
         global monitor_next_id
+        self.transport=transport
         self.direct={}
         self.opened = threading.Event()
         self.auth = ''
@@ -498,11 +537,28 @@ class Server(paramiko.ServerInterface):
         return paramiko.AUTH_SUCCESSFUL if responses==[password] else paramiko.AUTH_FAILED
     def check_channel_direct_tcpip_request(self,chanid,origin,destination):
         global forwarded
-        if not allowed or destination!=('127.0.0.1',allowed):
+        if not allowed or destination[1]!=allowed or destination[0] not in ('127.0.0.1','dynamic-target.invalid'):
             return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
         self.direct[chanid]=allowed
         forwarded+=1
+        direct_destinations.append(destination)
         return paramiko.OPEN_SUCCEEDED
+    def check_port_forward_request(self,address,port):
+        if reject_remote or address!='127.0.0.1': return False
+        listener=socket.socket()
+        try:
+            listener.bind(('127.0.0.1',port))
+            listener.listen(32)
+        except OSError:
+            listener.close()
+            return False
+        bound=listener.getsockname()[1]
+        with remote_lock: remote_listeners[(self.transport,bound)]=listener
+        threading.Thread(target=remote_serve,args=(self.transport,listener,bound),daemon=True).start()
+        return bound
+    def cancel_port_forward_request(self,address,port):
+        if remote_cancel_delay: time.sleep(remote_cancel_delay)
+        if address=='127.0.0.1': close_remote(self.transport,port)
     def check_channel_request(self, kind, chanid):
         return paramiko.OPEN_SUCCEEDED if kind=='session' else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
     def check_channel_pty_request(self,channel,term,width,height,pw,ph,modes):
@@ -520,7 +576,7 @@ def session(sock):
     try:
         t.add_server_key(host)
         t.set_subsystem_handler('sftp',AtomicServer,Remote)
-        server=Server()
+        server=Server(t)
         t.start_server(server=server)
         ch=t.accept(30)
         if ch is None:return
@@ -655,6 +711,8 @@ def session(sock):
         pass
     finally:
         t.close()
+        with remote_lock: ports=[p for owner,p in remote_listeners if owner is t]
+        for p in ports: close_remote(t,p)
         transports.remove(t)
 
 listener=socket.socket()
@@ -764,6 +822,11 @@ for line in sys.stdin:
     if cmd.startswith('monitorDelay '):
         with monitor_lock:monitor_delay=float(cmd.split()[1])
     if cmd.startswith('allow '):allowed=int(cmd.split()[1])
+    if cmd=='rejectRemote':reject_remote=True
+    if cmd=='permitRemote':reject_remote=False
+    if cmd=='spoofRemoteOrigin':remote_spoof_origin=True
+    if cmd=='normalRemoteOrigin':remote_spoof_origin=False
+    if cmd.startswith('remoteCancelDelay '):remote_cancel_delay=float(cmd.split()[1])
     if cmd=='rotate':host=paramiko.RSAKey.generate(2048)
     if cmd=='rejectNew':reject_new=True
     if cmd=='acceptNew':reject_new=False
@@ -772,7 +835,7 @@ for line in sys.stdin:
         if active:active[0 if cmd=='dropOne' else -1].close()
     if cmd=='drop':
         for t in list(transports):t.close()
-    emit({'hints':hint_requests,'probes':probes,'typed':len(native_bytes),'deployments':deployments,'actions':actions,'forwarded':forwarded,'samples':samples,'paste_ok':shell_data==b'pwd\rpwd','auth':len(requests),'ctrl':count,'active':sum(t.is_active() for t in transports),'accepted':accepted,'rejected':rejected})
+    emit({'hints':hint_requests,'probes':probes,'typed':len(native_bytes),'deployments':deployments,'actions':actions,'forwarded':forwarded,'remotePorts':remote_ports(),'directDestinations':direct_destinations,'samples':samples,'paste_ok':shell_data==b'pwd\rpwd','auth':len(requests),'ctrl':count,'active':sum(t.is_active() for t in transports),'accepted':accepted,'rejected':rejected})
 listener.close()
 for t in list(transports):t.close()
 for attempt in range(30):

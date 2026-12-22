@@ -76,6 +76,7 @@ pub struct Client {
     dialog: Dialog,
     error: Arc<Mutex<Option<String>>>,
     fingerprint: Arc<Mutex<Option<String>>>,
+    remote: Option<crate::tunnel::RemoteRegistry>,
 }
 
 pub struct VerifiedHost {
@@ -83,6 +84,13 @@ pub struct VerifiedHost {
     fingerprint: Arc<Mutex<Option<String>>>,
 }
 impl VerifiedHost {
+    #[cfg(test)]
+    pub fn fixture(profile: Profile, pin: &str) -> Self {
+        Self {
+            profile,
+            fingerprint: Arc::new(Mutex::new(Some(pin.into()))),
+        }
+    }
     pub fn fingerprint(&self) -> Result<String> {
         self.fingerprint
             .lock()
@@ -118,6 +126,40 @@ impl Client {
 }
 impl client::Handler for Client {
     type Error = russh::Error;
+
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: Shell,
+        connected_address: &str,
+        connected_port: u32,
+        originator_address: &str,
+        originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> std::result::Result<(), Self::Error> {
+        if let Some(registry) = &self.remote {
+            registry.incoming(
+                channel,
+                connected_address,
+                connected_port,
+                originator_address,
+                originator_port,
+                reply,
+            );
+        }
+        Ok(())
+    }
+
+    async fn server_channel_open_forwarded_streamlocal(
+        &mut self,
+        _channel: Shell,
+        _socket_path: &str,
+        _reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> std::result::Result<(), Self::Error> {
+        Ok(())
+    }
+
     async fn check_server_key(
         &mut self,
         key: &PublicKeyOrCertificate,
@@ -407,18 +449,143 @@ async fn confirmed(ch: &mut Shell, stream: &mut Stream) -> Result {
         }
     }
 }
-async fn dial(p: &Profile) -> Result<tokio::net::TcpStream> {
-    let address = (p.host.as_str(), p.port);
+trait IoStream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
+impl<T> IoStream for T where T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
+
+async fn dial_transport(
+    preceding: Option<&Arc<client::Handle<Client>>>,
+    host: &str,
+    port: u16,
+) -> Result<Box<dyn IoStream>> {
+    if let Some(hop) = preceding {
+        let ch = timeout(
+            Duration::from_secs(15),
+            hop.channel_open_direct_tcpip(host.to_owned(), u32::from(port), "127.0.0.1", 0),
+        )
+        .await
+        .map_err(|_| "network")?
+        .map_err(|e| {
+            if transport_error(&e) {
+                "network"
+            } else {
+                "jump"
+            }
+        })?;
+        return Ok(Box::new(ch.into_stream()));
+    }
     let tcp = timeout(
         Duration::from_secs(12),
-        tokio::net::TcpStream::connect(address),
+        tokio::net::TcpStream::connect((host, port)),
     )
     .await
     .map_err(|_| "network")?
     .map_err(|_| "network")?;
     let _ = tcp.set_nodelay(true);
-    Ok(tcp)
+    Ok(Box::new(tcp))
 }
+
+async fn dial_leg(
+    preceding: Option<&Arc<client::Handle<Client>>>,
+    p: &Profile,
+    store: &Storage,
+    dialog: &Dialog,
+    role: &str,
+) -> Result<Box<dyn IoStream>> {
+    use crate::storage::SecretOp;
+    let Some(proxy) = &p.proxy else {
+        return dial_transport(preceding, &p.host, p.port).await;
+    };
+    let mut prompt = dialog.clone();
+    prompt.endpoint = format!(
+        "{role} · {} · {}@{}:{}",
+        proxy.kind.label(),
+        proxy.user,
+        proxy.host,
+        proxy.port
+    );
+    let (secret, new_secret) = if proxy.user.is_empty() {
+        (zeroize::Zeroizing::new(String::new()), false)
+    } else if let Some(secret) = store.proxy_vault(p, SecretOp::Read).await? {
+        (zeroize::Zeroizing::new(secret), false)
+    } else {
+        let value = prompt
+            .ask(
+                "proxy",
+                crate::locale::text("代理身份验证", "Proxy authentication").into(),
+                vec![(
+                    crate::locale::text("代理密码", "Proxy password").into(),
+                    false,
+                )],
+            )
+            .await?
+            .pop()
+            .ok_or("cancel")?;
+        (zeroize::Zeroizing::new(value), true)
+    };
+    let host = crate::proxy::address(&proxy.host)?.host();
+    let mut transport = dial_transport(preceding, &host, proxy.port)
+        .await
+        .map_err(|e| {
+            if e == "network" {
+                "proxyNetwork".into()
+            } else {
+                "proxyDenied".to_owned()
+            }
+        })?;
+    let result = timeout(
+        Duration::from_secs(15),
+        crate::proxy::negotiate(&mut transport, proxy, &p.host, p.port, &secret),
+    )
+    .await
+    .map_err(|_| "proxyTimeout")?;
+    if result.as_ref().err().is_some_and(|e| e == "proxyAuth") && !new_secret {
+        store.proxy_vault(p, SecretOp::Delete).await?;
+    }
+    result?;
+    if new_secret && proxy.remember {
+        store
+            .proxy_vault(p, SecretOp::Save(secret.to_string()))
+            .await?;
+    }
+    Ok(transport)
+}
+
+async fn disconnect(handle: &client::Handle<Client>) {
+    let _ = timeout(
+        Duration::from_secs(1),
+        handle.disconnect(russh::Disconnect::ByApplication, "", ""),
+    )
+    .await;
+}
+
+// Also disconnect an authenticated/partially authenticated hop when a prompt
+// is cancelled, a later leg fails, or the worker future is dropped.
+struct PendingHandle(Option<client::Handle<Client>>);
+impl Drop for PendingHandle {
+    fn drop(&mut self) {
+        if let Some(handle) = self.0.take() {
+            tokio::spawn(async move { disconnect(&handle).await });
+        }
+    }
+}
+
+#[derive(Default)]
+struct LiveChain(Vec<Arc<client::Handle<Client>>>);
+impl LiveChain {
+    async fn close(handles: Vec<Arc<client::Handle<Client>>>) {
+        for handle in handles.into_iter().rev() {
+            disconnect(&handle).await;
+        }
+    }
+}
+impl Drop for LiveChain {
+    fn drop(&mut self) {
+        if !self.0.is_empty() {
+            tokio::spawn(Self::close(std::mem::take(&mut self.0)));
+        }
+    }
+}
+
 async fn authenticate<S>(
     tcp: S,
     p: &Profile,
@@ -426,6 +593,7 @@ async fn authenticate<S>(
     mut dialog: Dialog,
     stream: &mut Stream,
     role: &str,
+    remote: Option<crate::tunnel::RemoteRegistry>,
 ) -> Result<(client::Handle<Client>, VerifiedHost)>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
@@ -440,6 +608,7 @@ where
         dialog: dialog.clone(),
         error: error.clone(),
         fingerprint: fingerprint.clone(),
+        remote,
     };
     let cfg = client::Config {
         keepalive_interval: Some(Duration::from_secs(25)),
@@ -448,7 +617,7 @@ where
         ..Default::default()
     };
     stream.phase("verifying")?;
-    let mut handle = timeout(
+    let handle = timeout(
         Duration::from_secs(145),
         client::connect_stream(Arc::new(cfg), tcp, h),
     )
@@ -467,10 +636,16 @@ where
                 }
             })
     })?;
+    let mut pending = PendingHandle(Some(handle));
     stream.phase("auth")?;
     timeout(
         Duration::from_secs(240),
-        login(&mut handle, p, &dialog, &store),
+        login(
+            pending.0.as_mut().expect("pending handle"),
+            p,
+            &dialog,
+            &store,
+        ),
     )
     .await
     .map_err(|_| "timeout")??;
@@ -479,7 +654,7 @@ where
         fingerprint,
     };
     verified.fingerprint()?;
-    Ok((handle, verified))
+    Ok((pending.0.take().expect("pending handle"), verified))
 }
 #[tauri::command]
 pub fn probe_connections(s: tauri::State<'_, crate::session::Sessions>) -> Result {
@@ -538,48 +713,38 @@ fn recovery_route(
     mut profile: Profile,
     check: Option<RecoveryCheck>,
     profiles: &[Profile],
-) -> Result<(Profile, Option<Profile>)> {
+) -> Result<(Profile, Vec<Profile>)> {
     if check.as_ref().is_some_and(|r| r.saved) {
         let saved = profiles
             .iter()
             .find(|p| p.id == profile.id)
             .ok_or("recoveryChanged")?;
-        if saved.blocked || !profile.same_login(saved) {
+        if saved.validate().is_err() || !profile.same_login(saved) {
             return Err("recoveryChanged".into());
         }
         profile = saved.clone();
     }
-    let jump = if profile.jump_id.is_empty() {
-        None
-    } else {
-        Some(
-            profiles
-                .iter()
-                .find(|p| {
-                    p.id == profile.jump_id
-                        && p.id != profile.id
-                        && p.jump_id.is_empty()
-                        && p.validate().is_ok()
-                })
-                .cloned()
-                .ok_or(if check.is_some() {
-                    "recoveryChanged"
-                } else {
-                    "jump"
-                })?,
-        )
-    };
+    let hops = crate::ssh_route::resolve(&profile, profiles).map_err(|e| {
+        if check.is_some() {
+            "recoveryChanged".into()
+        } else {
+            e
+        }
+    })?;
     if let Some(expected) = check {
-        let same = match (expected.jump.as_deref(), jump.as_ref()) {
-            (None, None) => true,
-            (Some(before), Some(after)) => before.same_login(after),
-            _ => false,
-        };
-        if !same {
+        let before = expected
+            .hops
+            .unwrap_or_else(|| expected.jump.map(|p| *p).into_iter().collect());
+        if before.len() != hops.len()
+            || !before
+                .iter()
+                .zip(&hops)
+                .all(|(old, new)| old.same_login(new))
+        {
             return Err("recoveryChanged".into());
         }
     }
-    Ok((profile, jump))
+    Ok((profile, hops))
 }
 
 pub async fn connect(
@@ -599,9 +764,10 @@ pub async fn connect(
     } else {
         Vec::new()
     };
-    let (p, jump) = recovery_route(p, recovery, &profiles)?;
+    let (p, hops) = recovery_route(p, recovery, &profiles)?;
     (stream.sink)(Event::Route {
-        jump: jump.clone().map(Box::new),
+        jump: hops.last().cloned().map(Box::new),
+        hops: hops.clone(),
     })?;
     stream.phase("queued")?;
     let permit = store
@@ -617,55 +783,49 @@ pub async fn connect(
         stop,
         endpoint: String::new(),
     };
-    // Keep the gateway alive while its direct-tcpip channel carries the second SSH transport.
-    let mut gateway = None;
-    let mut verified_jump = None;
-    let (handle, verified_target) = if let Some(jump) = jump {
-        let (hop, verified) = authenticate(
-            dial(&jump).await?,
-            &jump,
+    let mut chain = LiveChain::default();
+    let mut verified_hops = Vec::with_capacity(hops.len());
+    for (index, hop) in hops.iter().enumerate() {
+        (stream.sink)(Event::RouteProgress { index })?;
+        stream.phase("connecting")?;
+        let role = format!(
+            "{} {}/{}",
+            crate::locale::text("跳板机", "Jump host"),
+            index + 1,
+            hops.len()
+        );
+        let (handle, verified) = authenticate(
+            dial_leg(chain.0.last(), hop, &store, &dialog, &role).await?,
+            hop,
             store.clone(),
             dialog.clone(),
             stream,
-            crate::locale::text("跳板机", "Jump host"),
+            &role,
+            None,
         )
         .await?;
-        stream.phase("connecting")?;
-        let ch = timeout(
-            Duration::from_secs(15),
-            hop.channel_open_direct_tcpip(p.host.clone(), u32::from(p.port), "127.0.0.1", 0),
-        )
-        .await
-        .map_err(|_| "network")?
-        .map_err(|e| {
-            if transport_error(&e) {
-                "network"
-            } else {
-                "jump"
-            }
-        })?;
-        gateway = Some(hop);
-        verified_jump = Some(verified);
-        authenticate(
-            ch.into_stream(),
-            &p,
-            store,
-            dialog,
-            stream,
-            crate::locale::text("目标主机", "Target host"),
-        )
-        .await?
+        chain.0.push(Arc::new(handle));
+        verified_hops.push(verified);
+    }
+    (stream.sink)(Event::RouteProgress { index: hops.len() })?;
+    stream.phase("connecting")?;
+    let role = if hops.is_empty() {
+        crate::locale::text("服务器", "Server")
     } else {
-        authenticate(
-            dial(&p).await?,
-            &p,
-            store,
-            dialog,
-            stream,
-            crate::locale::text("服务器", "Server"),
-        )
-        .await?
+        crate::locale::text("目标主机", "Target host")
     };
+    let (handle, verified_target) = authenticate(
+        dial_leg(chain.0.last(), &p, &store, &dialog, role).await?,
+        &p,
+        store,
+        dialog,
+        stream,
+        role,
+        Some(files.tunnels.remote.clone()),
+    )
+    .await?;
+    let handle = Arc::new(handle);
+    chain.0.push(handle.clone());
     stream.phase("shell")?;
     let ch = timeout(Duration::from_secs(20), async {
         let mut ch = handle.channel_open_session().await.map_err(shell_error)?;
@@ -679,9 +839,11 @@ pub async fn connect(
     })
     .await
     .map_err(|_| "network")??;
-    let handle = Arc::new(handle);
     let _ = files.profile.set(p);
-    let _ = files.verified_route.set((verified_target, verified_jump));
+    let _ = files.verified_route.set(crate::ssh_route::VerifiedRoute {
+        target: verified_target,
+        hops: verified_hops,
+    });
     files.attach(&handle);
     drop(permit);
     stream.phase("online")?;
@@ -718,22 +880,12 @@ pub async fn connect(
         Ok::<_, String>(())
     };
     let result = tokio::select! {
+        _ = files.route_failed.cancelled() => Err("tunnelUnknown".into()),
         result = monitor(&handle, &files, sink.clone(), pressured) => result,
         result = send_input => result,
         result = receive_output => result,
     };
-    let _ = timeout(
-        Duration::from_secs(1),
-        handle.disconnect(russh::Disconnect::ByApplication, "", ""),
-    )
-    .await;
-    if let Some(hop) = gateway {
-        let _ = timeout(
-            Duration::from_secs(1),
-            hop.disconnect(russh::Disconnect::ByApplication, "", ""),
-        )
-        .await;
-    }
+    LiveChain::close(std::mem::take(&mut chain.0)).await;
     result
 }
 
@@ -756,6 +908,7 @@ mod recovery_tests {
             blocked: false,
             jump_id: jump.into(),
             meta: None,
+            proxy: None,
         }
     }
 
@@ -767,6 +920,7 @@ mod recovery_tests {
             Some(RecoveryCheck {
                 saved: true,
                 jump: Some(Box::new(jump.clone())),
+                hops: None,
             })
         };
         let mut edited = target.clone();
@@ -775,7 +929,8 @@ mod recovery_tests {
         let (actual, route) =
             recovery_route(target.clone(), check(), &[edited.clone(), jump.clone()]).unwrap();
         assert!(!actual.remember && actual.name == "renamed");
-        assert!(route.unwrap().same_login(&jump));
+        assert_eq!(route.len(), 1);
+        assert!(route[0].same_login(&jump));
         let mut redirected = jump.clone();
         redirected.port = 2222;
         assert_eq!(
@@ -797,5 +952,94 @@ mod recovery_tests {
                 .as_deref(),
             Some("recoveryChanged")
         );
+    }
+    #[test]
+    fn t271_order_limit_cycle_and_checked_recovery() {
+        let outer = profile("outer", "");
+        let inner = profile("inner", "outer");
+        let target = profile("target", "inner");
+        let profiles = vec![target.clone(), inner.clone(), outer.clone()];
+        let resolve = crate::ssh_route::resolve(&target, &profiles).unwrap();
+        assert_eq!(
+            resolve.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            vec!["outer", "inner"]
+        );
+        let check = || {
+            Some(RecoveryCheck {
+                saved: true,
+                jump: Some(Box::new(inner.clone())),
+                hops: Some(resolve.clone()),
+            })
+        };
+        assert!(recovery_route(target.clone(), check(), &profiles).is_ok());
+        let mut changed = profiles.clone();
+        changed[2].port = 2222;
+        assert_eq!(
+            recovery_route(target.clone(), check(), &changed)
+                .err()
+                .as_deref(),
+            Some("recoveryChanged")
+        );
+        changed[2].jump_id = "target".into();
+        assert_eq!(
+            crate::ssh_route::resolve(&target, &changed)
+                .err()
+                .as_deref(),
+            Some("jumpCycle")
+        );
+        assert_eq!(
+            crate::ssh_route::resolve(&target, &profiles[..2])
+                .err()
+                .as_deref(),
+            Some("jump")
+        );
+        let long = (0..10)
+            .map(|n| {
+                profile(
+                    &n.to_string(),
+                    &if n == 0 {
+                        String::new()
+                    } else {
+                        (n - 1).to_string()
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        assert!(crate::ssh_route::resolve(&long[8], &long).is_ok());
+        assert_eq!(
+            crate::ssh_route::resolve(&long[9], &long).err().as_deref(),
+            Some("jumpLimit")
+        );
+    }
+
+    #[tokio::test]
+    async fn host_certificate_requires_a_ca_policy() {
+        use russh::keys::ssh_key::{certificate, private::Ed25519Keypair, PrivateKey};
+        let ca = PrivateKey::from(Ed25519Keypair::from_seed(&[42; 32]));
+        let subject = PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]));
+        let mut builder =
+            certificate::Builder::new(vec![1; 32], subject.public_key(), 0, u64::MAX).unwrap();
+        builder.cert_type(certificate::CertType::Host).unwrap();
+        builder.valid_principal("fixture.invalid").unwrap();
+        let key = PublicKeyOrCertificate::from(builder.sign(&ca).unwrap());
+        let directory = tempfile::tempdir().unwrap();
+        let store = Storage::new(directory.path()).await.unwrap();
+        let sink: Sink = Arc::new(|_| Err("unexpected prompt".into()));
+        let client = Client {
+            host: "fixture.invalid".into(),
+            port: 22,
+            store,
+            dialog: Dialog {
+                endpoint: "fixture".into(),
+                sink: Arc::downgrade(&sink),
+                replies: Replies::default(),
+                stop: CancellationToken::new(),
+            },
+            error: Arc::new(Mutex::new(None)),
+            fingerprint: Arc::new(Mutex::new(None)),
+            remote: None,
+        };
+        assert_eq!(client.verify(&key).await.unwrap_err(), "unsupportedKey");
+        client.store.db.close().await;
     }
 }

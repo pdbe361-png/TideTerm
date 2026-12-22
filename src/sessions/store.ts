@@ -1,5 +1,6 @@
 import { identity, type Change, type Preset } from './catalog'
 import type { FileQueue } from '../files/queue'
+import type { TunnelInfo, TunnelRestore, TunnelRecovery } from '../terminal/tunnelModel'
 import { defineStore } from 'pinia'
 import { invoke } from '@tauri-apps/api/core'
 import type { Profile, Target, Id } from '../ipc'
@@ -30,6 +31,8 @@ export type Tab = Id & {
   everOnline?: boolean
   onlineSince?: number
   jumpProfile?: Profile | null
+  routeHops?: Profile[]
+  routeIndex?: number
   autoRecovering?: boolean
   ping?: number
   remoteHints?: boolean
@@ -43,6 +46,9 @@ export type Tab = Id & {
   rows: number
   renderer?: string
   forward?: { local: number; host: string; port: number }
+  tunnels?: TunnelInfo[]
+  pendingTunnels?: TunnelRestore[]
+  tunnelRecovery?: TunnelRecovery
   highlight?: boolean
   outputView?: boolean
   shellReady?: boolean

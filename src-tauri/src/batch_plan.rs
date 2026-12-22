@@ -68,11 +68,15 @@ pub struct Request {
     pub keep_output: bool,
 }
 
-#[derive(Clone, PartialEq, Eq)]
-pub struct Identity {
-    pub profile: Profile,
-    pub pin: String,
-    pub jump: Option<(Profile, String)>,
+pub use crate::ssh_route::Identity;
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteHopInfo {
+    pub endpoint: String,
+    pub fingerprint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -86,35 +90,22 @@ pub struct TargetInfo {
     pub group: String,
     pub authentication: String,
     pub fingerprint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<String>,
     pub jump: Option<String>,
     pub jump_fingerprint: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hops: Vec<RouteHopInfo>,
 }
 fn address(profile: &Profile) -> String {
     format!("{}@{}:{}", profile.user, profile.host, profile.port)
 }
+fn proxy_label(p: &Profile) -> Option<String> {
+    p.proxy
+        .as_ref()
+        .map(|proxy| format!("{} {}:{}", proxy.kind.label(), proxy.host, proxy.port))
+}
 impl Identity {
-    pub fn stamp(&self) -> String {
-        use sha2::{Digest, Sha256};
-        fn login(p: &Profile, pin: &str) -> serde_json::Value {
-            serde_json::json!([
-                p.id,
-                p.host.to_lowercase(),
-                p.port,
-                p.user,
-                p.auth,
-                p.key_path,
-                p.jump_id,
-                p.blocked,
-                p.meta.as_ref().map_or("", |m| m.env.as_str()),
-                pin
-            ])
-        }
-        let data = serde_json::json!([
-            login(&self.profile, &self.pin),
-            self.jump.as_ref().map(|(p, pin)| login(p, pin))
-        ]);
-        format!("{:x}", Sha256::digest(data.to_string().as_bytes()))
-    }
     pub fn target(&self, binding: &Binding) -> TargetInfo {
         let p = &self.profile;
         TargetInfo {
@@ -126,45 +117,32 @@ impl Identity {
             group: p.group.clone(),
             authentication: p.auth.clone(),
             fingerprint: self.pin.clone(),
-            jump: self.jump.as_ref().map(|(p, _)| address(p)),
-            jump_fingerprint: self.jump.as_ref().map(|(_, pin)| pin.clone()),
+            proxy: proxy_label(p),
+            jump: self.hops.last().map(|(p, _)| address(p)),
+            jump_fingerprint: self.hops.last().map(|(_, pin)| pin.clone()),
+            hops: self
+                .hops
+                .iter()
+                .map(|(p, pin)| RouteHopInfo {
+                    endpoint: address(p),
+                    fingerprint: pin.clone(),
+                    proxy: proxy_label(p),
+                })
+                .collect(),
         }
     }
 }
 
-async fn saved_host(store: &Storage, host: &crate::ssh::VerifiedHost) -> Result<(Profile, String)> {
-    let actual = &host.profile;
-    let pin = host.fingerprint()?;
-    let (body, saved_pin):(String,String)=sqlx::query_as("SELECT p.body,k.fingerprint FROM profiles p JOIN known_hosts k ON k.host=? AND k.port=? WHERE p.id=?")
-        .bind(&actual.host).bind(actual.port).bind(&actual.id).fetch_optional(&store.db).await.map_err(|_|"storage")?.ok_or("stale")?;
-    let saved: Profile = serde_json::from_str(&body).map_err(|_| "storage")?;
-    if saved.validate().is_err() || !actual.same_login(&saved) || pin != saved_pin {
-        return Err("stale".into());
-    }
-    Ok((saved, pin))
-}
-
 pub async fn identity(store: &Storage, files: &Files, profile_id: &str) -> Result<Identity> {
     files.allow_write()?;
-    if files.stop.is_cancelled() {
-        return Err("closed".into());
-    }
     if files.transport()?.is_closed() {
         return Err("closed".into());
     }
-    let (target, jump) = files.verified_route.get().ok_or("closed")?;
-    if target.profile.id != profile_id {
+    let identity = crate::ssh_route::checked_route(store, files, true).await?;
+    if identity.profile.id != profile_id {
         return Err("stale".into());
     }
-    let (profile, pin) = saved_host(store, target).await?;
-    let jump = match jump {
-        Some(h) => Some(saved_host(store, h).await?),
-        None => None,
-    };
-    if files.stop.is_cancelled() {
-        return Err("closed".into());
-    }
-    Ok(Identity { profile, pin, jump })
+    Ok(identity)
 }
 
 pub(crate) fn quote(text: &str) -> String {

@@ -102,7 +102,20 @@ onMounted(() => {
           <strong v-if="tab.transfer" class="warning">
             {{ uiText('文件正在传输，关闭会中断传输。') }}
           </strong>
-          <strong v-if="tab.forward" class="warning">
+          <strong v-for="tunnel in tab.tunnels ?? []" :key="tunnel.id" class="warning">
+            {{
+              uiText(
+                tunnel.spec.mode === 'remote'
+                  ? 'SSH 隧道正在监听远程端口'
+                  : 'SSH 隧道正在监听本地端口',
+              )
+            }}
+            {{ tunnel.boundPort }}{{ uiText('，关闭会停止转发。') }}
+          </strong>
+          <strong v-if="tab.pendingTunnels?.length" class="warning">
+            {{ uiText('待恢复隧道') }} {{ tab.pendingTunnels.length }}
+          </strong>
+          <strong v-if="tab.forward && !tab.tunnels?.length" class="warning">
             {{ uiText('SSH 隧道正在监听本地端口') }} {{ tab.forward.local
             }}{{ uiText('，关闭会停止转发。') }}
           </strong>

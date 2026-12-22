@@ -46,6 +46,7 @@ mod organizer;
 mod placement;
 mod plan;
 mod protection;
+mod proxy;
 mod recovery;
 mod release;
 mod remote;
@@ -58,11 +59,13 @@ mod session;
 mod sftp;
 mod snippets;
 mod ssh;
+mod ssh_route;
 mod storage;
 mod sync;
 mod transfer_completion;
 mod transfer_control;
 mod tunnel;
+mod tunnel_catalog;
 mod window;
 mod workspace;
 use commands::*;
@@ -348,6 +351,13 @@ fn main() {
                 session::output_peak,
                 tunnel::start_forward,
                 tunnel::stop_forward,
+                tunnel::tunnel_list,
+                tunnel::tunnel_start,
+                tunnel::tunnel_restore,
+                tunnel::tunnel_stop,
+                tunnel_catalog::tunnel_templates,
+                tunnel_catalog::tunnel_template_save,
+                tunnel_catalog::tunnel_template_remove,
                 metrics::sample_system,
                 monitor::monitor_start,
                 monitor::monitor_stop,

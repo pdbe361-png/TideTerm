@@ -53,6 +53,14 @@ pub enum Event {
     },
     Route {
         jump: Option<Box<Profile>>,
+        hops: Vec<Profile>,
+    },
+    RouteProgress {
+        index: usize,
+    },
+    TunnelRecovery {
+        tunnels: Vec<crate::tunnel::Restore>,
+        retry: bool,
     },
     Health {
         elapsed: u64,
@@ -68,6 +76,8 @@ pub enum Event {
 pub struct RecoveryCheck {
     pub saved: bool,
     pub jump: Option<Box<Profile>>,
+    #[serde(default)]
+    pub hops: Option<Vec<Profile>>,
 }
 
 #[derive(Deserialize)]
@@ -372,7 +382,7 @@ impl Sessions {
             stream.input.close();
             worker_replies.clear();
             worker_files.stop.cancel();
-            worker_files.stop_forward().await;
+            let tunnels = worker_files.stop_forward().await;
             worker_files.close_transfer_pool().await;
             // A running transfer may still be writing its verified checkpoint.
             // Allow that checkpoint to settle before advertising disconnection.
@@ -394,9 +404,16 @@ impl Sessions {
                 _ => Record::Error,
             });
             if owned {
+                let retry = matches!(reason.as_str(), "network" | "proxyNetwork");
+                if worker_files.profile.get().is_some() {
+                    let _ = sink(Event::TunnelRecovery {
+                        tunnels: if retry { tunnels } else { Vec::new() },
+                        retry,
+                    });
+                }
                 let _ = sink(Event::State {
                     phase: "offline".into(),
-                    retry: reason == "network",
+                    retry,
                     reason,
                 });
             }

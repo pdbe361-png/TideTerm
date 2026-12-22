@@ -47,6 +47,7 @@ import OutputView from './OutputView.vue'
 import { FitAddon } from '@xterm/addon-fit'
 import { createFinder, containsText, type FindOptions } from './finder'
 import { Connection, explain, isReadOnly, type Prompt, type Event } from '../ipc'
+import { mergeRestores } from './tunnelModel'
 import { useSessions, type Tab } from '../sessions/store'
 const sessions = useSessions()
 const remoteOpen = ref(false)
@@ -570,6 +571,15 @@ function handle(e: Event) {
   if (disposed || props.tab.connectionId !== connectionGeneration) return
   if (e.type === 'route') {
     props.tab.jumpProfile = e.jump
+    props.tab.routeHops = e.hops ?? (e.jump ? [e.jump] : [])
+    props.tab.routeIndex = undefined
+  } else if (e.type === 'routeProgress') {
+    props.tab.routeIndex = e.index
+  } else if (e.type === 'tunnelRecovery') {
+    if (props.tab.tunnelRecovery) props.tab.tunnelRecovery.running = false
+    props.tab.pendingTunnels = e.retry
+      ? mergeRestores(props.tab.pendingTunnels ?? [], e.tunnels)
+      : []
   } else if (e.type === 'health') {
     if (props.tab.phase !== 'online') return
     props.tab.missed = e.misses
@@ -587,6 +597,8 @@ function handle(e: Event) {
     if (e.phase === 'offline') {
       timing.clear()
       props.tab.forward = undefined
+      props.tab.tunnels = undefined
+      if (props.tab.tunnelRecovery) props.tab.tunnelRecovery.running = false
       question.value = undefined
       values.value = []
     }
@@ -804,7 +816,11 @@ onMounted(() => {
     target.type === 'ssh' && props.tab.autoRecovering
       ? {
           ...target,
-          recovery: { saved: !props.tab.temporary, jump: props.tab.jumpProfile ?? null },
+          recovery: {
+            saved: !props.tab.temporary,
+            jump: props.tab.jumpProfile ?? null,
+            hops: props.tab.routeHops,
+          },
         }
       : target
   conn = new Connection({ tabId, connectionId }, connectionTarget, handle, fail)
@@ -1206,7 +1222,9 @@ defineExpose({
                 ? uiText('键盘交互认证')
                 : question.kind === 'agent'
                   ? uiText('选择 SSH Agent 公钥')
-                  : uiText('身份验证')
+                  : question.kind === 'proxy'
+                    ? uiText('代理身份验证')
+                    : uiText('身份验证')
           }}
         </h2>
         <div class="endpoint">

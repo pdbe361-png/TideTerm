@@ -170,7 +170,7 @@ impl Template {
         !self.artifact_name.is_empty()
     }
     pub fn accepts(&self, profile: &Profile) -> bool {
-        self.members.contains(&profile.id) && !profile.blocked && {
+        self.members.contains(&profile.id) && !profile.is_blocked() && {
             let env = profile.meta.as_ref().map_or("", |meta| meta.env.as_str());
             self.environment.is_empty()
                 || (self.environment == "@none" && env.is_empty())

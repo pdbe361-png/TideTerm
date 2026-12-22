@@ -3,7 +3,7 @@ use crate::{
     resume::Checkpoint,
     session::{Id, Result, Sessions},
     sftp::{Files, Job},
-    storage::{Profile, Storage},
+    storage::Storage,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -42,27 +42,7 @@ pub struct RecoveryList {
 }
 
 pub(crate) async fn saved_scope(files: &Files, db: &Storage) -> Result<String> {
-    let p = files.profile.get().ok_or("stale")?;
-    // Read the saved profile and host pin in one database snapshot.
-    let (row, pin): (String, String) = sqlx::query_as(
-        "SELECT p.body,k.fingerprint FROM profiles p JOIN known_hosts k ON k.host=? AND k.port=? WHERE p.id=?",
-    )
-    .bind(&p.host)
-    .bind(p.port)
-    .bind(&p.id)
-    .fetch_one(&db.db)
-    .await
-    .map_err(|_| "stale")?;
-    let saved: Profile = serde_json::from_str(&row).map_err(|_| "storage")?;
-    if saved.blocked
-        || saved.host != p.host
-        || saved.port != p.port
-        || saved.user != p.user
-        || saved.jump_id != p.jump_id
-    {
-        return Err("stale".into());
-    }
-    file_state::scope_for(p, &pin)
+    file_state::scope_identity(&crate::ssh_route::checked_route(db, files, true).await?)
 }
 fn decode(scope: &str, key: String, bytes: &[u8]) -> Result<Record> {
     let data = protection::open(&format!("resume:{scope}:{key}"), bytes).map_err(|_| "partial")?;
@@ -445,7 +425,7 @@ fn t109_scope() {
 async fn saved_scope_uses_current_profile_and_pin_in_one_snapshot() {
     let directory = tempfile::tempdir().unwrap();
     let db = Storage::new(directory.path()).await.unwrap();
-    let profile: Profile = serde_json::from_value(serde_json::json!({
+    let profile: crate::storage::Profile = serde_json::from_value(serde_json::json!({
         "id": "fixture-profile", "name": "test", "host": "fixture.invalid",
         "port": 2222, "user": "fixture", "auth": "password"
     }))
@@ -465,6 +445,13 @@ async fn saved_scope_uses_current_profile_and_pin_in_one_snapshot() {
         .unwrap();
     let files = Files::new(false);
     assert!(files.profile.set(profile.clone()).is_ok());
+    assert!(files
+        .verified_route
+        .set(crate::ssh_route::VerifiedRoute {
+            target: crate::ssh::VerifiedHost::fixture(profile.clone(), "fixture-pin"),
+            hops: vec![],
+        })
+        .is_ok());
     let original = saved_scope(&files, &db).await.unwrap();
     assert_eq!(original, file_state::scope(&files, &db).await.unwrap());
     assert_eq!(

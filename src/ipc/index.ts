@@ -1,4 +1,5 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
+import type { TunnelRestore } from '../terminal/tunnelModel'
 
 export type Id = { tabId: string; connectionId: string }
 export type Metadata = {
@@ -9,6 +10,14 @@ export type Metadata = {
   env: string
   pin: boolean
   rank?: number
+}
+export type ProxyConfig = {
+  kind: 'httpConnect' | 'socks5'
+  host: string
+  port: number
+  user: string
+  remember: boolean
+  blocked: boolean
 }
 export type Profile = {
   meta?: Metadata
@@ -24,12 +33,29 @@ export type Profile = {
   remember: boolean
   blocked: boolean
   jumpId?: string
+  proxy?: ProxyConfig
 }
+export const profileBlocked = (p: Profile) => p.proxy?.blocked ?? p.blocked
+export const proxyKey = (p: Profile) =>
+  p.proxy ? [p.proxy.kind, p.proxy.host.toLowerCase(), p.proxy.port, p.proxy.user] : null
+export const proxyName = (p: Profile) =>
+  p.proxy
+    ? (p.proxy.kind === 'socks5' ? 'SOCKS5' : 'HTTP CONNECT') +
+      ' ' +
+      p.proxy.host +
+      ':' +
+      p.proxy.port
+    : ''
 export type LocalShell = 'powershell' | 'cmd' | 'wsl'
 export type Target =
   | { type: 'echo' }
   | { type: 'local'; shell: LocalShell }
-  | { type: 'ssh'; profile: Profile; readOnly?: boolean; recovery?: { saved: boolean; jump: Profile | null } }
+  | {
+      type: 'ssh'
+      profile: Profile
+      readOnly?: boolean
+      recovery?: { saved: boolean; jump: Profile | null; hops?: Profile[] }
+    }
 export const isReadOnly = (target: Target) => target.type === 'ssh' && target.readOnly === true
 export type Prompt = {
   type: 'prompt'
@@ -47,6 +73,14 @@ export const explain = (code: string) =>
       local: '本地终端无法启动，请确认系统组件可用',
       localExit: '本地程序返回非零退出码',
       jump: '跳板机不可用或不允许转发，请检查会话设置',
+      jumpCycle: '跳板机配置存在循环引用，请修改路由',
+      jumpLimit: '跳板机链路最多支持 8 跳，请缩短路由',
+      proxyNetwork: '无法连接代理或代理连接已中断',
+      proxyTimeout: '代理握手超时',
+      proxyProtocol: '代理协议或地址无效，请检查代理设置',
+      proxyAuth: '代理身份验证未通过',
+      proxyDenied: '代理或上一跳拒绝转发请求',
+      tunnelUnknown: '无法确认远程监听状态，当前 SSH 会话已断开',
       network: '网络连接已中断',
       changed: '主机指纹已变化，连接已阻止。请向管理员核实。',
       timeout: '等待超时',
@@ -78,7 +112,9 @@ export const phaseName = (phase: string) =>
   )[phase] ?? phase
 export type Event =
   | Prompt
-  | { type: 'route'; jump: Profile | null }
+  | { type: 'route'; jump: Profile | null; hops?: Profile[] }
+  | { type: 'routeProgress'; index: number }
+  | { type: 'tunnelRecovery'; tunnels: TunnelRestore[]; retry: boolean }
   | { type: 'health'; elapsed: number; misses: number }
   | { type: 'output'; data: number[]; end: number }
   | { type: 'state'; phase: string; reason: string; retry: boolean }

@@ -29,6 +29,9 @@ pub async fn recycle(s: &Storage, id: &str, expected: Option<&Profile>) -> Resul
     }
     let original = profile.clone();
     profile.remember = false;
+    if let Some(proxy) = &mut profile.proxy {
+        proxy.remember = false;
+    }
     let data = serde_json::to_string(&profile).map_err(|_| "storage")?;
     sqlx::query("INSERT INTO removed_profile (id,body,source,batch,removed) SELECT p.id,?,i.source,i.batch,unixepoch() FROM profiles p LEFT JOIN import_items i ON i.target=p.id WHERE p.id=?")
     .bind(data).bind(id).execute(&mut *tx).await.map_err(|_|"conflict")?;
@@ -43,6 +46,7 @@ pub async fn recycle(s: &Storage, id: &str, expected: Option<&Profile>) -> Resul
         .await
         .map_err(|_| "storage")?;
     s.vault(&original, SecretOp::Delete).await?;
+    s.proxy_vault(&original, SecretOp::Delete).await?;
     tx.commit().await.map_err(|_| "storage".into())
 }
 #[derive(Serialize)]
@@ -239,7 +243,7 @@ pub async fn check_connection(s: State<'_, Storage>, expected: Profile) -> Resul
         .into_iter()
         .find(|v| v == &expected)
         .ok_or("stale")?;
-    if p.blocked || !p.jump_id.is_empty() {
+    if p.is_blocked() || p.proxy.is_some() || !p.jump_id.is_empty() {
         return Err("proxy".into());
     }
     let result = tokio::time::timeout(

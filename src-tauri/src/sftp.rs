@@ -34,11 +34,11 @@ pub struct Files {
     pub probe: tokio::sync::Notify,
     pub editor: tokio::sync::Mutex<Option<crate::remote::LocalCopy>>,
     pub profile: std::sync::OnceLock<crate::storage::Profile>,
-    pub verified_route:
-        std::sync::OnceLock<(crate::ssh::VerifiedHost, Option<crate::ssh::VerifiedHost>)>,
+    pub verified_route: std::sync::OnceLock<crate::ssh_route::VerifiedRoute>,
     pub scan: crate::jobs::Running,
     pub job: crate::jobs::Running,
-    pub forward: tokio::sync::Mutex<Option<crate::tunnel::Forward>>,
+    pub tunnels: crate::tunnel::Manager,
+    pub route_failed: CancellationToken,
     handle: Mutex<Weak<Handle<Client>>>,
     active: Mutex<Active>,
     pool: Mutex<TransferPool>,
@@ -70,11 +70,8 @@ impl Files {
             Ok(())
         }
     }
-    pub async fn stop_forward(&self) {
-        let mut slot = self.forward.lock().await;
-        if let Some(forward) = slot.take() {
-            forward.close().await
-        }
+    pub async fn stop_forward(&self) -> Vec<crate::tunnel::Restore> {
+        self.tunnels.close_all().await
     }
     pub fn attach(&self, handle: &Arc<Handle<Client>>) {
         if let Ok(mut h) = self.handle.lock() {
@@ -796,19 +793,27 @@ pub async fn transfer(
         participants.push(route.to.connection_id.clone());
         (
             Destination::remote(
-                target.profile.get().ok_or_else(|| "closed".to_owned())?,
+                &target
+                    .verified_route
+                    .get()
+                    .ok_or_else(|| "closed".to_owned())?
+                    .target,
                 &route.dest,
                 job.dir,
-            ),
+            )?,
             Direction::Relay,
         )
     } else if job.upload {
         (
             Destination::remote(
-                files.profile.get().ok_or_else(|| "closed".to_owned())?,
+                &files
+                    .verified_route
+                    .get()
+                    .ok_or_else(|| "closed".to_owned())?
+                    .target,
                 &job.remote,
                 job.dir,
-            ),
+            )?,
             Direction::Upload,
         )
     } else {

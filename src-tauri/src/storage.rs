@@ -65,8 +65,20 @@ pub struct Profile {
     pub blocked: bool,
     #[serde(default)]
     pub jump_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<crate::proxy::Config>,
 }
 impl Profile {
+    pub fn is_blocked(&self) -> bool {
+        self.proxy.as_ref().map_or(self.blocked, |p| p.blocked)
+    }
+    pub fn same_proxy(&self, other: &Self) -> bool {
+        match (&self.proxy, &other.proxy) {
+            (Some(a), Some(b)) => a.same_endpoint(b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
     pub fn same_login(&self, other: &Self) -> bool {
         self.id == other.id
             && self.host.eq_ignore_ascii_case(&other.host)
@@ -75,12 +87,17 @@ impl Profile {
             && self.auth == other.auth
             && self.key_path == other.key_path
             && self.jump_id == other.jump_id
-            && self.blocked == other.blocked
+            && self.is_blocked() == other.is_blocked()
+            && self.same_proxy(other)
             && self.meta.as_ref().map_or("", |m| m.env.as_str())
                 == other.meta.as_ref().map_or("", |m| m.env.as_str())
     }
     pub fn validate(&self) -> Result {
-        if self.blocked
+        if self.is_blocked()
+            || self
+                .proxy
+                .as_ref()
+                .is_some_and(|p| !p.valid() || crate::proxy::address(&self.host).is_err())
             || self.port == 0
             || self.host.is_empty()
             || self.host.len() > 255
@@ -139,6 +156,7 @@ impl Storage {
         .await?;
         crate::organizer::init(&db).await?;
         crate::batch_catalog::init(&db).await?;
+        crate::tunnel_catalog::init(&db).await?;
         crate::batch_history::init(&db).await?;
         crate::monitor_archive::init(&db).await?;
         crate::deploy_catalog::init(&db).await?;
@@ -231,7 +249,50 @@ impl Storage {
         if !profile.remember {
             return Ok(None);
         }
-        let id = profile.credential_ref();
+        self.secret(profile.credential_ref(), op).await
+    }
+
+    pub async fn proxy_vault(&self, profile: &Profile, op: SecretOp) -> Result<Option<String>> {
+        let Some(proxy) = profile
+            .proxy
+            .as_ref()
+            .filter(|p| p.remember && !p.user.is_empty())
+        else {
+            return Ok(None);
+        };
+        let id = serde_json::json!(["proxy-v1", profile.id, proxy.identity()]).to_string();
+        if !matches!(&op, SecretOp::Save(_)) {
+            return self.secret(id, op).await;
+        }
+        // An edit or removal while the authentication prompt was open must not
+        // recreate a credential belonging to a retired proxy binding.
+        let mut tx = self
+            .db
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(|_| "storage")?;
+        let body: Option<String> = sqlx::query_scalar("SELECT body FROM profiles WHERE id=?")
+            .bind(&profile.id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|_| "storage")?;
+        let saved: Option<Profile> = body
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|_| "storage")?;
+        let value = if saved.as_ref().is_some_and(|p| {
+            p.same_proxy(profile) && p.proxy.as_ref().is_some_and(|cfg| cfg.remember)
+        }) {
+            self.secret(id, op).await?
+        } else {
+            None
+        };
+        tx.commit().await.map_err(|_| "storage")?;
+        Ok(value)
+    }
+
+    async fn secret(&self, id: String, op: SecretOp) -> Result<Option<String>> {
         let service = self.credential_service.clone();
         // Native loopback tests exercise credential lookup without writing to the user's vault.
         #[cfg(debug_assertions)]
@@ -288,10 +349,18 @@ pub async fn profiles(s: tauri::State<'_, Storage>) -> Result<Vec<Profile>> {
 #[tauri::command]
 pub async fn save_profile(
     s: tauri::State<'_, Storage>,
-    profile: Profile,
+    mut profile: Profile,
     expected: Option<Profile>,
     new_only: Option<bool>,
 ) -> Result {
+    if let Some(proxy) = &profile.proxy {
+        if !proxy.valid() || crate::proxy::address(&profile.host).is_err() {
+            return Err("proxyProtocol".into());
+        }
+        // Older versions ignore the proxy field. They must require explicit
+        // review rather than silently opening a direct connection.
+        profile.blocked = true;
+    }
     if profile.meta.as_ref().is_some_and(|m| !m.valid())
         || profile.id.is_empty()
         || profile.name.trim().is_empty()
@@ -318,6 +387,17 @@ pub async fn save_profile(
     if (expected.is_some() && expected != old) || (new_only == Some(true) && old.is_some()) {
         return Err("stale".into());
     }
+    if !profile.jump_id.is_empty() && old.as_ref().is_none_or(|p| p.jump_id != profile.jump_id) {
+        let rows: Vec<String> = sqlx::query_scalar("SELECT body FROM profiles")
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(|_| "storage")?;
+        let profiles = rows
+            .iter()
+            .map(|body| serde_json::from_str(body).map_err(|_| "storage"))
+            .collect::<std::result::Result<Vec<Profile>, _>>()?;
+        crate::ssh_route::resolve(&profile, &profiles)?;
+    }
     let body = serde_json::to_string(&profile).map_err(|_| "invalid")?;
     sqlx::query("INSERT INTO profiles(id,body) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body,rev=rev+1")
         .bind(&profile.id).bind(body).execute(&mut *tx).await.map_err(|_|"storage")?;
@@ -330,6 +410,11 @@ pub async fn save_profile(
         if prev.remember && (!profile.remember || profile.credential_ref() != prev.credential_ref())
         {
             s.vault(&prev, SecretOp::Delete).await?;
+        }
+        if prev.proxy.as_ref().is_some_and(|p| p.remember)
+            && (!prev.same_proxy(&profile) || !profile.proxy.as_ref().is_some_and(|p| p.remember))
+        {
+            s.proxy_vault(&prev, SecretOp::Delete).await?;
         }
     }
     tx.commit().await.map_err(|_| "storage".into())

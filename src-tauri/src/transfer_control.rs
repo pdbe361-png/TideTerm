@@ -75,14 +75,9 @@ pub struct Destination {
 }
 
 impl Destination {
-    pub fn remote(profile: &crate::storage::Profile, path: &str, directory: bool) -> Self {
-        Self {
-            namespace: format!(
-                "{}:{}:{}",
-                profile.host.to_lowercase(),
-                profile.port,
-                profile.jump_id
-            ),
+    pub fn remote(host: &crate::ssh::VerifiedHost, path: &str, directory: bool) -> Result<Self> {
+        Ok(Self {
+            namespace: format!("ssh:{}", host.fingerprint()?),
             path: format!(
                 "/{}",
                 path.split('/')
@@ -91,7 +86,7 @@ impl Destination {
                     .join("/")
             ),
             directory,
-        }
+        })
     }
 
     pub async fn local(path: &std::path::Path, directory: bool) -> Result<Self> {

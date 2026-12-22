@@ -4,11 +4,11 @@ TideTerm 是面向 Windows 的桌面 SSH 客户端。它提供多会话终端、
 
 TideTerm is a desktop SSH client for Windows with multi-session terminals, command suggestions, file transfers, and operations tooling.
 
-当前源码版本为 **1.3.0**。新增版本化自动化部署、远端预检、发布包哈希校验和原子发布、多服务器分批工作流、健康检查、加密部署历史和验证回滚。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
+当前源码版本为 **1.4.0**，支持多级 SSH 跳板、HTTP CONNECT/SOCKS5 代理、本地、远程和动态端口转发、隧道模板及断线恢复。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
 
 ## 功能
 
-- SSH 密码、私钥、键盘交互及 Windows OpenSSH Agent 认证，主机指纹管理、跳板连接和本机端口转发。
+- SSH 密码、私钥、键盘交互及 Windows OpenSSH Agent 认证，逐跳主机指纹管理、多级跳板连接、HTTP CONNECT/SOCKS5 代理和多种 TCP 端口转发。
 - 会话多选、批量普通或只读连接、分组与收藏、标签右键批量关闭、离线 Enter 重连、拖动排序、分屏、独立窗口和工作区恢复。
 - Windows 托盘、可配置全局唤起热键、中英文界面、界面主题与缩放、窗口位置记忆、默认开启的启动版本提醒、快捷命令、历史提示及会话历史批量设置。
 - SFTP 文件浏览、上传下载、双栏管理、远程文本编辑、VS Code 和其他本机编辑器、文件搜索、目录同步与断点续传，支持单击选中、双击外部编辑、保存后自动回传、文件类型图标、详细列表排序与列宽记忆。
@@ -20,6 +20,16 @@ TideTerm is a desktop SSH client for Windows with multi-session terminals, comma
 - 主密码、Windows Hello 与离机锁定、生产命令确认、只读连接、脱敏操作审计、加密配置备份和自动快照。
 - 敏感终端内容遮罩、可选剪贴板过期清理、浅色/深色/系统主题、独立配置和便携数据目录。
 - GitHub 在线检查与下载、绑定版本的 Tauri 更新签名及历史回退、本地安装管理、Authenticode 发布文件验证和配置快照。
+
+## 1.4.0 高级网络能力
+
+- 在 SSH 会话编辑器选择已保存的上一跳，通过连接顺序预览核对路径。支持最多八个跳板，每一跳单独进行 SSH 指纹核验与登录认证。
+- 各跳可选择 HTTP CONNECT 或 SOCKS5 代理，填写地址、端口及可选账号。无跳板时从本机连接代理，有上一跳时由上一跳访问代理。代理密码使用独立认证窗，可选择由系统凭据库记忆。
+- 已连接 SSH 的终端工具栏「SSH 隧道」提供本地 TCP 端口转发、远程 TCP 端口转发及动态 SOCKS5 CONNECT。填入 0 由系统自动分配端口，面板显示实际监听端口、活动连接数、双向流量及错误，支持单独启动和停止。
+- 保存会话后可创建隧道模板，并为模板开启断线重连恢复。原运行隧道重新认证和路由身份核验后复用原端口。若模板、主机指纹或端口状态发生变化，界面显示该项恢复结果。
+- 每个 SSH 会话支持 16 条隧道，每条最多 16 个客户端，每会话合计最多 64 个活动客户端。本地与动态隧道监听本机回环地址，远程隧道请求服务端回环监听，接受登记的回环来源。
+
+运行 ./run.ps1 phase140-test 验证多跳、代理、三类隧道、断线恢复与旧配置兼容。打包后运行 node tests/verify-network-release.mjs 验证实际便携程序。远程转发权限及服务端的实际监听范围由 SSH 服务端配置决定。[OpenSSH 服务端配置](https://man.openbsd.org/sshd_config#GatewayPorts)
 
 ## 1.3.0 自动化部署
 
@@ -57,7 +67,7 @@ npm run desktop
 ./run.ps1 package
 ```
 
-产物保存在 `artifacts/1.2.1/`，包括 NSIS 安装包、便携 ZIP、SHA-256 校验清单、版本绑定的签名与 `latest.json`。GitHub Actions 在推送对应版本标签后构建、测试和验证 Release 草稿，并发布验证通过的五项资产。
+产物保存在 `artifacts/1.4.0/`，包括 NSIS 安装包、便携 ZIP、SHA-256 校验清单、版本绑定的签名与 `latest.json`。GitHub Actions 在推送对应版本标签后构建、测试和验证 Release 草稿，并发布验证通过的五项资产。
 
 如当前 Windows 用户具有受信任的代码签名证书及私钥，可设置环境变量 `TIDETERM_SIGN_THUMBPRINT` 和 `TIDETERM_SIGN_TIMESTAMP`，分别提供证书指纹及 RFC 3161 时间戳服务，再构建签名包。
 

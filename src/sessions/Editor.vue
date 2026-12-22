@@ -5,7 +5,8 @@ import { invoke } from '@tauri-apps/api/core'
 import { FolderOpen, X } from 'lucide-vue-next'
 import { uid, useSessions } from './store'
 import { details, environments, identity, inherited } from './catalog'
-import type { Profile } from '../ipc'
+import { profileBlocked, proxyName, type Profile, type ProxyConfig } from '../ipc'
+import { resolveHops } from './route'
 const props = defineProps<{ initial?: Profile }>()
 const save = ref(!!props.initial)
 const emit = defineEmits<{ cancel: []; connect: [p: Profile, save: boolean, open: boolean] }>()
@@ -23,6 +24,7 @@ const p = reactive<Profile>({
   blocked: false,
   jumpId: '',
   ...props.initial,
+  ...(props.initial?.proxy ? { proxy: { ...props.initial.proxy } } : {}),
 })
 const meta = reactive(details(p))
 const sessions = useSessions()
@@ -48,16 +50,56 @@ const duplicate = computed(() =>
   sessions.profiles.find((t) => t.id !== p.id && identity(t) === identity(p)),
 )
 const gateways = computed(() =>
-  sessions.profiles.filter(
-    (g) => g.id !== p.id && !g.blocked && !g.jumpId && g.user && (g.auth !== 'key' || g.keyPath),
-  ),
+  sessions.profiles.filter((g) => !!resolveHops({ ...p, jumpId: g.id }, sessions.profiles)),
 )
-const missing = computed(() => !!p.jumpId && !gateways.value.some((g) => g.id === p.jumpId))
+const route = computed(() => resolveHops(p, sessions.profiles))
+const missing = computed(() => !!p.jumpId && !route.value)
+const proxyKind = computed({
+  get: () => p.proxy?.kind ?? '',
+  set: (kind: ProxyConfig['kind'] | '') => {
+    const blocked = profileBlocked(p)
+    const previous = p.proxy
+    if (!kind) {
+      p.proxy = undefined
+      p.blocked = blocked
+      return
+    }
+    p.proxy = {
+      kind,
+      host: previous?.host ?? '',
+      port: previous && previous.kind === kind ? previous.port : kind === 'socks5' ? 1080 : 8080,
+      user: previous?.user ?? '',
+      remember: previous?.remember ?? false,
+      blocked,
+    }
+    p.blocked = true
+  },
+})
+const invalidProxy = computed(
+  () =>
+    !!p.proxy &&
+    (!p.proxy.host ||
+      !p.proxy.port ||
+      p.proxy.port < 1 ||
+      p.proxy.port > 65535 ||
+      /[\s/\\@]/.test(p.proxy.host) ||
+      (p.proxy.kind === 'httpConnect' && p.proxy.user.includes(':'))),
+)
+function setBlocked(blocked: boolean) {
+  if (p.proxy) p.proxy.blocked = blocked
+  else p.blocked = blocked
+}
 async function choose() {
   p.keyPath = (await invoke<string | null>('select_key')) || p.keyPath
 }
 function submit(open = true) {
-  if (!p.host.trim() || !p.user.trim()) return
+  if (
+    !p.host.trim() ||
+    !p.user.trim() ||
+    invalidProxy.value ||
+    (missing.value && (open || p.jumpId !== props.initial?.jumpId))
+  )
+    return
   emit(
     'connect',
     {
@@ -67,6 +109,10 @@ function submit(open = true) {
       name: p.name.trim() || p.host.trim(),
       keyPath: p.auth === 'key' ? p.keyPath : '',
       remember: save.value && ['password', 'key'].includes(p.auth) && p.remember,
+      blocked: p.proxy ? true : p.blocked,
+      proxy: p.proxy
+        ? { ...p.proxy, remember: save.value && !!p.proxy.user && p.proxy.remember }
+        : undefined,
     },
     save.value,
     open,
@@ -189,8 +235,74 @@ function submit(open = true) {
           </option>
         </select>
       </label>
-      <label v-if="initial?.blocked" class="check">
-        <input type="checkbox" :checked="!p.blocked" @change="p.blocked = !p.blocked" />
+      <label>
+        {{ uiText('代理方式') }}
+        <select v-model="proxyKind" :aria-label="uiText('代理方式')">
+          <option value="">{{ uiText('不使用代理') }}</option>
+          <option value="httpConnect">HTTP CONNECT</option>
+          <option value="socks5">SOCKS5</option>
+        </select>
+      </label>
+      <template v-if="p.proxy">
+        <div class="grid grid-cols-[1fr_100px] gap-3">
+          <label>
+            {{ uiText('代理地址') }}
+            <input
+              v-model.trim="p.proxy.host"
+              :aria-label="uiText('代理地址')"
+              required
+              maxlength="255"
+              autocomplete="off"
+            />
+          </label>
+          <label>
+            {{ uiText('代理端口') }}
+            <input
+              v-model.number="p.proxy.port"
+              :aria-label="uiText('代理端口')"
+              required
+              type="number"
+              min="1"
+              max="65535"
+            />
+          </label>
+        </div>
+        <label>
+          {{ uiText('代理用户名（可选）') }}
+          <input
+            v-model.trim="p.proxy.user"
+            :aria-label="uiText('代理用户名（可选）')"
+            maxlength="255"
+            autocomplete="off"
+          />
+        </label>
+        <label v-if="save && p.proxy.user" class="check">
+          <input type="checkbox" v-model="p.proxy.remember" />
+          {{ uiText('记住代理密码') }}
+        </label>
+        <p>{{ uiText('代理将由上一跳连接，无跳板时由本机连接。代理与 SSH 身份分别验证。') }}</p>
+      </template>
+      <div v-if="route?.length || p.proxy" class="route-preview" data-testid="route-preview">
+        <small>{{ uiText('连接顺序') }} · {{ route?.length ?? 0 }} {{ uiText('跳板机') }}</small>
+        <ol>
+          <li v-for="(hop, i) in route" :key="hop.id">
+            {{ i + 1 }}.
+            <span v-if="hop.proxy">{{ proxyName(hop) }} →</span>
+            {{ hop.name }} · {{ hop.user }}@{{ hop.host }}:{{ hop.port }}
+          </li>
+          <li>
+            {{ (route?.length ?? 0) + 1 }}.
+            <span v-if="p.proxy">{{ proxyName(p) }} →</span>
+            {{ uiText('目标主机') }} · {{ p.user }}@{{ p.host }}:{{ p.port }}
+          </li>
+        </ol>
+      </div>
+      <label v-if="initial && profileBlocked(initial)" class="check">
+        <input
+          type="checkbox"
+          :checked="!profileBlocked(p)"
+          @change="setBlocked(!profileBlocked(p))"
+        />
         {{ uiText('已核实代理要求并允许按当前设置连接') }}
       </label>
       <div class="flex flex-wrap gap-3">
@@ -257,17 +369,37 @@ function submit(open = true) {
           v-if="save"
           type="button"
           class="ghost"
-          :disabled="!p.host || !p.user || !p.port"
+          :disabled="
+            !p.host ||
+            !p.user ||
+            !p.port ||
+            invalidProxy ||
+            (missing && p.jumpId !== initial?.jumpId)
+          "
           @click="submit(false)"
         >
           {{ uiText('仅保存') }}
         </button>
-        <button :disabled="p.blocked || missing" class="primary">{{ uiText('连接') }}</button>
+        <button :disabled="profileBlocked(p) || missing || invalidProxy" class="primary">
+          {{ uiText('连接') }}
+        </button>
       </div>
     </form>
   </div>
 </template>
 <style scoped>
+.route-preview {
+  padding: 8px 12px;
+  border: 1px solid var(--border, #293746);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.route-preview ol {
+  margin: 5px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 .extra-fields {
   background: light-dark(#f4f7fa, #111a25);
   padding: 10px 12px;

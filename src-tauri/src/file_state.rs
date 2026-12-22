@@ -8,17 +8,16 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::State;
 pub async fn scope(files: &Files, db: &Storage) -> Result<String> {
-    let p = files.profile.get().ok_or("closed")?;
-    let pin: String =
-        sqlx::query_scalar("SELECT fingerprint FROM known_hosts WHERE host=? AND port=?")
-            .bind(&p.host)
-            .bind(p.port)
-            .fetch_one(&db.db)
-            .await
-            .map_err(|_| "stale")?;
-    scope_for(p, &pin)
+    scope_identity(&crate::ssh_route::checked_route(db, files, false).await?)
 }
 
+pub(crate) fn scope_identity(identity: &crate::ssh_route::Identity) -> Result<String> {
+    if !identity.routed() {
+        scope_for(&identity.profile, &identity.pin)
+    } else {
+        Ok(format!("files:{}", identity.stamp()))
+    }
+}
 pub(crate) fn scope_for(p: &Profile, pin: &str) -> Result<String> {
     let key = serde_json::to_vec(&(
         &p.id,

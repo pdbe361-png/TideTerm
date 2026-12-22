@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { profileBlocked } from '../ipc'
 import { computed, reactive, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { uiText, uiMessage } from '../i18n'
@@ -137,7 +138,7 @@ function connecting(p: Profile) {
 }
 function connect() {
   for (const p of waiting.value) {
-    if (!p.blocked && p.user && !(p.auth === 'key' && !p.keyPath) && !connecting(p))
+    if (!profileBlocked(p) && p.user && !(p.auth === 'key' && !p.keyPath) && !connecting(p))
       sessions.open({ type: 'ssh', profile: p }, p.name)
   }
   emit('connect')

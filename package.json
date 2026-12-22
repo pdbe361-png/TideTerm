@@ -1,7 +1,7 @@
 {
   "name": "tideterm",
   "private": true,
-  "version": "1.3.0",
+  "version": "1.4.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -32,6 +32,7 @@
     "test:stress1110": "node tests/t232-small-batch.mjs && node tests/t118-large.mjs && node tests/t163-soak.mjs --short",
     "test:phase120": "node tests/t255-batch-targets.mjs && node tests/t256-batch-template.mjs && node tests/t257-batch-dispatch.mjs && node tests/t258-batch-recovery.mjs && node tests/t259-batch-identities.mjs && node tests/t191-monitoring.mjs && node tests/t161.mjs && node tests/upgrade.mjs",
     "test:phase121": "node tests/t260-batch-history.mjs && node tests/t260-batch-interrupted.mjs && node tests/t261-monitor-history.mjs && node tests/t262-monitor-presets.mjs && node tests/t263-fixed-header.mjs && node tests/t263-path-history.mjs && node tests/t263-file-workflows.mjs && node tests/t263-multiplexer.mjs && node tests/t175-dpi-layout.mjs && node tests/t178-language.mjs && node tests/t245-recursive-mode.mjs && node tests/t250-editor-navigation.mjs && node tests/t236-edit-recovery.mjs && node tests/t252-command-hints.mjs && node tests/t222-history-policies.mjs && node tests/upgrade.mjs",
+    "test:phase140": "node tests/t271-multihop.mjs && node tests/t272-proxy.mjs && node tests/t273-tunnels.mjs && node tests/t274-tunnel-recovery.mjs && node tests/t275-tunnel-limits.mjs && node tests/t19.mjs && node tests/t20.mjs && node tests/t31.mjs && node tests/t161.mjs && node tests/upgrade.mjs",
     "test:phase130": "node tests/t265-deploy-template.mjs && node tests/t266-deploy-publish.mjs && node tests/t267-deploy-workflow.mjs && node tests/t267-deploy-interrupted.mjs && node tests/t268-deploy-health.mjs && node tests/t269-deploy-rollback.mjs && node tests/t270-deploy-guards.mjs && node tests/upgrade.mjs",
     "test:bash-wsl": "node tests/integrated-bash.mjs",
     "test:phase95": "node tests/t159.mjs && node tests/t161.mjs && node tests/t160.mjs && node tests/t162.mjs && node tests/t163-soak.mjs --smoke && node tests/t164-ipc.mjs && node tests/upgrade.mjs && node tests/t99.mjs",

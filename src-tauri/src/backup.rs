@@ -70,6 +70,10 @@ async fn snapshot_from(
         let mut p: Profile = serde_json::from_str(&body).map_err(invalid)?;
         p.key_path.clear();
         p.remember = false;
+        if let Some(proxy) = &mut p.proxy {
+            proxy.remember = false;
+            p.blocked = true;
+        }
         profiles.push(p)
     }
     let raw: Vec<String> = sqlx::query_scalar("SELECT body FROM organizer ORDER BY rowid")
@@ -223,6 +227,9 @@ fn check_profile(p: &Profile) -> bool {
             "key" | "password" | "interactive" | "agent"
         )
         && !p.remember
+        && p.proxy.as_ref().is_none_or(|proxy| {
+            p.blocked && !proxy.remember && proxy.valid() && crate::proxy::address(&p.host).is_ok()
+        })
         && p.key_path.is_empty()
         && (p.jump_id.is_empty() || (p.id != p.jump_id && Uuid::parse_str(&p.jump_id).is_ok()))
 }
@@ -301,7 +308,8 @@ async fn merge(
                 profile.port,
                 profile.user.as_str(),
                 profile.jump_id.as_str(),
-            ) {
+            ) || !prev.same_proxy(&profile)
+            {
                 return Err("collision".into());
             }
             if replace {
