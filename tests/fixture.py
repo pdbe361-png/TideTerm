@@ -80,6 +80,7 @@ class Remote(paramiko.SFTPServerInterface):
     owners={}
     link_targets={}
     deny_owner=False
+    deploy_rename_unknown=False
     mode_links=set()
     mode_denied=set()
     mode_changes=[]
@@ -119,6 +120,8 @@ class Remote(paramiko.SFTPServerInterface):
         for mapping in (self.modes,self.owners):
             mapping.pop(str(destination),None)
             if str(source) in mapping:mapping[str(destination)]=mapping.pop(str(source))
+        if self.deploy_rename_unknown and old.endswith('.upload') and '.tideterm-deploy-' in old:
+            return paramiko.SFTP_FAILURE
         return paramiko.SFTP_OK
 
     def remove(self,name):
@@ -169,7 +172,11 @@ class Remote(paramiko.SFTPServerInterface):
 
     def open(self, name, flags, attr):
         try:
-            fd = os.open(self.local(name), flags | getattr(os, 'O_BINARY', 0))
+            target=self.local(name)
+            was_absent=not target.exists()
+            fd = os.open(target, flags | getattr(os, 'O_BINARY', 0))
+            if was_absent and (flags&os.O_CREAT) and attr.st_mode is not None:
+                self.modes[str(target)]=attr.st_mode&0o777
             h = FileHandle(flags)
             if flags & os.O_WRONLY:
                 h.writefile = os.fdopen(fd, 'wb', buffering=0)
@@ -183,7 +190,10 @@ class Remote(paramiko.SFTPServerInterface):
         try:
             dst = self.local(new)
             if dst.exists(): return paramiko.SFTP_FAILURE
-            self.local(old).rename(dst)
+            src=self.local(old)
+            src.rename(dst)
+            for mapping in (self.modes,self.owners):
+                if str(src) in mapping:mapping[str(dst)]=mapping.pop(str(src))
             return paramiko.SFTP_OK
         except OSError as e:
             return paramiko.SFTPServer.convert_errno(e.errno)
@@ -228,6 +238,10 @@ batch_active=0
 batch_peak=0
 batch_delay=.35
 batch_faults={}
+deploy_lock=threading.Lock()
+deploy_requests=[]
+deploy_faults={}
+deploy_delay=.08
 def respond(channel,out=b'',err=b'',status=0):
     try:
         time.sleep(.03)
@@ -243,6 +257,9 @@ def deployment(server,channel):
     global deployments
     body=b''
     while part:=channel.recv(32768):body+=part
+    if b'# TIDETERM_DEPLOY_' in body:
+        deploy_reply(channel,body)
+        return
     if body.startswith(b'TIDE_TARGET_ID='):
         batch_reply(server,channel,body)
         return
@@ -253,6 +270,42 @@ def deployment(server,channel):
         time.sleep(8)
         respond(channel)
     else:respond(channel,b'',b'unknown input',95)
+
+def deploy_reply(channel,body):
+    # Recognize synthetic deployment probes and script markers only. No remote
+    # shell, network request or client-supplied command is executed here.
+    if b'# TIDETERM_DEPLOY_PREFLIGHT' in body:kind='preflight'
+    elif b'# TIDETERM_DEPLOY_HEALTH ' in body:
+        kind='health-'+body.split(b'# TIDETERM_DEPLOY_HEALTH ',1)[1].splitlines()[0].decode()
+    elif b'fixture-before' in body:kind='before'
+    elif b'fixture-rollback' in body:kind='rollback'
+    else:kind='script'
+    with deploy_lock:
+        fault=deploy_faults.get(kind,'')
+        delay=deploy_delay
+        entry={'kind':kind,'started':time.monotonic()}
+        deploy_requests.append(entry)
+        if fault=='once':
+            deploy_faults.pop(kind,None)
+    try:
+        until=time.monotonic()+delay
+        while time.monotonic()<until and not channel.closed:time.sleep(.02)
+        if channel.closed:return
+        if fault=='unknown':respond(channel,b'fixture ambiguous',status=None)
+        elif fault=='timeout':
+            while not channel.closed and time.monotonic()<until+16:time.sleep(.05)
+        elif fault in ('fail','once'):respond(channel,b'fixture failure',b'probe failed',7)
+        elif kind=='preflight':
+            exits={'system':21,'path':22,'permission':23,'disk':24,'service':25,'port':26}
+            if fault in exits:respond(channel,status=exits[fault])
+            elif fault=='malformed':respond(channel,b'bad protocol')
+            else:
+                free=b'1' if fault=='lowDisk' else b'10485760'
+                respond(channel,b'TIDE_DEPLOY_PREFLIGHT\tLinux\t1000\t'+free+b'\n')
+        elif kind.startswith('health-'):respond(channel,b'fixture health OK')
+        else:respond(channel,b'fixture script OK fixture-deploy-secret',b'fixture stderr')
+    finally:
+        with deploy_lock:entry['ended']=time.monotonic()
 
 def batch_reply(server,channel,body):
     # The test service never interprets received shell text. It only recognizes
@@ -637,6 +690,8 @@ for line in sys.stdin:
     if cmd=='echoFast':echo_delay=0
     if cmd=='lag':lag=True
     if cmd=='noAtomic':atomic_supported=False
+    if cmd=='deployRenameUnknown':Remote.deploy_rename_unknown=True
+    if cmd=='deployRenameNormal':Remote.deploy_rename_unknown=False
     if cmd=='autoOwner':
         Remote.owners[str(sandbox/'auto-config.yaml')]=(1201,1202)
         Remote.modes[str(sandbox/'auto-config.yaml')]=0o640
@@ -676,6 +731,20 @@ for line in sys.stdin:
     if cmd=='batchStats':
         with batch_lock:emit({'requests':list(batch_requests),'active':batch_active,'peak':batch_peak})
         continue
+    if cmd=='deployStats':
+        with deploy_lock:emit({'requests':list(deploy_requests)})
+        continue
+    if cmd=='deployReset':
+        with deploy_lock:deploy_requests.clear();deploy_faults.clear()
+    if cmd.startswith('deployFault '):
+        _,kind,fault=cmd.split()
+        with deploy_lock:deploy_faults[kind]=fault
+    if cmd.startswith('deployDelay '):
+        with deploy_lock:deploy_delay=float(cmd.split()[1])
+    if cmd.startswith('deployOriginal '):
+        _,name=cmd.split(' ',1)
+        Remote.modes[str(sandbox/name)]=0o640
+        Remote.owners[str(sandbox/name)]=(1201,1202)
     if cmd=='batchReset':
         with batch_lock:batch_requests.clear();batch_peak=batch_active;batch_faults.clear()
     if cmd.startswith('batchDelay '):

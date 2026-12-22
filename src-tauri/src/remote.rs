@@ -55,7 +55,7 @@ pub(crate) async fn read(
     Ok((Document { text, stamp }, meta))
 }
 
-async fn permissions(
+pub(crate) async fn permissions(
     cli: &SftpSession,
     tmp: &str,
     meta: &FileAttributes,

@@ -57,7 +57,7 @@ impl Record {
 }
 
 #[cfg(windows)]
-fn owner_running(pid: u32) -> bool {
+pub(crate) fn owner_running(pid: u32) -> bool {
     use windows_sys::Win32::{
         Foundation::{CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, STILL_ACTIVE},
         System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
@@ -74,7 +74,7 @@ fn owner_running(pid: u32) -> bool {
     }
 }
 #[cfg(not(windows))]
-fn owner_running(_pid: u32) -> bool {
+pub(crate) fn owner_running(_pid: u32) -> bool {
     true
 }
 

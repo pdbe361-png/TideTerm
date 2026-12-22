@@ -13,6 +13,12 @@ mod clipboard;
 mod commands;
 mod completion;
 mod crash;
+mod deploy_catalog;
+mod deploy_history;
+mod deploy_plan;
+mod deploy_remote;
+mod deploy_rollback;
+mod deploy_run;
 mod desktop;
 mod diagnostics;
 mod drafts;
@@ -169,6 +175,7 @@ fn main() {
             app.manage(external_edit::ExternalEdits::default());
             app.manage(monitor::MonitorState::default());
             app.manage(batch_run::BatchState::default());
+            app.manage(deploy_run::DeployState::default());
             tauri::async_runtime::spawn(lock::observe(app.handle().clone()));
             app.manage(session::Sessions::new(store));
             Ok(())
@@ -182,6 +189,9 @@ fn main() {
                 }
                 if let Some(batch) = webview.try_state::<batch_run::BatchState>() {
                     batch.cancel_all("reload");
+                }
+                if let Some(deploy) = webview.try_state::<deploy_run::DeployState>() {
+                    deploy.cancel_all("reload");
                 }
                 if let Some(sessions) = webview.try_state::<session::Sessions>() {
                     sessions.stop_all();
@@ -209,6 +219,9 @@ fn main() {
                 }
                 if let Some(batch) = window.try_state::<batch_run::BatchState>() {
                     batch.cancel_all("windowClosed");
+                }
+                if let Some(deploy) = window.try_state::<deploy_run::DeployState>() {
+                    deploy.cancel_all("windowClosed");
                 }
                 if let Some(placement) = window.try_state::<placement::Placement>() {
                     placement.flush();
@@ -303,6 +316,21 @@ fn main() {
                 batch_history::batch_history_read,
                 batch_history::batch_history_output,
                 batch_history::batch_history_export,
+                deploy_catalog::deploy_template_list,
+                deploy_catalog::deploy_template_versions,
+                deploy_catalog::deploy_template_read,
+                deploy_catalog::deploy_template_save,
+                deploy_catalog::deploy_template_archive,
+                deploy_plan::deploy_choose_artifact,
+                deploy_run::deploy_preview,
+                deploy_run::deploy_rollback_preview,
+                deploy_run::deploy_discard_preview,
+                deploy_run::deploy_start,
+                deploy_run::deploy_status,
+                deploy_run::deploy_control,
+                deploy_history::deploy_history_list,
+                deploy_history::deploy_history_read,
+                deploy_history::deploy_history_export,
                 organizer::ops_list,
                 organizer::startup_workspace,
                 organizer::ops_put,

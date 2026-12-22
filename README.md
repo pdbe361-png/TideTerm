@@ -4,7 +4,7 @@ TideTerm 是面向 Windows 的桌面 SSH 客户端。它提供多会话终端、
 
 TideTerm is a desktop SSH client for Windows with multi-session terminals, command suggestions, file transfers, and operations tooling.
 
-当前源码版本为 **1.2.1**。新增批量任务历史和导出、历史监控和告警、监控策略与 Webhook、批量文件重命名及属主、符号链接导航、远端日志搜索、终端复用和固定运维头部。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
+当前源码版本为 **1.3.0**。新增版本化自动化部署、远端预检、发布包哈希校验和原子发布、多服务器分批工作流、健康检查、加密部署历史和验证回滚。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
 
 ## 功能
 
@@ -14,11 +14,23 @@ TideTerm is a desktop SSH client for Windows with multi-session terminals, comma
 - SFTP 文件浏览、上传下载、双栏管理、远程文本编辑、VS Code 和其他本机编辑器、文件搜索、目录同步与断点续传，支持单击选中、双击外部编辑、保存后自动回传、文件类型图标、详细列表排序与列宽记忆。
 - 自动重连、输入及网络延迟诊断、可选预测回显和分批输出渲染。
 - 批量运维支持最多 100 个目标的项目、分组、环境及标签筛选和目标集，1–8 路独立执行通道、分批、暂停恢复、取消及失败停止，逐机记录结果。
+- 自动化部署支持版本化模板、运行参数、前置与后置脚本、发布文件预检、SFTP 哈希验证及原子发布、远端备份、人工审批节点、健康检查、历史报告及按服务器验证回滚。
 - JSON 语法与日志级别着色、Shell 命令语法高亮、紧凑终端输出时间和逻辑行号、可折叠命令输出视图，支持简洁日志、缩进文本和原文复制。
 - 综合监控可选择现有 SSH 标签，查看 CPU、内存、Swap、磁盘、网络、负载、延迟、系统信息、进程、端口、容器和服务，支持暂停、后台监控、采样限流及可配置告警。
 - 主密码、Windows Hello 与离机锁定、生产命令确认、只读连接、脱敏操作审计、加密配置备份和自动快照。
 - 敏感终端内容遮罩、可选剪贴板过期清理、浅色/深色/系统主题、独立配置和便携数据目录。
 - GitHub 在线检查与下载、绑定版本的 Tauri 更新签名及历史回退、本地安装管理、Authenticode 发布文件验证和配置快照。
+
+## 1.3.0 自动化部署
+
+- 在「运维中心 → 自动化部署」新建模板，配置已保存会话、环境、Linux 远端目录、发布文件名、参数、前置及后置 POSIX 脚本、预检条件、批次与并发数。保存产生独立修订。
+- 选择模板版本、实际部署目标和本地发布文件，输入发布标识及本次参数，预览核验 SSH 身份、主机指纹、路径、文件 SHA-256 和执行顺序。敏感运行参数在预览中遮蔽。
+- 确认预检后按批执行。发布文件经过远端独立暂存、SHA-256 验证、原文件备份和原子重命名。可选择 HTTP、监听端口、进程、Docker 容器及 systemd 服务健康检查。执行结果提供暂停继续、人工节点、超时、取消和失败停止。
+- 从「部署历史」查询逐服务器结果，导出 CSV/JSON。选择可回滚的历史记录及目标，核对当前发布文件、原备份和配置脚本，经明确确认后恢复原文件或移除模板允许的首次发布新增文件。可选择回滚后的健康检查。
+
+部署使用当前已认证的可写 SSH 连接。模板和历史记录使用 Windows 当前用户加密保护，运行时值仅用于本次执行，按次选择保存脱敏输出。历史上限为 30 天、100 条与 64 MiB。发布或回滚遭遇远端未知状态时应先核对实际文件和命令状态。SFTP 原子覆盖依赖服务端支持，共享目录需要协调外部同时写操作。远端备份及可能遗留的暂存文件可在结果中定位。
+
+运行 `./run.ps1 phase130-test` 验证部署专项与旧配置兼容，打包后运行 `node tests/verify-deployment-release.mjs` 验证实际便携程序。
 
 ## 1.2.1 使用指南
 
@@ -121,6 +133,8 @@ python -m pip install -r tests/requirements.txt
 ./run.ps1 phase1110-test
 ./run.ps1 stress1110
 ./run.ps1 phase120-test
+./run.ps1 phase121-test
+./run.ps1 phase130-test
 ```
 
 原生集成测试需要 Microsoft Edge WebView2 和 Python，使用临时数据目录、合成会话及本机回环 SSH 服务。`tests/verify-package.ps1` 可核对安装包、ZIP、版本、更新清单及校验值。在线更新专项需要上一版归档及 Tauri NSIS 编译工具，测试使用临时签名密钥和本机发布服务。执行 `./tests/verify-install.ps1 -PreviousVersion 1.1.5` 可进行独立 QA 安装、升级、回退和卸载测试，`./tests/verify-maintenance-launch.ps1` 使用 Release 应用及隔离 NSIS 测试程序核验真实的退出交接。已安装 VS Code 时，执行 `node tests/verify-external-editor-release.mjs` 验证实际手动编辑器调用，执行 `node tests/verify-external-auto-release.mjs` 验证隔离 VS Code 窗口中实际保存后的自动回传。

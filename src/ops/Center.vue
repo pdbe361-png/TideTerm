@@ -41,12 +41,14 @@ import type { MaintenanceRequest } from './versionManagement'
 import { useOps, message } from './store'
 import './center.css'
 const Dashboard = defineAsyncComponent(() => import('../monitor/Dashboard.vue'))
+const Deployment = defineAsyncComponent(() => import('./Deployment.vue'))
 const pages = [
   { title: '项目管理', icon: FolderKanban, component: Projects },
   { title: '综合监控', icon: Activity, component: Dashboard },
   { title: '批量操作', icon: ListChecks, component: Batch },
   { title: '批量运维', icon: ListChecks, component: BatchOperations },
   { title: '部署脚本', icon: FileCode2, component: Scripts },
+  { title: '自动化部署', icon: FileCode2, component: Deployment },
   { title: '容器管理', icon: Container, component: Docker },
   { title: '服务管理', icon: Boxes, component: Services },
   { title: '日志分析', icon: ChartColumn, component: Logs },

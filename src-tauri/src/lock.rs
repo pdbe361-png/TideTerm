@@ -217,6 +217,9 @@ fn publish(app: &tauri::AppHandle, status: Status) {
         if let Some(batch) = app.try_state::<crate::batch_run::BatchState>() {
             batch.cancel_all("locked");
         }
+        if let Some(deploy) = app.try_state::<crate::deploy_run::DeployState>() {
+            deploy.cancel_all("locked");
+        }
     }
     let _ = app.emit("application-lock", status);
 }

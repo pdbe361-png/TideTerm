@@ -141,6 +141,8 @@ impl Storage {
         crate::batch_catalog::init(&db).await?;
         crate::batch_history::init(&db).await?;
         crate::monitor_archive::init(&db).await?;
+        crate::deploy_catalog::init(&db).await?;
+        crate::deploy_history::init(&db).await?;
         crate::scroll::init(&db).await?;
         let transfer_preferences = crate::transfer_control::load(&db).await?;
         let store = Self {

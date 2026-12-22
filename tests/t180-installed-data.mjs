@@ -24,6 +24,10 @@ const editorUpgrade =
   currentVersion[0] > 1 ||
   (currentVersion[0] === 1 &&
     (currentVersion[1] > 1 || (currentVersion[1] === 1 && currentVersion[2] >= 1)))
+const deploymentUpgrade =
+  currentVersion[0] > 1 || (currentVersion[0] === 1 && currentVersion[1] >= 3)
+const supportsDeployment = major > 1 || (major === 1 && minor >= 3)
+const deploymentId = '00000000-0000-4000-8001-000000000130'
 function checkEditorPreferences(raw) {
   const stored = JSON.parse(raw)
   assert.equal(stored.remoteFileAction, 'external')
@@ -78,6 +82,13 @@ function validateStored() {
         .map((r) => r.body),
       expected,
     )
+    if (deploymentUpgrade && ['upgrade', 'rollback', 'reupgrade', 'uninstalled'].includes(phase)) {
+      const record = db
+        .prepare('SELECT body FROM deploy_template_versions WHERE id=? AND rev=1')
+        .get(deploymentId)
+      assert.ok(record?.body.length)
+      assert.ok(!Buffer.from(record.body).includes(Buffer.from('Installer deployment fixture')))
+    }
     if (phase === 'uninstalled' && (monitorUpgrade || editorUpgrade)) {
       const raw = db.prepare('SELECT body FROM terminal_preferences WHERE id=1').get().body
       if (monitorUpgrade) checkMonitorPreferences(raw)
@@ -123,6 +134,43 @@ if (phase === 'uninstalled') {
         count,
       )
       if (phase === 'upgrade') {
+        if (deploymentUpgrade && supportsDeployment) {
+          const deployed = await ipc(p, 'deploy_template_save', {
+            template: {
+              id: deploymentId,
+              rev: 0,
+              name: 'Installer deployment fixture',
+              members: [rows[0].id],
+              environment: '',
+              directory: '/opt/fixture',
+              artifactName: '',
+              newFileMode: 0o644,
+              parameters: [],
+              preflight: { minFreeMib: 64, service: '', port: null },
+              steps: [
+                {
+                  name: 'Apply',
+                  beforePublish: false,
+                  confirmBefore: true,
+                  body: 'printf fixture-after',
+                  timeoutSeconds: 15,
+                },
+              ],
+              schedule: { concurrency: 1, batchSize: 1, timeoutSeconds: 30, stopOnFailure: true },
+              approveEachBatch: true,
+              approvePublish: false,
+              health: [],
+              rollback: {
+                restoreArtifact: false,
+                removeNewArtifact: false,
+                script: 'printf fixture-rollback',
+                timeoutSeconds: 30,
+                checkHealth: false,
+              },
+            },
+          })
+          assert.equal(deployed.rev, 1)
+        }
         if (supportsMonitoring) {
           await click(p, '打开综合监控')
           const panel = p.locator('.monitor-dashboard')
@@ -153,6 +201,13 @@ if (phase === 'uninstalled') {
         assert.equal(JSON.parse(stored).uiLanguage, 'en-US')
         if (monitorUpgrade) checkMonitorPreferences(stored)
         if (editorUpgrade) checkEditorPreferences(stored)
+        if (phase === 'reupgrade' && deploymentUpgrade && supportsDeployment) {
+          const saved = await ipc(p, 'deploy_template_read', { id: deploymentId, rev: 1 })
+          assert.equal(saved.name, 'Installer deployment fixture')
+          assert.deepEqual(saved.members, [rows[0].id])
+          assert.equal(await ipc(p, 'deploy_status'), null)
+          console.log('T270 encrypted deployment template preserved across rollback and re-upgrade')
+        }
         if (phase === 'reupgrade' && supportsMonitoring) {
           assert.equal((await ipc(p, 'monitor_status')).run, null)
           await click(p, 'Open monitoring overview')

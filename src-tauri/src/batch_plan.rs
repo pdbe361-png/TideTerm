@@ -167,17 +167,17 @@ pub async fn identity(store: &Storage, files: &Files, profile_id: &str) -> Resul
     Ok(Identity { profile, pin, jump })
 }
 
-fn quote(text: &str) -> String {
+pub(crate) fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
-struct Rendered {
-    actual: Zeroizing<String>,
-    preview: String,
-    secrets: Vec<Zeroizing<String>>,
+pub(crate) struct Rendered {
+    pub(crate) actual: Zeroizing<String>,
+    pub(crate) preview: String,
+    pub(crate) secrets: Vec<Zeroizing<String>>,
 }
 
-fn render(
+pub(crate) fn render(
     template: &TaskTemplate,
     p: &Profile,
     values: &HashMap<String, String>,

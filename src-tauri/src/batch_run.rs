@@ -94,12 +94,12 @@ pub struct Output {
     pub stderr: String,
 }
 
-struct Finished {
-    phase: Phase,
-    reason: String,
-    exit_code: Option<u32>,
-    output: Output,
-    truncated: bool,
+pub(crate) struct Finished {
+    pub(crate) phase: Phase,
+    pub(crate) reason: String,
+    pub(crate) exit_code: Option<u32>,
+    pub(crate) output: Output,
+    pub(crate) truncated: bool,
 }
 impl Finished {
     fn error(phase: Phase, reason: impl Into<String>) -> Self {
@@ -533,7 +533,7 @@ pub fn batch_control(state: State<'_, BatchState>, run: String, action: String) 
     active.control(&action)
 }
 
-fn redact(mut value: String, secrets: &[zeroize::Zeroizing<String>]) -> String {
+pub(crate) fn redact(mut value: String, secrets: &[zeroize::Zeroizing<String>]) -> String {
     // Longer matches first prevents a short secret from making the remainder visible.
     let mut secrets = secrets.iter().filter(|v| !v.is_empty()).collect::<Vec<_>>();
     secrets.sort_by_key(|v| std::cmp::Reverse(v.len()));
@@ -580,7 +580,7 @@ async fn execute(
     result
 }
 
-async fn execute_channel(
+pub(crate) async fn execute_channel(
     store: &Storage,
     prepared: &Prepared,
     token: &CancellationToken,

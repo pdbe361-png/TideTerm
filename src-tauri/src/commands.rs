@@ -55,8 +55,9 @@ pub async fn close_session(s: State<'_, Sessions>, id: Id) -> Result {
 pub async fn shutdown_sessions(
     s: State<'_, Sessions>,
     batch: State<'_, crate::batch_run::BatchState>,
+    deploy: State<'_, crate::deploy_run::DeployState>,
 ) -> Result<bool> {
-    batch.stop().await;
+    tokio::join!(batch.stop(), deploy.stop());
     s.shutdown().await
 }
 #[tauri::command]
