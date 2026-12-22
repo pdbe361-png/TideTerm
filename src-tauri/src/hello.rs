@@ -49,6 +49,27 @@ pub async fn security_hello_availability() -> Availability {
 }
 
 pub async fn verify(app: &tauri::AppHandle, english: bool, enrolling: bool) -> Result<()> {
+    let message = match (english, enrolling) {
+        (true, true) => "Enable Windows Hello unlock for TideTerm",
+        (true, false) => "Unlock TideTerm",
+        (false, true) => "为 TideTerm 启用 Windows Hello 解锁",
+        (false, false) => "解锁 TideTerm",
+    };
+    verify_message(app, message).await
+}
+
+pub async fn verify_migration(app: &tauri::AppHandle) -> Result<()> {
+    verify_message(
+        app,
+        crate::locale::text(
+            "验证身份以授权 TideTerm 凭据迁移",
+            "Verify identity to authorize TideTerm credential migration",
+        ),
+    )
+    .await
+}
+
+async fn verify_message(app: &tauri::AppHandle, message: &'static str) -> Result<()> {
     #[cfg(debug_assertions)]
     if let Some(fixture) = fixture() {
         if fixture.availability != Availability::Available {
@@ -70,19 +91,13 @@ pub async fn verify(app: &tauri::AppHandle, english: bool, enrolling: bool) -> R
         use tauri::Manager;
         let window = app.get_webview_window("main").ok_or("hello_unavailable")?;
         let hwnd = window.hwnd().map_err(|_| "hello_unavailable")?.0 as usize;
-        let message = match (english, enrolling) {
-            (true, true) => "Enable Windows Hello unlock for TideTerm",
-            (true, false) => "Unlock TideTerm",
-            (false, true) => "为 TideTerm 启用 Windows Hello 解锁",
-            (false, false) => "解锁 TideTerm",
-        };
         tokio::task::spawn_blocking(move || native::verify(hwnd, message))
             .await
             .map_err(|_| "hello_unavailable")?
     }
     #[cfg(not(windows))]
     {
-        let _ = (app, english, enrolling);
+        let _ = (app, message);
         Err("hello_unavailable".into())
     }
 }
@@ -92,7 +107,7 @@ mod native {
     use super::*;
     use std::time::{Duration, Instant};
     use windows::{
-        core::{factory, HSTRING, RuntimeType},
+        core::{factory, RuntimeType, HSTRING},
         Security::Credentials::UI::{
             UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability,
         },
@@ -150,7 +165,9 @@ mod native {
         match wait(operation, Duration::from_secs(5)) {
             Ok(UserConsentVerifierAvailability::Available) => Availability::Available,
             Ok(UserConsentVerifierAvailability::DeviceNotPresent) => Availability::NoDevice,
-            Ok(UserConsentVerifierAvailability::NotConfiguredForUser) => Availability::NotConfigured,
+            Ok(UserConsentVerifierAvailability::NotConfiguredForUser) => {
+                Availability::NotConfigured
+            }
             Ok(UserConsentVerifierAvailability::DisabledByPolicy) => Availability::PolicyDisabled,
             Ok(UserConsentVerifierAvailability::DeviceBusy) => Availability::Busy,
             _ => Availability::Unavailable,

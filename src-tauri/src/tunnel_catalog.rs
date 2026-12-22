@@ -23,7 +23,7 @@ pub struct Template {
     pub auto_restore: bool,
 }
 impl Template {
-    fn validate(&self) -> Result {
+    pub(crate) fn validate(&self) -> Result {
         self.spec.validate()?;
         if Uuid::parse_str(&self.id).is_err()
             || !crate::organizer::short(&self.name, 80)
@@ -46,7 +46,7 @@ pub async fn init(db: &SqlitePool) -> sqlx::Result<()> {
 fn key(profile: &str, id: &str) -> String {
     format!("tunnel-template:{profile}:{id}")
 }
-fn decode(profile: &str, id: String, rev: i64, body: Vec<u8>) -> Result<Template> {
+pub(crate) fn decode(profile: &str, id: String, rev: i64, body: Vec<u8>) -> Result<Template> {
     let data = protection::open(&key(profile, &id), &body).map_err(|_| "storage")?;
     let t: Template = serde_json::from_slice(&data).map_err(|_| "storage")?;
     t.validate()?;

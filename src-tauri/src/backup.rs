@@ -21,16 +21,16 @@ const MAX: usize = crate::secure::MAX_PLAINTEXT;
 const MAX_WORKSPACE: usize = 2 * 1024 * 1024;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Backup {
-    format: String,
-    profiles: Vec<Profile>,
-    items: Vec<Item>,
-    snippets: Vec<Snippet>,
-    settings: Option<Settings>,
+pub(crate) struct Backup {
+    pub(crate) format: String,
+    pub(crate) profiles: Vec<Profile>,
+    pub(crate) items: Vec<Item>,
+    pub(crate) snippets: Vec<Snippet>,
+    pub(crate) settings: Option<Settings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    terminal: Option<String>,
+    pub(crate) terminal: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    workspace: Option<String>,
+    pub(crate) workspace: Option<String>,
 }
 #[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -56,7 +56,7 @@ fn invalid(_: serde_json::Error) -> String {
     "format".into()
 }
 
-async fn snapshot_from(
+pub(crate) async fn snapshot_from(
     tx: &mut Transaction<'_, Sqlite>,
     include_code: bool,
     extended: bool,
@@ -211,7 +211,7 @@ pub async fn export_backup(
     publish(dest, &bytes, encrypted).await?;
     Ok(Some(count))
 }
-fn check_profile(p: &Profile) -> bool {
+pub(crate) fn check_profile(p: &Profile) -> bool {
     p.meta.as_ref().is_none_or(|m| m.valid())
         && Uuid::parse_str(&p.id).is_ok()
         && short(&p.name, 256)
@@ -276,7 +276,7 @@ async fn merge_preference(
     Ok(())
 }
 
-async fn merge(
+pub(crate) async fn merge(
     tx: &mut Transaction<'_, Sqlite>,
     data: Backup,
     code: bool,
@@ -385,9 +385,20 @@ async fn merge(
             }
         }
         item.rev = 1;
-        let added = sqlx::query("INSERT OR IGNORE INTO organizer(id,rev,body) VALUES(?,1,?)")
+        let table = if crate::organizer::extended(&item) {
+            "plugin_extensions"
+        } else {
+            "organizer"
+        };
+        let other = if table == "organizer" {
+            "plugin_extensions"
+        } else {
+            "organizer"
+        };
+        let added = sqlx::query(&format!("INSERT OR IGNORE INTO {table}(id,rev,body) SELECT ?,1,? WHERE NOT EXISTS(SELECT 1 FROM {other} WHERE id=?)"))
             .bind(&item.id)
             .bind(serde_json::to_string(&item).map_err(invalid)?)
+            .bind(&item.id)
             .execute(&mut **tx)
             .await
             .map_err(storage)?
@@ -727,7 +738,7 @@ pub async fn init(db: &sqlx::SqlitePool) -> sqlx::Result<()> {
     Ok(())
 }
 
-async fn write_snapshot(folder: &std::path::Path, data: Backup) -> Result<String> {
+pub(crate) async fn write_snapshot(folder: &std::path::Path, data: Backup) -> Result<String> {
     fs::create_dir_all(folder).await.map_err(storage_io)?;
     let plain = zeroize::Zeroizing::new(serde_json::to_vec(&data).map_err(invalid)?);
     if plain.len() > MAX {
@@ -746,7 +757,7 @@ fn storage_io(_: std::io::Error) -> String {
     "storage".into()
 }
 
-async fn prune(folder: &std::path::Path, count: usize) -> Result<Vec<String>> {
+pub(crate) async fn prune(folder: &std::path::Path, count: usize) -> Result<Vec<String>> {
     let mut keys = list_keys(folder).await?;
     if keys.len() > count {
         for key in keys.drain(count..) {

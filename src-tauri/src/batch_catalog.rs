@@ -179,7 +179,7 @@ pub async fn init(db: &sqlx::SqlitePool) -> std::result::Result<(), sqlx::Error>
     Ok(())
 }
 
-fn decode(id: String, body: Vec<u8>) -> Result<Item> {
+pub(crate) fn decode(id: String, body: Vec<u8>) -> Result<Item> {
     let raw = protection::open(&format!("batch-catalog:{id}"), &body).map_err(|_| "storage")?;
     let item: Item = serde_json::from_slice(&raw).map_err(|_| "storage")?;
     if item.id != id {

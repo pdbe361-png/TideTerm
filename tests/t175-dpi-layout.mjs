@@ -64,7 +64,16 @@ await desktop(
       await center.waitFor()
       const original = await visibleRect(center)
       if (capture) await p.screenshot({ path: 'test-results/phase114-ops-project.png' })
-      for (const name of ['综合监控', '批量操作', '配置与版本', '项目管理']) {
+      for (const name of [
+        '综合监控',
+        '批量操作',
+        '配置与版本',
+        '日志分析',
+        'AI 辅助',
+        '配置备份',
+        '插件管理',
+        '项目管理',
+      ]) {
         await center.getByRole('button', { name, exact: true }).click()
         await center.locator('.op-detail > header h2').filter({ hasText: name }).waitFor()
         const current = await visibleRect(center)

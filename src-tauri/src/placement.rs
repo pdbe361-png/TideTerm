@@ -12,7 +12,7 @@ use tauri::{AppHandle, Manager, Monitor, PhysicalPosition, PhysicalSize, State, 
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Display {
+pub struct Display {
     name: Option<String>,
     x: i32,
     y: i32,
@@ -372,14 +372,31 @@ pub fn window_display_info(app: AppHandle) -> Result<DisplayInfo> {
 pub fn window_move_primary(app: AppHandle, state: State<'_, Placement>) -> Result<()> {
     let window = app.get_webview_window("main").ok_or("window")?;
     let display = primary(&window).ok_or("window")?;
+    move_to(&window, &state, &display)
+}
+
+#[tauri::command]
+pub fn window_move_display(
+    app: AppHandle,
+    state: State<'_, Placement>,
+    display: Display,
+) -> Result<()> {
+    let window = app.get_webview_window("main").ok_or("window")?;
+    let target = monitors(&window)
+        .into_iter()
+        .find(|v| v == &display)
+        .ok_or("stale")?;
+    move_to(&window, &state, &target)
+}
+fn move_to(window: &WebviewWindow, state: &Placement, display: &Display) -> Result<()> {
     let previous = {
         let guard = state.stored.lock().map_err(|_| "window")?;
         guard.last.clone()
     };
-    let bounds = current_bounds(&window, previous.as_ref())
-        .map_or_else(|| default_bounds(&display), |b| b.fit(&display));
-    set_bounds(&window, &bounds)?;
-    state.capture(&window);
+    let bounds = current_bounds(window, previous.as_ref())
+        .map_or_else(|| default_bounds(display), |b| b.fit(display));
+    set_bounds(window, &bounds)?;
+    state.capture(window);
     Ok(())
 }
 

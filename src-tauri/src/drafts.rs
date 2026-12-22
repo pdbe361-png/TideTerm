@@ -75,10 +75,10 @@ pub(crate) async fn read_local(path: &Path) -> Result<String> {
     {
         return Err("localChanged".into());
     }
-    if bytes.len() > crate::remote::EXTERNAL_LIMIT || bytes.contains(&0) {
-        return Err("binary".into());
+    if bytes.len() > crate::remote::EXTERNAL_LIMIT {
+        return Err("large".into());
     }
-    String::from_utf8(bytes).map_err(|_| "binary".into())
+    Ok(crate::text_encoding::decode(&bytes)?.0)
 }
 fn lease(path: &Path) -> Result<fs::File> {
     let mut opts = fs::OpenOptions::new();
@@ -162,7 +162,7 @@ pub(crate) async fn retained(db: &Storage, k: &str) -> Result<Option<Retained>> 
         return Err("busy".into());
     }
     let text = draft.text.ok_or("stale")?;
-    if text.len() > crate::remote::EXTERNAL_LIMIT || text.contains('\0') {
+    if text.len() > crate::remote::EXTERNAL_LIMIT * 2 || text.contains('\0') {
         return Err("large".into());
     }
     Ok(Some(Retained {
@@ -305,10 +305,11 @@ pub(crate) async fn finish_active(
         *copy_removed = false;
         let text = read_local(&file).await?;
         draft.stamp = stamp.into();
-        draft.text = (!stamp.starts_with(&format!(
-            "{:x}:",
-            <sha2::Sha256 as sha2::Digest>::digest(text.as_bytes())
-        )))
+        draft.text = (!stamp.starts_with(&crate::text_encoding::hash_for_stamp(
+            stamp,
+            &text,
+            crate::remote::EXTERNAL_LIMIT,
+        )?))
         .then_some(text.clone());
         raw = update_record(db, k, raw, &draft).await?;
         if read_local(&file).await? != text {
@@ -374,19 +375,24 @@ async fn recover(db: &Storage, k: &str, body: &[u8]) -> Result {
             {
                 return Err("local".into());
             }
-            let mut text = String::new();
+            let mut bytes = Vec::new();
             fs::File::open(&file)
                 .map_err(|_| "local")?
                 .take(limit as u64 + 1)
-                .read_to_string(&mut text)
+                .read_to_end(&mut bytes)
                 .map_err(|_| "binary")?;
-            if text.contains('\0') || text.len() > limit {
-                return Err("binary".into());
+            if bytes.len() > limit {
+                return Err("large".into());
             }
-            if !draft.stamp.starts_with(&format!(
-                "{:x}:",
-                <sha2::Sha256 as sha2::Digest>::digest(text.as_bytes())
-            )) {
+            let (text, _) = crate::text_encoding::decode(&bytes)?;
+            if !draft
+                .stamp
+                .starts_with(&crate::text_encoding::hash_for_stamp(
+                    &draft.stamp,
+                    &text,
+                    limit,
+                )?)
+            {
                 draft.text = Some(text);
                 sqlx::query("UPDATE edit_drafts SET body=?,updated=unixepoch() WHERE id=?")
                     .bind(protect(k, &draft)?)

@@ -4,7 +4,7 @@ TideTerm 是面向 Windows 的桌面 SSH 客户端。它提供多会话终端、
 
 TideTerm is a desktop SSH client for Windows with multi-session terminals, command suggestions, file transfers, and operations tooling.
 
-当前源码版本为 **1.4.0**，支持多级 SSH 跳板、HTTP CONNECT/SOCKS5 代理、本地、远程和动态端口转发、隧道模板及断线恢复。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
+当前源码版本为 **1.5.0**，提供实时日志中心、可配置 AI 辅助、跨设备加密配置及可选凭据迁移、多编码文本编辑与声明式插件。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
 
 ## 功能
 
@@ -20,6 +20,14 @@ TideTerm is a desktop SSH client for Windows with multi-session terminals, comma
 - 主密码、Windows Hello 与离机锁定、生产命令确认、只读连接、脱敏操作审计、加密配置备份和自动快照。
 - 敏感终端内容遮罩、可选剪贴板过期清理、浅色/深色/系统主题、独立配置和便携数据目录。
 - GitHub 在线检查与下载、绑定版本的 Tauri 更新签名及历史回退、本地安装管理、Authenticode 发布文件验证和配置快照。
+
+## 1.5.0 日志、AI 和配置迁移
+
+- 运维中心 → 日志分析 → 实时日志中心。选择已连接 SSH 会话的终端输出、远端文件、Docker 或 systemd 日志，支持多来源筛选、时间区间、级别、正则、重复记录、书签及文本/JSONL 导出。自动记录可按会话批量启用、新会话策略可配置。日志正文在本机加密归档。
+- 运维中心 → AI 辅助 → AI 对话。设置用户选择的 OpenAI 兼容服务或本机服务，API 密钥保存在系统凭据库。预览完整脱敏请求并确认后才发送。支持流式响应、取消，以及将建议命令填入命令栏待确认。
+- 运维中心 → 配置备份 → 跨设备配置与凭据迁移。选择会话及分组，自动带上跳板依赖，导出常规或口令加密配置包、同步版本及 OpenSSH config。独立选择迁移已保存的 SSH/代理密码时需在两端验证身份，目标已有凭据保留。导入显示冲突及合并/复制选项。
+- 内置编辑器支持 UTF-8、UTF-8 BOM 和有 BOM 的 UTF-16 LE/BE，分块读写保留字节与编码边界，冲突时可合并独立改动。旧文件版本采用本机加密历史，恢复后作为待保存草稿。
+- 插件 v2 支持声明式日志识别、命令补全和需要确认的运维工具填入操作。Windows 终端设置可选择显示器移动窗口。
 
 ## 1.4.0 高级网络能力
 

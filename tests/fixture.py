@@ -382,6 +382,10 @@ def manager(command):
         return container+b'\torders\trunning\tapp:1.0\nbad\tunsupported\tx\tx\n'
     if command==b'LC_ALL=C SYSTEMD_COLORS=0 systemctl list-units --type=service --all --no-legend --no-pager --plain --full':
         return unit+b' loaded active running Test fixture\nbad+item.service loaded inactive stop Other\n'
+    if command==b'docker logs --follow --timestamps --tail 200 -- orders':
+        return b'2024-01-01T00:00:00Z info docker fixture\n'
+    if command==b'journalctl --no-pager --follow -n 200 -o json -u orders.service':
+        return b'{"PRIORITY":"4","MESSAGE":"journal fixture"}\n'
     if command in [b'docker logs --tail 80 '+container,b'journalctl --no-pager -n 80 -u '+unit]:
         return b'line 1: fixture logs'
     for operation in (b'start',b'stop',b'restart'):

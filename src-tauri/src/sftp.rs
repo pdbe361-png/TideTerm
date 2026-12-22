@@ -44,6 +44,8 @@ pub struct Files {
     pool: Mutex<TransferPool>,
     idle: tokio::sync::Notify,
     pub stop: CancellationToken,
+    pub ssh_requested: std::sync::atomic::AtomicBool,
+    pub log_capture: Mutex<Option<crate::log_center::Feed>>,
 }
 #[derive(Default)]
 struct Active {

@@ -5165,7 +5165,7 @@ dependencies = [
 
 [[package]]
 name = "tideterm"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -5173,6 +5173,7 @@ dependencies = [
  "keyring",
  "minisign-verify",
  "portable-pty",
+ "regex",
  "reqwest",
  "rfd",
  "ring",
@@ -5188,6 +5189,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-updater",
  "tempfile",
+ "time",
  "tokio",
  "tokio-util",
  "tracing",

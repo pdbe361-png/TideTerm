@@ -249,7 +249,7 @@ pub async fn init(db: &sqlx::SqlitePool) -> std::result::Result<(), sqlx::Error>
 fn domain(id: &str, rev: i64) -> String {
     format!("deployment-template:{id}:{rev}")
 }
-fn decode(id: &str, rev: i64, body: &[u8]) -> Result<Template> {
+pub(crate) fn decode(id: &str, rev: i64, body: &[u8]) -> Result<Template> {
     let bytes = protection::open(&domain(id, rev), body).map_err(|_| "storage")?;
     let result: Template = serde_json::from_slice(&bytes).map_err(|_| "storage")?;
     if result.id != id || result.rev != rev || rev <= 0 {

@@ -40,7 +40,7 @@ impl Default for Policy {
     }
 }
 impl Policy {
-    fn valid(self) -> bool {
+    pub(crate) fn valid(self) -> bool {
         [1, 7, 14, 30].contains(&self.days) && [8, 16, 32, 64].contains(&self.budget_mib)
     }
 }
@@ -101,7 +101,7 @@ pub struct Alert {
     pub threshold: Option<f64>,
 }
 impl Alert {
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         uuid::Uuid::parse_str(&self.id).is_ok()
             && valid_time(self.time)
             && matches!(
@@ -517,11 +517,11 @@ pub async fn monitor_archive_export(
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Preset {
-    id: String,
-    name: String,
-    rev: i64,
-    members: Vec<String>,
-    settings: Value,
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) rev: i64,
+    pub(crate) members: Vec<String>,
+    pub(crate) settings: Value,
 }
 fn valid_settings(settings: &Value) -> bool {
     let Some(map) = settings.as_object() else {
@@ -572,7 +572,7 @@ fn valid_settings(settings: &Value) -> bool {
     .all(|name| map.get(*name).is_some_and(Value::is_boolean))
 }
 impl Preset {
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         uuid::Uuid::parse_str(&self.id).is_ok()
             && short(&self.name, 80)
             && (0..i64::from(i32::MAX)).contains(&self.rev)

@@ -116,7 +116,12 @@ onMounted(() => box.value?.showModal())
         {{ selected?.offset }} {{ uiText('· UTF-16 只读') }}
       </p>
       <pre class="hits whitespace-pre-wrap">{{ context }}</pre>
-      <button @click="context = ''">{{ uiText('返回结果') }}</button>
+      <div class="op-row">
+        <button @click="context = ''">{{ uiText('返回结果') }}</button>
+        <button v-if="selected" @click="emit('open', selected.path, selected)">
+          {{ uiText('编辑匹配文件') }}
+        </button>
+      </div>
     </template>
     <template v-else>
       <form @submit.prevent="search">

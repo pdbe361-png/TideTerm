@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
 import { uiText } from '../i18n'
 import { phases } from './batchModel'
 import {
@@ -12,6 +13,15 @@ import {
 } from './deployModel'
 const props = defineProps<{ snapshot: Snapshot; live?: boolean; busy?: boolean }>()
 const emit = defineEmits<{ control: [action: string, gate?: string] }>()
+const indexNotice = ref('')
+async function index(profileId: string, name: string, text: string) {
+  try {
+    await invoke('log_import_text', { id: null, profileId, name: '部署任务 · ' + name, text })
+    indexNotice.value = '已保存到实时日志中心'
+  } catch {
+    indexNotice.value = '日志中心操作失败，请重试'
+  }
+}
 const header = computed(() => props.snapshot.header)
 const active = computed(() => props.live && !header.value.endedAt)
 const gateTargets = computed(() =>
@@ -58,6 +68,7 @@ function proofText(proof: Proof) {
         </button>
       </template>
     </div>
+    <p v-if="indexNotice" role="status">{{ uiText(indexNotice) }}</p>
     <div class="deploy-counts">
       <div v-for="(count, kind) in header.counts" :key="kind">
         <small>{{ uiText(kind === 'incomplete' ? '未完成' : phases[kind]) }}</small>
@@ -142,6 +153,18 @@ function proofText(proof: Proof) {
             {{ ((step.finishedAt - step.startedAt) / 1000).toFixed(1) }} s
           </small>
           <small v-if="step.exitCode !== null">{{ uiText('退出码') }} {{ step.exitCode }}</small>
+          <button
+            v-if="step.output?.stdout || step.output?.stderr"
+            @click="
+              index(
+                row.target.profileId,
+                row.target.name,
+                [step.output.stdout, step.output.stderr].filter(Boolean).join('\n'),
+              )
+            "
+          >
+            {{ uiText('索引到日志中心') }}
+          </button>
         </div>
         <small v-if="step.reason">{{ uiText(resultReason(step.reason)) }}</small>
         <small v-if="stageDetail(header.stages[i], header.template)">

@@ -133,6 +133,9 @@ impl Storage {
         sqlx::query("CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY,body TEXT NOT NULL,rev INTEGER NOT NULL DEFAULT 1)").execute(&db).await?;
         sqlx::query("CREATE TABLE IF NOT EXISTS terminal_preferences(id INTEGER PRIMARY KEY CHECK(id=1),body TEXT NOT NULL)").execute(&db).await?;
         crate::journal::init(&db).await?;
+        crate::assistant::init(&db).await?;
+        crate::migration::init(&db).await?;
+        crate::editor_versions::init(&db).await?;
         crate::workspace::init(&db).await?;
         crate::backup::init(&db).await?;
         crate::audit::init(&db).await?;
@@ -249,6 +252,33 @@ impl Storage {
         if !profile.remember {
             return Ok(None);
         }
+        if matches!(&op, SecretOp::Save(_)) {
+            let mut tx = self
+                .db
+                .begin_with("BEGIN IMMEDIATE")
+                .await
+                .map_err(|_| "storage")?;
+            let body: Option<String> = sqlx::query_scalar("SELECT body FROM profiles WHERE id=?")
+                .bind(&profile.id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|_| "storage")?;
+            let saved: Option<Profile> = body
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()
+                .map_err(|_| "storage")?;
+            let result = if saved
+                .as_ref()
+                .is_some_and(|p| p.remember && p.credential_ref() == profile.credential_ref())
+            {
+                self.secret(profile.credential_ref(), op).await?
+            } else {
+                None
+            };
+            tx.commit().await.map_err(|_| "storage")?;
+            return Ok(result);
+        }
         self.secret(profile.credential_ref(), op).await
     }
 
@@ -292,6 +322,35 @@ impl Storage {
         Ok(value)
     }
 
+    pub(crate) async fn migration_secret(
+        &self,
+        profile: &Profile,
+        proxy: bool,
+        op: SecretOp,
+    ) -> Result<Option<String>> {
+        let id = if proxy {
+            let cfg = profile
+                .proxy
+                .as_ref()
+                .filter(|p| !p.user.is_empty() && p.valid())
+                .ok_or("invalid")?;
+            serde_json::json!(["proxy-v1", profile.id, cfg.identity()]).to_string()
+        } else {
+            if profile.auth != "password" || !profile.key_path.is_empty() {
+                return Err("invalid".into());
+            }
+            profile.credential_ref()
+        };
+        self.secret(id, op).await
+    }
+
+    pub(crate) async fn ai_secret(&self, key: &str, op: SecretOp) -> Result<Option<String>> {
+        if uuid::Uuid::parse_str(key).is_err() {
+            return Err("invalid".into());
+        }
+        self.secret(format!("ai-provider-v1:{key}"), op).await
+    }
+
     async fn secret(&self, id: String, op: SecretOp) -> Result<Option<String>> {
         let service = self.credential_service.clone();
         // Native loopback tests exercise credential lookup without writing to the user's vault.
@@ -317,14 +376,56 @@ impl Storage {
                     secrets.remove(&id);
                     None
                 }
+                SecretOp::SaveIfAbsent(secret) => match secrets.entry(id) {
+                    std::collections::hash_map::Entry::Occupied(_) => Some(String::new()),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(secret);
+                        None
+                    }
+                },
+                SecretOp::DeleteIfEqual(secret) => {
+                    if secrets.get(&id).is_some_and(|value| value == &secret) {
+                        secrets.remove(&id);
+                    }
+                    None
+                }
             });
         }
         tokio::task::spawn_blocking(move || {
+            static VAULT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let _guard = VAULT.lock().map_err(|_| "vault")?;
             let entry = keyring::Entry::new(&service, &id).map_err(|_| "vault")?;
             let result = match op {
                 SecretOp::Read => entry.get_password().map(Some),
-                SecretOp::Save(s) => entry.set_password(&s).map(|_| None),
+                SecretOp::Save(s) => entry
+                    .set_password(&zeroize::Zeroizing::new(s))
+                    .map(|_| None),
                 SecretOp::Delete => entry.delete_credential().map(|_| None),
+                SecretOp::SaveIfAbsent(s) => {
+                    let secret = zeroize::Zeroizing::new(s);
+                    match entry.get_password() {
+                        Ok(existing) => {
+                            drop(zeroize::Zeroizing::new(existing));
+                            Ok(Some(String::new()))
+                        }
+                        Err(keyring::Error::NoEntry) => entry.set_password(&secret).map(|_| None),
+                        Err(e) => Err(e),
+                    }
+                }
+                SecretOp::DeleteIfEqual(s) => {
+                    let expected = zeroize::Zeroizing::new(s);
+                    match entry.get_password() {
+                        Ok(existing) => {
+                            let existing = zeroize::Zeroizing::new(existing);
+                            if *existing == *expected {
+                                entry.delete_credential().map(|_| None)
+                            } else {
+                                Ok(None)
+                            }
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
             };
             match result {
                 Ok(v) => Ok(v),
@@ -340,6 +441,8 @@ pub enum SecretOp {
     Read,
     Save(String),
     Delete,
+    SaveIfAbsent(String),
+    DeleteIfEqual(String),
 }
 
 #[tauri::command]

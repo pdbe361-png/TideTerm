@@ -281,11 +281,21 @@ const center = ref(false),
 const centerBatch = ref<ProfileBatchStart>()
 const centerReleaseVersion = ref<string>()
 const centerMonitorStart = ref(false)
+const centerAssistant = ref('')
+function openAssistant(text: string) {
+  if (!text.trim() || isLocked.value) return
+  centerBatch.value = undefined
+  centerReleaseVersion.value = undefined
+  centerMonitorStart.value = false
+  centerAssistant.value = text
+  center.value = true
+}
 function closeCenter() {
   center.value = false
   centerBatch.value = undefined
   centerReleaseVersion.value = undefined
   centerMonitorStart.value = false
+  centerAssistant.value = ''
 }
 function attachMultiplexer(connection: string, command: string) {
   const tab = sessions.active
@@ -3630,6 +3640,7 @@ void Promise.all([
       :batch-start="centerBatch"
       :release-version="centerReleaseVersion"
       :monitor-start="centerMonitorStart"
+      :assistant-start="centerAssistant"
       :save-monitor-settings="saveMonitorSettings"
       @close="closeCenter"
       @maintenance="requestMaintenance"
@@ -3643,6 +3654,7 @@ void Promise.all([
       :open-automatic="openAutomaticEdit"
       :remember-editor="rememberExternalEditor"
       @saved="savedFile = uid()"
+      @analyze="openAssistant"
       @close="documentOpen = undefined"
     />
     <Tunnel

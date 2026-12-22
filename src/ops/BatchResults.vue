@@ -9,6 +9,7 @@ const selected = ref(''),
   output = ref<ResultOutput>(),
   error = ref(''),
   busy = ref(false),
+  indexed = ref(''),
   confirmCancel = ref(false),
   checkedUnknown = ref(false)
 const row = computed(() => props.run.rows.find((r) => r.target.profileId === selected.value))
@@ -18,7 +19,22 @@ const failed = computed(() =>
   props.run.rows.some((r) => ['failed', 'notStarted', 'cancelled', 'skipped'].includes(r.phase)),
 )
 const unknown = computed(() => props.run.rows.some((r) => r.phase === 'unknown'))
+async function index() {
+  if (!row.value || !output.value) return
+  try {
+    await invoke('log_import_text', {
+      id: null,
+      profileId: row.value.target.profileId,
+      name: '批量任务 · ' + row.value.target.name,
+      text: [output.value.stdout, output.value.stderr].filter(Boolean).join('\n'),
+    })
+    indexed.value = '已保存到实时日志中心'
+  } catch {
+    indexed.value = '日志中心操作失败，请重试'
+  }
+}
 async function read() {
+  indexed.value = ''
   output.value = undefined
   if (!row.value) return
   const run = props.run.run,
@@ -166,8 +182,12 @@ async function control(action: string) {
       <div class="op-row">
         <strong class="grow">{{ row.target.name }}</strong>
         <span v-if="row.truncated">{{ uiText('输出已截断') }}</span>
+        <button v-if="output?.stdout || output?.stderr" @click="index">
+          {{ uiText('索引到日志中心') }}
+        </button>
         <button @click="selected = ''">{{ uiText('关闭详情') }}</button>
       </div>
+      <p v-if="indexed" role="status">{{ uiText(indexed) }}</p>
       <div class="output-columns">
         <div>
           <h4>{{ uiText('标准输出') }}</h4>

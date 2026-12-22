@@ -153,15 +153,33 @@ mod tests {
 #[derive(serde::Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Preset {
-    id: String,
-    name: String,
-    group: String,
-    user: String,
-    port: u16,
-    env: String,
-    tags: String,
-    owner: String,
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) group: String,
+    pub(crate) user: String,
+    pub(crate) port: u16,
+    pub(crate) env: String,
+    pub(crate) tags: String,
+    pub(crate) owner: String,
 }
+impl Preset {
+    pub(crate) fn valid(&self) -> bool {
+        use crate::organizer::short;
+        uuid::Uuid::parse_str(&self.id).is_ok()
+            && short(&self.name, 60)
+            && self.port > 0
+            && matches!(self.env.as_str(), "" | "生产" | "测试" | "开发")
+            && [
+                (&self.group, 160),
+                (&self.user, 128),
+                (&self.owner, 80),
+                (&self.tags, 160),
+            ]
+            .iter()
+            .all(|(v, n)| v.is_empty() || short(v, *n))
+    }
+}
+
 #[tauri::command]
 pub async fn session_templates(
     s: State<'_, Storage>,
@@ -169,20 +187,7 @@ pub async fn session_templates(
     remove: Option<String>,
 ) -> Result<Vec<Preset>> {
     if let Some(t) = save {
-        use crate::organizer::short;
-        if uuid::Uuid::parse_str(&t.id).is_err()
-            || !short(&t.name, 60)
-            || t.port == 0
-            || !matches!(t.env.as_str(), "" | "生产" | "测试" | "开发")
-            || [
-                (&t.group, 160),
-                (&t.user, 128),
-                (&t.owner, 80),
-                (&t.tags, 160),
-            ]
-            .iter()
-            .any(|(v, n)| !v.is_empty() && !short(v, *n))
-        {
+        if !t.valid() {
             return Err("invalid".into());
         }
         let body = serde_json::to_string(&t).map_err(|_| "invalid")?;

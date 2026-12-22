@@ -48,7 +48,14 @@ await desktop(async function realMonitorPlacement(p, root) {
     const geometry = saved(root)
     assert.ok(geometry.x >= expected.x - 16 && geometry.y >= expected.y - 16)
   }
+  console.log('T280 available physical displays:', physical.displays.length)
   secondary = physical.displays.find((d) => !same(d, primary)) ?? primary
+  await ipc(p, 'window_move_display', { display: secondary })
+  await until(async () => same((await info(p)).current, secondary))
+  await assert.rejects(
+    ipc(p, 'window_move_display', { display: { ...secondary, x: secondary.x + 123456 } }),
+    /stale/,
+  )
   const index = physical.displays.findIndex((d) => same(d, secondary))
   await ipc(p, 'window_placement_fixture', { index })
   await until(() => same(saved(root)?.display, secondary))

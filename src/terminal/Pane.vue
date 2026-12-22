@@ -213,6 +213,12 @@ let removeHostObserver: (() => void) | undefined
 let removeVisibility: (() => void) | undefined
 let releaseHistory: (() => void) | undefined
 const connectionGeneration = props.tab.connectionId
+watch(hidden, (masked) => {
+  if (masked)
+    void invoke('log_stop_connection', {
+      id: { tabId: props.tab.tabId, connectionId: connectionGeneration },
+    }).catch(() => {})
+})
 let disposed = false,
   frame = 0
 let expected = 0
@@ -614,6 +620,13 @@ function handle(e: Event) {
     props.tab.phase = e.phase
     props.tab.reason = e.reason ? explain(e.reason) : ''
     if (e.phase === 'online') {
+      if (!hidden.value && props.tab.target.type === 'ssh' && !props.tab.temporary) {
+        void invoke('log_start', {
+          id: { tabId: props.tab.tabId, connectionId: connectionGeneration },
+          kind: { kind: 'terminal' },
+          automatic: true,
+        }).catch(() => {})
+      }
       props.tab.ping = undefined
       props.tab.missed = 0
       props.tab.activity = Date.now()

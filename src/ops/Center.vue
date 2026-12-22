@@ -67,6 +67,7 @@ const props = defineProps<{
   batchStart?: ProfileBatchStart
   releaseVersion?: string
   monitorStart?: boolean
+  assistantStart?: string
   saveMonitorSettings: (settings: MonitorSettings) => Promise<void>
 }>()
 const emit = defineEmits<{
@@ -82,13 +83,15 @@ function requestMaintenance(plan: MaintenanceRequest) {
 }
 const start = ref(props.batchStart)
 const active = ref(
-    props.batchStart
-      ? pages.findIndex((page) => page.component === Batch)
-      : props.releaseVersion
-        ? pages.findIndex((page) => page.component === Configuration)
-        : props.monitorStart
-          ? pages.findIndex((page) => page.component === Dashboard)
-          : 0,
+    props.assistantStart
+      ? pages.findIndex((page) => page.component === Assistant)
+      : props.batchStart
+        ? pages.findIndex((page) => page.component === Batch)
+        : props.releaseVersion
+          ? pages.findIndex((page) => page.component === Configuration)
+          : props.monitorStart
+            ? pages.findIndex((page) => page.component === Dashboard)
+            : 0,
   ),
   view = computed(() => pages[active.value]),
   err = ref(''),
@@ -100,6 +103,11 @@ onMounted(() => {
 })
 function close() {
   if (!locked.value) emit('close')
+}
+const assistantDraft = ref(props.assistantStart || '')
+function analyze(text: string) {
+  assistantDraft.value = text
+  choose(pages.findIndex((page) => page.component === Assistant))
 }
 function choose(index: number) {
   if (index !== active.value) start.value = undefined
@@ -149,11 +157,14 @@ function choose(index: number) {
                 ? { releaseVersion }
                 : view.component === Dashboard
                   ? { saveSettings: saveMonitorSettings }
-                  : {}
+                  : view.component === Assistant
+                    ? { draft: assistantDraft }
+                    : {}
           "
           @close="close"
           @lock="locked = $event"
           @attach="attach"
+          @analyze="analyze"
           v-on="view.component === Configuration ? { execute: requestMaintenance } : {}"
         />
       </div>

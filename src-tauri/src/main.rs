@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod actions;
+mod assistant;
 mod audit;
 mod backup;
 mod batch;
@@ -22,6 +23,7 @@ mod deploy_run;
 mod desktop;
 mod diagnostics;
 mod drafts;
+mod editor_versions;
 mod external_edit;
 mod file_bulk;
 mod file_state;
@@ -35,19 +37,23 @@ mod local;
 mod local_editor;
 mod locale;
 mod lock;
+mod log_center;
 mod maintenance;
 mod metrics;
+mod migration;
 mod monitor;
 mod monitor_archive;
 mod monitor_data;
 mod notice;
 mod online;
+mod openssh_config;
 mod organizer;
 mod placement;
 mod plan;
 mod protection;
 mod proxy;
 mod recovery;
+mod redaction;
 mod release;
 mod remote;
 mod resume;
@@ -62,6 +68,7 @@ mod ssh;
 mod ssh_route;
 mod storage;
 mod sync;
+mod text_encoding;
 mod transfer_completion;
 mod transfer_control;
 mod tunnel;
@@ -160,6 +167,8 @@ fn main() {
             locale::initialize(desktop_preferences.as_deref());
             locale::refresh_title(app.handle());
             let active_dir = app.state::<backup::Safety>().active();
+            app.manage(log_center::LogCenter::new(&active_dir));
+            app.manage(assistant::AiState::default());
             let detached = app.state::<scope::Scope>().options.entry.is_some();
             app.manage(placement::Placement::initialize(
                 app.handle(),
@@ -187,6 +196,12 @@ fn main() {
             // Each process owns a single webview. A reload destroys its IPC
             // listeners, so cancel the previous generation before mounting Vue.
             if matches!(page.event(), tauri::webview::PageLoadEvent::Started) {
+                if let Some(logs) = webview.try_state::<log_center::LogCenter>() {
+                    logs.cancel_all();
+                }
+                if let Some(ai) = webview.try_state::<assistant::AiState>() {
+                    ai.cancel_all();
+                }
                 if let Some(monitor) = webview.try_state::<monitor::MonitorState>() {
                     monitor.cancel_all();
                 }
@@ -217,6 +232,12 @@ fn main() {
             }
             // A native close request can still be cancelled in the WebView.
             if matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(logs) = window.try_state::<log_center::LogCenter>() {
+                    logs.cancel_all();
+                }
+                if let Some(ai) = window.try_state::<assistant::AiState>() {
+                    ai.cancel_all();
+                }
                 if let Some(monitor) = window.try_state::<monitor::MonitorState>() {
                     monitor.cancel_all();
                 }
@@ -245,6 +266,27 @@ fn main() {
         })
         .invoke_handler({
             let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+                migration::migration_export,
+                migration::migration_import,
+                migration::migration_sync,
+                migration::migration_sync_read,
+                assistant::ai_settings,
+                assistant::ai_save,
+                assistant::ai_prepare,
+                assistant::ai_send,
+                assistant::ai_cancel,
+                log_center::log_policy,
+                log_center::log_policy_save,
+                log_center::log_start,
+                log_center::log_stop,
+                log_center::log_stop_connection,
+                log_center::log_sources,
+                log_center::log_query,
+                log_center::log_bookmark,
+                log_center::log_remove,
+                log_center::log_import_text,
+                log_center::log_import_archive,
+                log_center::log_export,
                 lock::security_status,
                 lock::security_configure,
                 lock::security_lock,
@@ -254,6 +296,7 @@ fn main() {
                 locale::ui_language,
                 placement::window_display_info,
                 placement::window_move_primary,
+                placement::window_move_display,
                 #[cfg(debug_assertions)]
                 placement::window_placement_fixture,
                 clipboard::copy_text,
@@ -372,6 +415,9 @@ fn main() {
                 monitor_archive::monitor_preset_delete,
                 monitor_archive::monitor_webhook_config,
                 monitor_archive::monitor_webhook_test,
+                editor_versions::editor_history,
+                editor_versions::editor_history_read,
+                editor_versions::editor_merge_preview,
                 remote::remote_text,
                 remote::external_text,
                 external_edit::external_edit_list,

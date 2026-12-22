@@ -272,10 +272,13 @@ pub async fn external_edit_open(
         .as_ref()
         .map_or(doc.text.as_str(), |draft| draft.text.as_str());
     let conflict = baseline != doc.stamp;
-    let dirty = !baseline.starts_with(&format!("{:x}:", Sha256::digest(contents.as_bytes())));
+    let encoding = crate::text_encoding::Encoding::from_stamp(&baseline);
+    let dirty = !baseline.starts_with(&crate::text_encoding::hash_for_stamp(
+        &baseline, contents, LIMIT,
+    )?);
     let file = dir.path().join(&name);
     let opened = async {
-        tokio::fs::write(&file, contents.as_bytes())
+        tokio::fs::write(&file, encoding.encode(contents, true, LIMIT)?)
             .await
             .map_err(|_| "local")?;
         writable(&app, &files)?;
@@ -384,11 +387,23 @@ async fn upload(
                 files.profile.get().map(|p| p.id.as_str()),
             )
             .await;
-            remote::replace(
+            let history = crate::editor_versions::record(
+                db,
+                files,
+                &edit.path,
+                None,
+                &doc.stamp,
+                &doc.text,
+                doc.encoding,
+            )
+            .await
+            .is_ok();
+            let mut saved = remote::replace(
                 &cli,
                 &edit.path,
                 text,
                 stamp.to_owned(),
+                doc.encoding,
                 meta,
                 LIMIT,
                 || {
@@ -398,7 +413,9 @@ async fn upload(
                     writable(app, files)
                 },
             )
-            .await
+            .await?;
+            saved.history_saved = Some(history);
+            Ok(saved)
         }
         .await;
         let _ = timeout(Duration::from_secs(2), cli.close()).await;
@@ -451,7 +468,15 @@ async fn watch(app: AppHandle, db: Storage, edit: Arc<Edit>) {
                     continue;
                 }
             };
-            let hash = format!("{:x}:", Sha256::digest(text.as_bytes()));
+            let hash = match crate::text_encoding::hash_for_stamp(&local.stamp, &text, LIMIT) {
+                Ok(hash) => hash,
+                Err(reason) => {
+                    local.dirty = true;
+                    local.observed = None;
+                    edit.publish(&app, "localError", true, Some(reason), local.saved_at);
+                    continue;
+                }
+            };
             local.dirty = !local.stamp.starts_with(&hash);
             local.signature = signature;
             local.scanned_at = Instant::now();
@@ -531,7 +556,13 @@ async fn watch(app: AppHandle, db: Storage, edit: Arc<Edit>) {
                     local.blocked = Some("storage".into());
                     edit.publish(&app, "error", false, local.blocked.clone(), local.saved_at);
                 } else {
-                    edit.publish(&app, "synced", false, None, local.saved_at);
+                    edit.publish(
+                        &app,
+                        "synced",
+                        false,
+                        (doc.history_saved == Some(false)).then(|| "historyStorage".into()),
+                        local.saved_at,
+                    );
                 }
             }
             Err(reason) => {
@@ -599,7 +630,11 @@ pub async fn external_edit_rebind(
     writable(&app, &files)?;
     let dirty = !local
         .stamp
-        .starts_with(&format!("{:x}:", Sha256::digest(text.as_bytes())));
+        .starts_with(&crate::text_encoding::hash_for_stamp(
+            &local.stamp,
+            &text,
+            LIMIT,
+        )?);
     let conflict = local.stamp != doc.stamp;
     local.files = files;
     local.target = id.clone();

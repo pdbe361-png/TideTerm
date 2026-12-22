@@ -111,11 +111,19 @@ type Display = {
 }
 type DisplayInfo = { current: Display | null; primary: Display | null; displays: Display[] }
 const displays = ref<DisplayInfo>()
+const displayChoice = ref<number>(0)
 const moving = ref(false)
 const displayError = ref('')
 async function refreshDisplays() {
   try {
     displays.value = await invoke<DisplayInfo>('window_display_info')
+    const current = displays.value?.current
+    displayChoice.value = Math.max(
+      0,
+      displays.value?.displays.findIndex(
+        (d) => d.x === current?.x && d.y === current?.y && d.name === current?.name,
+      ) ?? 0,
+    )
   } catch {
     displays.value = undefined
   }
@@ -123,6 +131,21 @@ async function refreshDisplays() {
 watch(section, (index) => {
   if (index === 8) void refreshDisplays()
 })
+async function moveDisplay() {
+  const display = displays.value?.displays[displayChoice.value]
+  if (!display || moving.value) return
+  moving.value = true
+  displayError.value = ''
+  try {
+    await invoke('window_move_display', { display })
+    await refreshDisplays()
+  } catch {
+    displayError.value = '无法移动窗口，请重试。'
+    await refreshDisplays()
+  } finally {
+    moving.value = false
+  }
+}
 async function movePrimary() {
   moving.value = true
   displayError.value = ''
@@ -802,6 +825,17 @@ onMounted(() => box.value?.showModal())
           >
             {{ uiText('移到主显示器') }}
           </button>
+          <div v-if="displays?.displays.length" class="op-row">
+            <select v-model.number="displayChoice" :aria-label="uiText('目标显示器')">
+              <option v-for="(d, i) in displays.displays" :key="i" :value="i">
+                {{ d.name || uiText('显示器') }} · {{ d.width }} × {{ d.height }} ·
+                {{ Math.round(d.scale * 100) }}%
+              </option>
+            </select>
+            <button type="button" :disabled="moving" @click="moveDisplay">
+              {{ uiText('移到选中显示器') }}
+            </button>
+          </div>
           <p v-if="displayError" role="alert">{{ uiText(displayError) }}</p>
           <h3>{{ uiText('Windows 托盘') }}</h3>
           <label class="switch">

@@ -11,6 +11,7 @@ type Journal = { days: number; enabled: boolean; entries: RecordItem[]; archives
 export type HistoryPolicy = { scope: string; enabled: boolean }
 export const journals = shallowReactive<Record<string, Journal>>({})
 export const savedHints = ref<Entry[]>([])
+export const pluginHints = ref<Entry[]>([])
 const pending = new Map<string, Promise<unknown>>()
 const held = new Map<string, number>()
 const recent = new Set<string>()
@@ -130,6 +131,7 @@ export function hints(t: Tab) {
     ...(t.recentCommands ?? []).map((text) => ({ text, source: '历史', help: '本次连接' })),
     ...recent,
     ...savedHints.value,
+    ...pluginHints.value,
   ]
 }
 export const usage = (t: Tab) =>
@@ -198,10 +200,12 @@ export function hintSource(
         }
       }
     }
-    const local = p.hintHistory ? hints(tab) : savedHints.value
+    const local = p.hintHistory ? hints(tab) : [...savedHints.value, ...pluginHints.value]
     const entries = [
       ...local.filter(
-        (v) => (v.source === '快捷' ? p.hintSaved : p.hintHistory) && permitted(v.text),
+        (v) =>
+          (v.source === '插件' || (v.source === '快捷' ? p.hintSaved : p.hintHistory)) &&
+          permitted(v.text),
       ),
       ...sharedHistory(scope),
     ]

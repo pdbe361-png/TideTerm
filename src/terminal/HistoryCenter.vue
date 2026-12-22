@@ -261,6 +261,19 @@ async function copy(i: RecordItem) {
     error.value = '无法写入剪贴板'
   }
 }
+const archiveNotice = ref('')
+async function indexArchive(id: number) {
+  busy.value = true
+  archiveNotice.value = ''
+  try {
+    await invoke('log_import_archive', { scope: scope.value, id, name: '输出归档 #' + id })
+    archiveNotice.value = '已保存到实时日志中心'
+  } catch {
+    error.value = '归档读取失败'
+  } finally {
+    busy.value = false
+  }
+}
 async function read(id: number) {
   busy.value = true
   try {
@@ -368,12 +381,16 @@ function close() {
     <template v-else-if="data || aggregate">
       <div v-if="archive && data">
         <p>{{ uiText('手动保存的命令输出，按目标最多保留 20 份。旧归档会被替换。') }}</p>
+        <p v-if="archiveNotice" role="status">{{ uiText(archiveNotice) }}</p>
         <pre v-if="preview">{{ preview }}</pre>
         <button v-if="preview" @click="reset">{{ uiText('返回列表') }}</button>
         <div v-else class="results">
           <div class="row" v-for="item in data.archives" :key="item.id">
             <button class="grow truncate" @click="read(item.id)">{{ item.text }}</button>
             <small>{{ new Date(item.last).toLocaleString() }}</small>
+            <button :disabled="busy" @click="indexArchive(item.id)">
+              {{ uiText('索引到日志中心') }}
+            </button>
             <button @click="update('forget', { id: item.id })">{{ uiText('移除归档') }}</button>
           </div>
           <p v-if="!data.archives.length">{{ uiText('暂无输出归档') }}</p>

@@ -21,7 +21,7 @@ const props = defineProps<{
   openAutomatic: (doc: EditDocument, editor: ExternalEditor) => Promise<void>
   rememberEditor: (value: ExternalEditor) => Promise<void>
 }>()
-const emit = defineEmits<{ close: []; saved: [] }>()
+const emit = defineEmits<{ close: []; saved: []; analyze: [text: string] }>()
 const s = useSessions()
 const ready = ref(false),
   busy = ref(false),
@@ -109,7 +109,32 @@ function replaceAll() {
   message.value = '已替换 ' + count + ' 处'
 }
 watch(body, () => folded.value.clear())
-type DocumentData = { text: string; stamp: string; offset?: number; total?: number; next?: number }
+type Encoding = 'utf8' | 'utf8Bom' | 'utf16Le' | 'utf16Be'
+type DocumentData = {
+  text: string
+  stamp: string
+  offset?: number
+  total?: number
+  next?: number
+  encoding?: Encoding
+  historySaved?: boolean
+}
+type VersionInfo = { id: string; at: number; offset?: number; encoding: Encoding; chars: number }
+const encoding = ref<Encoding>('utf8'),
+  versions = ref<VersionInfo[]>([]),
+  showVersions = ref(false),
+  selectedVersion = ref<{ info: VersionInfo; text: string }>(),
+  conflict = ref(false)
+const names: Record<Encoding, string> = {
+  utf8: 'UTF-8',
+  utf8Bom: 'UTF-8 BOM',
+  utf16Le: 'UTF-16 LE',
+  utf16Be: 'UTF-16 BE',
+}
+const mergeNeedsResolution = ref(false)
+const unresolved = computed(
+  () => mergeNeedsResolution.value && /^(<<<<<<< LOCAL|=======|>>>>>>> REMOTE)$/m.test(body.value),
+)
 const large = ref(false),
   page = ref<DocumentData>(),
   previous = ref<number[]>([]),
@@ -171,7 +196,19 @@ async function findAcross() {
   const selected = body.value.slice(0, el?.selectionEnd || 0)
   let line = 0
   const consumed = selected.replace(/\n/g, () => endings[line++] ?? newline)
-  const start = page.value.offset! + new TextEncoder().encode(consumed).length
+  const bytes =
+    encoding.value === 'utf16Le' || encoding.value === 'utf16Be'
+      ? consumed.length * 2
+      : new TextEncoder().encode(consumed).length
+  const bom =
+    page.value.offset === 0
+      ? encoding.value === 'utf8Bom'
+        ? 3
+        : encoding.value === 'utf16Le' || encoding.value === 'utf16Be'
+          ? 2
+          : 0
+      : 0
+  const start = page.value.offset! + bytes + bom
   await update(false, start, needle.value)
   if (message.value) return
   await nextTick()
@@ -279,8 +316,87 @@ async function abandon() {
     message.value = '有外部副本正在使用或未完成清理，请关闭本地编辑器中的文件后重新启动。'
   }
 }
+async function versionList() {
+  if (busy.value || !online.value) return
+  showVersions.value = !showVersions.value
+  selectedVersion.value = undefined
+  if (!showVersions.value) return
+  try {
+    versions.value = await invoke<VersionInfo[]>('editor_history', {
+      id: { tabId: props.doc.tabId, connectionId: props.doc.connectionId },
+      path: props.doc.path,
+      offset: page.value?.offset ?? null,
+    })
+  } catch {
+    message.value = '无法读取本机编辑版本'
+  }
+}
+async function readVersion(info: VersionInfo) {
+  busy.value = true
+  try {
+    selectedVersion.value = await invoke('editor_history_read', {
+      id: { tabId: props.doc.tabId, connectionId: props.doc.connectionId },
+      path: props.doc.path,
+      offset: page.value?.offset ?? null,
+      version: info.id,
+    })
+  } catch {
+    message.value = '无法读取本机编辑版本'
+  } finally {
+    busy.value = false
+  }
+}
+function restoreVersion() {
+  if (!selectedVersion.value || changed.value || !canEdit.value) return
+  loadExternalText(selectedVersion.value.text)
+  showVersions.value = false
+  selectedVersion.value = undefined
+  comparing.value = true
+  message.value = '已载入历史版本草稿，确认后保存到服务器'
+}
+async function mergeConflict() {
+  if (busy.value || page.value || !changed.value || !online.value) return
+  busy.value = true
+  try {
+    const result = await invoke<{ remote: DocumentData; merged: string; conflicts: boolean }>(
+      'editor_merge_preview',
+      {
+        id: { tabId: props.doc.tabId, connectionId: props.doc.connectionId },
+        path: props.doc.path,
+        baseStamp: stamp,
+        base: originalText.value,
+        local: serialize(),
+      },
+    )
+    stamp = result.remote.stamp
+    encoding.value = result.remote.encoding ?? 'utf8'
+    originalText.value = result.remote.text
+    baseline.value = normalized(result.remote.text)
+    loadExternalText(result.merged)
+    conflict.value = false
+    mergeNeedsResolution.value = result.conflicts
+    comparing.value = false
+    message.value = result.conflicts
+      ? '合并有冲突，请编辑并移除冲突标记后保存'
+      : '已合并独立改动，请核对后保存'
+  } catch {
+    message.value = '无法合并，请保留草稿并核对远程版本'
+  } finally {
+    busy.value = false
+  }
+}
+function analyze() {
+  const el = input.value
+  if (!el) return
+  const selected = body.value.slice(el.selectionStart, el.selectionEnd)
+  if (!selected.trim()) {
+    message.value = '请先在编辑器中选择要分析的内容'
+    return
+  }
+  emit('analyze', selected.slice(0, 32768))
+}
 async function update(saving: boolean, offset?: number, search?: string) {
-  if (busy.value || !online.value || (saving && !canEdit.value)) return
+  if (busy.value || !online.value || (saving && (!canEdit.value || unresolved.value))) return
   const { tabId, connectionId, path } = props.doc
   busy.value = true
   question.value = undefined
@@ -321,6 +437,11 @@ async function update(saving: boolean, offset?: number, search?: string) {
       if (draft.value) await recover('discard')
     }
     stamp = data.stamp
+    encoding.value = data.encoding ?? 'utf8'
+    conflict.value = false
+    mergeNeedsResolution.value = false
+    showVersions.value = false
+    selectedVersion.value = undefined
     originalText.value = data.text
     externalRaw.value = undefined
     rememberEndings(data.text)
@@ -330,12 +451,14 @@ async function update(saving: boolean, offset?: number, search?: string) {
     if (saving) {
       comparing.value = false
       message.value = backup.value ? '已保存并校验 · 原内容备份为 ' + path + '.bak' : '已保存并校验'
+      if (data.historySaved === false) message.value = '已保存并校验，本机版本历史写入失败。'
       if (!cleaned) message.value = '已保存并校验，本地副本尚待清理。'
       emit('saved')
     }
   } catch (e) {
     const [code, left] = String(e).split('|')
     if (code === 'large' && !saving && !ready.value) large.value = true
+    if (code === 'changed' && saving && !page.value) conflict.value = true
     const errors: Record<string, string> = {
       absent: '此位置之后没有匹配文本',
       findLimit: '已查找 128 MiB，请从更后面的字节继续',
@@ -344,8 +467,8 @@ async function update(saving: boolean, offset?: number, search?: string) {
       changed: '远程文件已变化，未覆盖。请复制草稿后重新打开。',
       special: '只允许编辑普通文件，不能编辑链接或带特殊权限的文件。',
       large:
-        '整文件编辑仅支持 1 MiB 以内的 UTF-8 文本。较大的文件可分块打开，范围编辑最多 128 MiB，每块写入最多 64 KiB。',
-      binary: '文件包含二进制数据或不是 UTF-8。',
+        '整文件编辑支持 1 MiB 以内的 UTF-8 / UTF-16 文本。较大的文件可分块打开，范围编辑最多 128 MiB，每块写入最多 64 KiB。',
+      binary: '文件包含二进制数据或编码不受支持。',
       unsupported: '服务器不支持原子替换，未覆盖原文件。',
       mode: '无法保留原权限，已停止替换。',
       owner: '临时文件属主或组与原文件不同，已停止替换。',
@@ -393,7 +516,7 @@ onMounted(async () => {
     <div
       class="panel text-editor"
       @keydown.ctrl.s.prevent="
-        !busy && ready && changed && online && canEdit && (question = 'save')
+        !busy && ready && changed && online && canEdit && !unresolved && (question = 'save')
       "
     >
       <header class="flex items-center gap-2">
@@ -460,6 +583,22 @@ onMounted(async () => {
         <code>{{ copyPath }}</code>
         {{ uiText('。在本地编辑器保存并关闭该文件，再载入修改。关闭本编辑器时将清理副本。') }}
       </div>
+      <div v-if="showVersions" class="version-history">
+        <div class="op-row" v-for="version in versions" :key="version.id">
+          <small class="grow">
+            {{ new Date(version.at).toLocaleString() }} · {{ names[version.encoding] }} ·
+            {{ version.chars }} {{ uiText('字符') }}
+          </small>
+          <button :disabled="busy" @click="readVersion(version)">{{ uiText('查看版本') }}</button>
+        </div>
+        <p v-if="!versions.length">{{ uiText('暂无本机编辑版本') }}</p>
+        <template v-if="selectedVersion">
+          <pre>{{ selectedVersion.text }}</pre>
+          <button :disabled="changed || !canEdit || busy" @click="restoreVersion">
+            {{ uiText('载入历史版本草稿') }}
+          </button>
+        </template>
+      </div>
       <template v-if="ready">
         <div class="edit-tools external-actions" v-if="!page && !copyPath && !draft">
           <ExternalEditorSelect
@@ -476,6 +615,11 @@ onMounted(async () => {
           </button>
         </div>
         <div class="edit-tools">
+          <button :disabled="busy || !online" @click="versionList">{{ uiText('版本历史') }}</button>
+          <button v-if="conflict && !page" :disabled="busy || !changed" @click="mergeConflict">
+            {{ uiText('合并远程改动') }}
+          </button>
+          <button :disabled="busy" @click="analyze">{{ uiText('AI 分析编辑选区') }}</button>
           <button
             v-if="copyPath"
             :disabled="busy || !!question || changed || !online"
@@ -590,11 +734,13 @@ onMounted(async () => {
         </button>
       </div>
       <div class="actions" v-else>
-        <p class="grow">UTF-8 · {{ page ? uiText('分块模式') : uiText('最多 1 MiB') }}</p>
+        <p class="grow">
+          {{ names[encoding] }} · {{ page ? uiText('分块模式') : uiText('最多 1 MiB') }}
+        </p>
         <button class="ghost" :disabled="busy" @click="close">{{ uiText('关闭') }}</button>
         <button
           class="primary"
-          :disabled="busy || !changed || !ready || !online || !canEdit"
+          :disabled="busy || !changed || !ready || !online || !canEdit || unresolved"
           @click="question = 'save'"
         >
           {{ uiText('保存到服务器') }}
@@ -604,6 +750,20 @@ onMounted(async () => {
   </div>
 </template>
 <style scoped>
+.version-history {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 9px;
+  max-height: 200px;
+  overflow: auto;
+}
+.version-history pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 110px;
+  overflow: auto;
+  user-select: text;
+}
 .work-note {
   font-size: 12px;
   color: light-dark(#835915, #edc686);

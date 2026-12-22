@@ -1,4 +1,7 @@
-use crate::session::{Id, Result, Sessions};
+use crate::{
+    session::{Id, Result, Sessions},
+    text_encoding::{self, Encoding},
+};
 use russh_sftp::{
     client::SftpSession,
     protocol::{FileAttributes, OpenFlags},
@@ -17,6 +20,9 @@ pub(crate) const EXTERNAL_LIMIT: usize = 8 * LIMIT;
 pub struct Document {
     pub(crate) text: String,
     pub(crate) stamp: String,
+    pub(crate) encoding: Encoding,
+    #[serde(rename = "historySaved", skip_serializing_if = "Option::is_none")]
+    pub(crate) history_saved: Option<bool>,
 }
 
 pub(crate) async fn read(
@@ -40,19 +46,25 @@ pub(crate) async fn read(
     if bytes.len() > limit {
         return Err("large".into());
     }
-    if bytes.contains(&0) {
-        return Err("binary".into());
-    }
+    let (text, encoding) = text_encoding::decode(&bytes)?;
     let stamp = format!(
-        "{:x}:{:?}:{:?}:{:?}:{:?}",
+        "{:x}:{:?}:{:?}:{:?}:{:?}{}",
         Sha256::digest(&bytes),
         meta.mtime,
         meta.uid,
         meta.gid,
-        meta.permissions
+        meta.permissions,
+        encoding.tag()
     );
-    let text = String::from_utf8(bytes).map_err(|_| "binary")?;
-    Ok((Document { text, stamp }, meta))
+    Ok((
+        Document {
+            text,
+            stamp,
+            encoding,
+            history_saved: None,
+        },
+        meta,
+    ))
 }
 
 pub(crate) async fn permissions(
@@ -104,13 +116,12 @@ pub(crate) async fn replace(
     path: &str,
     text: String,
     expected: String,
+    encoding: Encoding,
     meta: FileAttributes,
     limit: usize,
     before_commit: impl FnOnce() -> Result,
 ) -> Result<Document> {
-    if text.len() > limit || text.contains('\0') {
-        return Err("large".into());
-    }
+    let encoded = encoding.encode(&text, true, limit)?;
     let dir = path.rsplit_once('/').ok_or("path")?.0;
     let tmp = format!("{dir}/.tideterm-{}.part", uuid::Uuid::new_v4());
     let mut attrs = FileAttributes::empty();
@@ -124,10 +135,10 @@ pub(crate) async fn replace(
         .await
         .map_err(|_| "write")?;
     let outcome = async {
-        file.write_all(text.as_bytes()).await.map_err(|_| "write")?;
+        file.write_all(&encoded).await.map_err(|_| "write")?;
         file.shutdown().await.map_err(|_| "write")?;
         let (copy, actual) = read(cli, &tmp, limit).await?;
-        if copy.text != text {
+        if copy.text != text || copy.encoding != encoding {
             return Err("write".into());
         }
         permissions(cli, &tmp, &meta, actual).await?;
@@ -153,7 +164,7 @@ pub(crate) async fn replace(
         return Err(reason);
     }
     let checked = read(cli, path, limit).await.map_err(|_| "verify")?.0;
-    if checked.text != text {
+    if checked.text != text || checked.encoding != encoding {
         return Err("verify".into());
     }
     Ok(checked)
@@ -190,10 +201,28 @@ pub async fn remote_text(
             (None, None) => Ok(doc),
             (Some(new), Some(old)) if old == doc.stamp => {
                 if backup == Some(true) {
-                    crate::actions::publish(&cli, &format!("{path}.bak"), doc.text.as_bytes())
-                        .await?;
+                    crate::actions::publish(
+                        &cli,
+                        &format!("{path}.bak"),
+                        &doc.encoding.encode(&doc.text, true, LIMIT)?,
+                    )
+                    .await?;
                 }
-                replace(&cli, &path, new, old, meta, LIMIT, || Ok(())).await
+                let history = crate::editor_versions::record(
+                    &db,
+                    &files,
+                    &path,
+                    None,
+                    &doc.stamp,
+                    &doc.text,
+                    doc.encoding,
+                )
+                .await
+                .is_ok();
+                let mut saved =
+                    replace(&cli, &path, new, old, doc.encoding, meta, LIMIT, || Ok(())).await?;
+                saved.history_saved = Some(history);
+                Ok(saved)
             }
             _ => Err("changed".into()),
         };
@@ -284,7 +313,7 @@ pub async fn external_text(
                     stamp,
                 };
                 let opened = async {
-                    tokio::fs::write(&file, doc.text.as_bytes())
+                    tokio::fs::write(&file, doc.encoding.encode(&doc.text, true, LIMIT)?)
                         .await
                         .map_err(|_| "local")?;
                     if !(cfg!(debug_assertions) && std::env::var_os("TIDETERM_TEST_DIR").is_some())
@@ -316,17 +345,18 @@ pub async fn external_text(
                 if !meta.is_file() || crate::browse::linked(&meta) || meta.len() > LIMIT as u64 {
                     return Err("local".into());
                 }
-                let mut text = String::new();
+                let mut bytes = Vec::new();
                 tokio::fs::File::open(&file)
                     .await
                     .map_err(|_| "local")?
                     .take((LIMIT + 1) as u64)
-                    .read_to_string(&mut text)
+                    .read_to_end(&mut bytes)
                     .await
                     .map_err(|_| "binary")?;
-                if text.contains('\0') || text.len() > LIMIT {
-                    return Err("binary".into());
+                if bytes.len() > LIMIT {
+                    return Err("large".into());
                 }
+                let (text, _) = text_encoding::decode(&bytes)?;
                 Ok(External {
                     path: file.to_string_lossy().into_owned(),
                     text: Some(text),
@@ -344,9 +374,23 @@ pub struct Page {
     total: u64,
     text: String,
     stamp: String,
+    encoding: Encoding,
+    #[serde(rename = "historySaved", skip_serializing_if = "Option::is_none")]
+    history_saved: Option<bool>,
 }
 const PAGE: u64 = 65536;
 const EDIT_MAX: usize = 16 * LIMIT;
+async fn file_encoding(cli: &SftpSession, path: &str) -> Result<Encoding> {
+    let mut bytes = Vec::new();
+    cli.open(path.to_owned())
+        .await
+        .map_err(|_| "read")?
+        .take(3)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|_| "read")?;
+    Ok(Encoding::detect(&bytes))
+}
 async fn block(cli: &SftpSession, path: &str, offset: u64) -> Result<Page> {
     let meta = cli
         .symlink_metadata(path.to_owned())
@@ -367,20 +411,18 @@ async fn block(cli: &SftpSession, path: &str, offset: u64) -> Result<Page> {
     if buf.len() as u64 != count {
         return Err("changed".into());
     }
-    if buf.contains(&0) {
-        return Err("binary".into());
+    let encoding = if offset == 0 {
+        Encoding::detect(&buf)
+    } else {
+        file_encoding(cli, path).await?
+    };
+    if encoding.utf16() && offset % 2 != 0 {
+        return Err("range".into());
     }
     if offset + count < meta.len() {
-        if let Err(err) = std::str::from_utf8(&buf) {
-            if err.error_len().is_some() {
-                return Err("binary".into());
-            }
-            buf.truncate(err.valid_up_to())
-        }
-        if buf.last() == Some(&b'\r') {
-            buf.pop();
-        }
+        encoding.truncate_partial(&mut buf, offset == 0)?;
     }
+    let text = encoding.decode(&buf, offset == 0)?;
     let stamp = format!(
         "{:x}:{}:{}:{:?}:{:?}:{:?}:{:?}",
         Sha256::digest(&buf),
@@ -395,8 +437,10 @@ async fn block(cli: &SftpSession, path: &str, offset: u64) -> Result<Page> {
         offset,
         next: offset + buf.len() as u64,
         total: meta.len(),
-        text: String::from_utf8(buf).map_err(|_| "binary")?,
+        text,
         stamp,
+        encoding,
+        history_saved: None,
     })
 }
 const RANGE_MAX: u64 = 128 * 1024 * 1024;
@@ -417,9 +461,16 @@ async fn locate(cli: &SftpSession, path: &str, offset: u64, needle: &str) -> Res
     if !meta.is_regular() {
         return Err("special".into());
     }
+    let encoding = file_encoding(cli, path).await?;
+    let needle = encoding.encode(needle, false, 1024)?;
     let mut file = cli.open(path).await.map_err(|_| "read")?;
+    let offset = if encoding.utf16() {
+        offset & !1
+    } else {
+        offset
+    };
     crate::resume::seek(&mut file, offset).await?;
-    let mut window = vec![0u8; PAGE as usize + 512];
+    let mut window = vec![0u8; PAGE as usize + 1024];
     let mut keep = 0;
     let mut at = offset;
     while at - offset < RANGE_MAX {
@@ -431,10 +482,11 @@ async fn locate(cli: &SftpSession, path: &str, offset: u64, needle: &str) -> Res
             return Err("absent".into());
         }
         let slice = &window[..keep + n];
-        if let Some(i) = slice
-            .windows(needle.len())
-            .position(|v| v == needle.as_bytes())
-        {
+        if let Some(i) = slice.windows(needle.len()).enumerate().find_map(|(i, v)| {
+            (v == needle.as_slice()
+                && (!encoding.utf16() || (at - keep as u64 + i as u64) % 2 == 0))
+                .then_some(i)
+        }) {
             return Ok(at - keep as u64 + i as u64);
         }
         at += n as u64;
@@ -467,10 +519,13 @@ async fn write_range(
     original: &str,
 ) -> Result {
     use crate::actions::{available, create};
-    if page.total > RANGE_MAX || text.len() > PAGE as usize || text.contains('\0') {
+    if page.total > RANGE_MAX {
         return Err("large".into());
     }
-    let size = page.total - (page.next - page.offset) + text.len() as u64;
+    let bytes = page
+        .encoding
+        .encode(text, page.offset == 0, PAGE as usize)?;
+    let size = page.total - (page.next - page.offset) + bytes.len() as u64;
     if size > RANGE_MAX {
         return Err("large".into());
     }
@@ -512,8 +567,8 @@ async fn write_range(
                 at += n as u64;
             }
             if !retain {
-                file.write_all(text.as_bytes()).await.map_err(|_| "write")?;
-                after.update(text.as_bytes())
+                file.write_all(&bytes).await.map_err(|_| "write")?;
+                after.update(&bytes)
             }
         }
         old.shutdown().await.map_err(|_| "read")?;
@@ -599,19 +654,36 @@ pub async fn remote_block(
             if !meta.is_regular() || offset >= meta.len() {
                 return Err("range".into());
             }
+            let encoding = file_encoding(&cli, &path).await?;
             let mut f = cli.open(path.clone()).await.map_err(|_| "read")?;
-            let start = offset.saturating_sub(3);
-            crate::resume::seek(&mut f, start).await?;
-            let mut tmp = [0; 4];
-            let mut i = (offset - start) as usize;
-            f.read_exact(&mut tmp[..=i]).await.map_err(|_| "read")?;
-            while i > 0 && tmp[i] & 0xc0 == 0x80 {
-                i -= 1
+            if encoding.utf16() {
+                offset &= !1;
+                if offset >= 4 && offset + 1 < meta.len() {
+                    crate::resume::seek(&mut f, offset - 2).await?;
+                    let mut bytes = [0; 4];
+                    f.read_exact(&mut bytes).await.map_err(|_| "read")?;
+                    let prev = encoding.unit([bytes[0], bytes[1]]);
+                    let next = encoding.unit([bytes[2], bytes[3]]);
+                    if ((0xd800..=0xdbff).contains(&prev) && (0xdc00..=0xdfff).contains(&next))
+                        || (prev == 13 && next == 10)
+                    {
+                        offset -= 2;
+                    }
+                }
+            } else {
+                let start = offset.saturating_sub(3);
+                crate::resume::seek(&mut f, start).await?;
+                let mut tmp = [0; 4];
+                let mut i = (offset - start) as usize;
+                f.read_exact(&mut tmp[..=i]).await.map_err(|_| "read")?;
+                while i > 0 && tmp[i] & 0xc0 == 0x80 {
+                    i -= 1
+                }
+                if i > 0 && tmp[i] == b'\n' && tmp[i - 1] == b'\r' {
+                    i -= 1
+                }
+                offset = start + i as u64;
             }
-            if i > 0 && tmp[i] == b'\n' && tmp[i - 1] == b'\r' {
-                i -= 1
-            }
-            offset = start + i as u64;
         }
         let mut page = block(&cli, &path, offset).await?;
         let allow = page.total <= EDIT_MAX as u64 || options.enable && page.total <= RANGE_MAX;
@@ -622,10 +694,22 @@ pub async fn remote_block(
                 if options.stamp.as_ref() != Some(&stamp) {
                     return Err("changed".into());
                 }
+                let history = crate::editor_versions::record(
+                    &db,
+                    &files,
+                    &path,
+                    Some(page.offset),
+                    &stamp,
+                    &page.text,
+                    page.encoding,
+                )
+                .await
+                .is_ok();
                 write_range(&cli, &path, &page, &text, options.backup, &hash).await?;
                 page = block(&cli, &path, offset).await?;
                 let new_hash = full_hash(&cli, &path, page.total).await?;
                 page.stamp = format!("{}:{new_hash}", page.stamp);
+                page.history_saved = Some(history);
             } else {
                 page.stamp = stamp
             }

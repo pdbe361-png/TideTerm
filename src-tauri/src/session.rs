@@ -109,6 +109,7 @@ pub(crate) struct OutputState {
     ack: watch::Receiver<u64>,
     sent: u64,
     published: Arc<AtomicU64>,
+    files: Arc<crate::sftp::Files>,
 }
 impl OutputState {
     // The offset counts bytes, not IPC messages. Acknowledgements travel independently.
@@ -125,6 +126,11 @@ impl OutputState {
                 self.sent.saturating_sub(*self.ack.borrow()),
                 Ordering::Relaxed,
             );
+            if let Ok(mut capture) = self.files.log_capture.try_lock() {
+                if let Some(feed) = capture.as_mut() {
+                    feed.push(piece);
+                }
+            }
             sink(Event::Output {
                 end: self.sent,
                 data: piece.to_vec(),
@@ -346,6 +352,9 @@ impl Sessions {
             }
         );
         let files = Arc::new(crate::sftp::Files::new(read_only));
+        files
+            .ssh_requested
+            .store(matches!(&target, Target::Ssh { .. }), Ordering::Release);
         let worker_files = files.clone();
         let published = Arc::new(AtomicU64::new(0));
         let counter = published.clone();
@@ -368,6 +377,7 @@ impl Sessions {
                     ack: observed,
                     sent: 0,
                     published: counter,
+                    files: worker_files.clone(),
                 },
             };
             let result = tokio::select! {

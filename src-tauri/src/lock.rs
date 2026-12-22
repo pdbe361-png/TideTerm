@@ -209,8 +209,42 @@ impl Security {
     }
 }
 
+pub(crate) async fn authorize_migration(
+    app: &tauri::AppHandle,
+    store: &Storage,
+    state: &Security,
+    master: Option<String>,
+) -> Result {
+    let _auth = state.auth.lock().await;
+    let policy = read(store).await?;
+    state.sync(policy.clone())?;
+    if state.locked() {
+        return Err("locked".into());
+    }
+    if let Some(password) = master {
+        if !policy.enabled() {
+            return Err("authRequired".into());
+        }
+        state.verify(&policy, password).await?;
+    } else {
+        hello::verify_migration(app).await?;
+    }
+    let updated = read(store).await?;
+    state.sync(updated.clone())?;
+    if updated.revision != policy.revision || state.locked() {
+        return Err("stale".into());
+    }
+    Ok(())
+}
+
 fn publish(app: &tauri::AppHandle, status: Status) {
     if status.locked {
+        if let Some(logs) = app.try_state::<crate::log_center::LogCenter>() {
+            logs.cancel_all();
+        }
+        if let Some(ai) = app.try_state::<crate::assistant::AiState>() {
+            ai.cancel_all();
+        }
         if let Some(monitor) = app.try_state::<crate::monitor::MonitorState>() {
             monitor.cancel_all();
         }

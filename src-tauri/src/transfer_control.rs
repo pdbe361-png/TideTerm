@@ -40,7 +40,7 @@ impl Default for Preferences {
 }
 
 impl Preferences {
-    fn valid(self) -> bool {
+    pub(crate) fn valid(self) -> bool {
         (1..=8).contains(&self.per_session)
             && (1..=16).contains(&self.window)
             && [

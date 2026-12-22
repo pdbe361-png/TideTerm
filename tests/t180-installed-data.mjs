@@ -27,6 +27,10 @@ const editorUpgrade =
 const deploymentUpgrade =
   currentVersion[0] > 1 || (currentVersion[0] === 1 && currentVersion[1] >= 3)
 const supportsDeployment = major > 1 || (major === 1 && minor >= 3)
+const supportsMigration = major > 1 || (major === 1 && minor >= 5)
+const migrationUpgrade =
+  currentVersion[0] > 1 || (currentVersion[0] === 1 && currentVersion[1] >= 5)
+const extensionId = '00000000-0000-4000-8001-000000000150'
 const deploymentId = '00000000-0000-4000-8001-000000000130'
 function checkEditorPreferences(raw) {
   const stored = JSON.parse(raw)
@@ -89,6 +93,23 @@ function validateStored() {
       assert.ok(record?.body.length)
       assert.ok(!Buffer.from(record.body).includes(Buffer.from('Installer deployment fixture')))
     }
+    if (migrationUpgrade && ['upgrade', 'rollback', 'reupgrade', 'uninstalled'].includes(phase)) {
+      const plugin = db.prepare('SELECT body FROM plugin_extensions WHERE id=?').get(extensionId)
+      assert.equal(JSON.parse(plugin.body).detail.version, '1.0.0')
+      assert.equal(db.prepare('SELECT count(*) n FROM organizer WHERE id=?').get(extensionId).n, 0)
+      const logs = new DatabaseSync(join(data, 'logs.db'), { readOnly: true })
+      try {
+        assert.ok(logs.prepare('SELECT count(*) n FROM log_rows').get().n > 0)
+        assert.ok(
+          !logs
+            .prepare('SELECT body FROM log_chunks')
+            .all()
+            .some((r) => Buffer.from(r.body).includes(Buffer.from('installer archive fixture'))),
+        )
+      } finally {
+        logs.close()
+      }
+    }
     if (phase === 'uninstalled' && (monitorUpgrade || editorUpgrade)) {
       const raw = db.prepare('SELECT body FROM terminal_preferences WHERE id=1').get().body
       if (monitorUpgrade) checkMonitorPreferences(raw)
@@ -134,6 +155,40 @@ if (phase === 'uninstalled') {
         count,
       )
       if (phase === 'upgrade') {
+        if (migrationUpgrade && supportsMigration) {
+          await ipc(p, 'ops_put', {
+            item: {
+              id: extensionId,
+              rev: 0,
+              name: 'Installer extension fixture',
+              detail: {
+                kind: 'plugin',
+                version: '1.0.0',
+                enabled: false,
+                rules: [],
+                completions: [{ text: 'fixture-check', help: 'Fixture check' }],
+                tools: [],
+              },
+            },
+          })
+          const source = await ipc(p, 'log_import_text', {
+            id: null,
+            profileId: rows[0].id,
+            name: 'Installer archive fixture',
+            text: 'info installer archive fixture\n',
+          })
+          assert.equal(
+            (await ipc(p, 'log_query', { filter: { sources: [source] } })).rows.length,
+            1,
+          )
+          const current = await ipc(p, 'ai_settings')
+          await ipc(p, 'ai_save', {
+            settings: { ...current.settings, enabled: false, model: 'installer-fixture' },
+            revision: current.revision,
+            apiKey: null,
+            clearKey: false,
+          })
+        }
         if (deploymentUpgrade && supportsDeployment) {
           const deployed = await ipc(p, 'deploy_template_save', {
             template: {
@@ -201,6 +256,23 @@ if (phase === 'uninstalled') {
         assert.equal(JSON.parse(stored).uiLanguage, 'en-US')
         if (monitorUpgrade) checkMonitorPreferences(stored)
         if (editorUpgrade) checkEditorPreferences(stored)
+        if (migrationUpgrade) {
+          const items = await ipc(p, 'ops_list')
+          assert.equal(
+            items.some((i) => i.id === extensionId),
+            supportsMigration,
+          )
+          if (supportsMigration) {
+            assert.equal((await ipc(p, 'ai_settings')).settings.model, 'installer-fixture')
+            const logs = await ipc(p, 'log_query', {
+              filter: { query: 'installer archive fixture' },
+            })
+            assert.equal(logs.rows.length, 1)
+            console.log(
+              'T281 isolated plugin, log archive and AI settings retained across 1.4 rollback and re-upgrade',
+            )
+          }
+        }
         if (phase === 'reupgrade' && deploymentUpgrade && supportsDeployment) {
           const saved = await ipc(p, 'deploy_template_read', { id: deploymentId, rev: 1 })
           assert.equal(saved.name, 'Installer deployment fixture')
