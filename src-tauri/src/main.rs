@@ -85,8 +85,9 @@ fn main() {
                 .unwrap_or(dir);
             let scope = scope::Scope::new(options, &dir)?;
             let dir = scope.directory().to_path_buf();
-            if scope.options.isolated() {
-                if let Some(window) = app.get_webview_window("main") {
+            if let Some(window) = app.get_webview_window("main") {
+                let title = format!("TideTerm {}", env!("CARGO_PKG_VERSION"));
+                if scope.options.isolated() {
                     let location = if scope.options.portable {
                         "便携"
                     } else {
@@ -97,10 +98,9 @@ fn main() {
                     } else {
                         &scope.options.name
                     };
-                    window.set_title(&format!(
-                        "TideTerm {} · {location} · {name}",
-                        env!("CARGO_PKG_VERSION")
-                    ))?;
+                    window.set_title(&format!("{title} · {location} · {name}"))?;
+                } else {
+                    window.set_title(&title)?;
                 }
             }
             #[cfg(debug_assertions)]

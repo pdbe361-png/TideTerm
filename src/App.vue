@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { uiText, uiMessage } from './i18n'
+import { version as appVersion } from '../package.json'
 import { displayTabName } from './sessions/navigation'
 import {
   defineAsyncComponent,
@@ -2102,7 +2103,7 @@ void Promise.all([
             TideTerm
           </span>
           <span class="brand-release">
-            <small class="brand-version">1.2.1</small>
+            <small class="brand-version">{{ appVersion }}</small>
             <button
               v-if="releaseAvailable"
               class="brand-update"

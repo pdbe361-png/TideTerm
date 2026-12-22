@@ -2,7 +2,7 @@
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 import assert from 'node:assert/strict'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { t01 } from './desktop.mjs'
 const server = await preview({ preview: { host: '127.0.0.1', port: 0 } })
 const browser = await chromium.launch({ channel: 'msedge', headless: true })
@@ -59,6 +59,10 @@ try {
   })
   await page.goto(server.resolvedUrls.local[0])
   await t01(page)
+  assert.equal(
+    await page.locator('.brand-version').textContent(),
+    JSON.parse(readFileSync('package.json', 'utf8')).version,
+  )
   await page.evaluate(() => {
     const original = HTMLCanvasElement.prototype.getContext
     HTMLCanvasElement.prototype.getContext = function (type, ...rest) {

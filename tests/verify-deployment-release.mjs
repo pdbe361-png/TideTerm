@@ -28,6 +28,7 @@ await fixtures(1, ([env]) =>
     async function packagedDeployment(p, root) {
       assert.equal((await ipc(p, 'scope_info')).version, version)
       await output(p, '中文回显')
+      assert.equal(await p.locator('.brand-version').textContent(), version)
       const remote = remoteFile(env, 'deploy-app/app.tar.gz')
       const input = join(root, 'package.tar.gz')
       writeFileSync(remote, 'previous release')
