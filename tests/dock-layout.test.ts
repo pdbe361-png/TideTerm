@@ -70,3 +70,23 @@ it('T157 persists independent panel dimensions and resets layout without clearin
     closedGroups: ['组'],
   })
 })
+
+it('T282 AI workspace has independent dock size, floating state and narrow-window stacking', () => {
+  const before = defaultWorkspace()
+  const state = changeWorkspace(before, {
+    op: 'dock',
+    panel: 'assistant',
+    side: 'right',
+    width: 510,
+    open: true,
+  })
+  expect(before.assistant.open).toBe(false)
+  expect(dockLayout(state, ['assistant', 'files'], ['assistant'], 1100, 650).selected.right).toBe(
+    'assistant',
+  )
+  const narrow = dockLayout(state, ['assistant'], ['assistant'], 300, 480)
+  expect(narrow.selected.bottom).toBe('assistant')
+  const floating = changeWorkspace(state, { op: 'dock', panel: 'assistant', side: 'dialog' })
+  expect(floating.assistant).toMatchObject({ side: 'dialog', open: true, width: 510 })
+  expect(changeWorkspace(floating, { op: 'resetLayout' }).assistant).toEqual(before.assistant)
+})

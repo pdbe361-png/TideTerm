@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
 import { desktop, output, tasks } from './desktop.mjs'
 import { click, ipc } from './ops.mjs'
 import { createHotJournal, assertRecoveredJournal } from './interrupted-sqlite.mjs'
@@ -30,6 +32,16 @@ const supportsDeployment = major > 1 || (major === 1 && minor >= 3)
 const supportsMigration = major > 1 || (major === 1 && minor >= 5)
 const migrationUpgrade =
   currentVersion[0] > 1 || (currentVersion[0] === 1 && currentVersion[1] >= 5)
+const supportsAiWorkspace = major > 1 || (major === 1 && (minor > 5 || (minor === 5 && patch >= 1)))
+const aiWorkspaceUpgrade =
+  currentVersion[0] > 1 ||
+  (currentVersion[0] === 1 &&
+    (currentVersion[1] > 5 || (currentVersion[1] === 5 && currentVersion[2] >= 1)))
+const aiServiceName = 'Installer AI workspace fixture'
+const aiFixtureKey = 'isolated-installer-ai-credential-151'
+const aiQuestion = 'installer conversation fixture question'
+const aiReply = 'installer conversation fixture response'
+const aiTestReply = 'installer AI connection fixture'
 const extensionId = '00000000-0000-4000-8001-000000000150'
 const deploymentId = '00000000-0000-4000-8001-000000000130'
 function checkEditorPreferences(raw) {
@@ -60,6 +72,111 @@ const rows = Array.from({ length: 85 }, (_, i) => ({
   jumpId: '',
 }))
 const expected = rows.map((p) => JSON.stringify(p))
+
+async function aiFixture(port, test) {
+  let authenticated = 0
+  const server = createServer(async (request, response) => {
+    const parts = []
+    for await (const part of request) parts.push(part)
+    if (request.headers.authorization !== 'Bearer ' + aiFixtureKey) {
+      response.writeHead(401).end()
+      return
+    }
+    authenticated++
+    const payload = JSON.parse(Buffer.concat(parts).toString())
+    const message = payload.messages.at(-1).content.includes('connectivity confirmation')
+      ? aiTestReply
+      : aiReply
+    response.setHeader('Content-Type', 'application/json')
+    response.end(JSON.stringify({ choices: [{ message: { content: message } }] }))
+  })
+  server.listen(port, '127.0.0.1')
+  await once(server, 'listening')
+  try {
+    await test('http://127.0.0.1:' + server.address().port + '/v1')
+    assert.equal(authenticated, 1)
+  } finally {
+    server.closeAllConnections()
+    server.close()
+  }
+}
+async function addAiWorkspace(p) {
+  await aiFixture(0, async (url) => {
+    const service = await ipc(p, 'ai_profile_create', { name: aiServiceName })
+    await ipc(p, 'ai_save', {
+      profileId: service.id,
+      name: service.name,
+      settings: {
+        ...service.settings,
+        enabled: true,
+        baseUrl: url,
+        model: 'installer-model',
+        stream: false,
+      },
+      revision: service.revision,
+      apiKey: aiFixtureKey,
+      clearKey: false,
+    })
+    await ipc(p, 'ai_profile_select', { profile: service.id, model: 'installer-model' })
+    await click(p, 'AI 助手')
+    const ai = p.locator('[data-docked-panel=assistant]')
+    await ai.getByLabel('对话归属').selectOption('session:' + rows[0].id)
+    await ai.getByLabel('向 AI 提问').fill(aiQuestion)
+    await ai.getByRole('button', { name: '预览发送内容', exact: true }).click()
+    await ai.getByRole('button', { name: '确认发送', exact: true }).click()
+    await ai.getByText(aiReply, { exact: true }).waitFor()
+    await ai.getByText('AI 响应完成', { exact: true }).waitFor()
+    const stored = await ipc(p, 'ai_history_list', { query: aiQuestion, scope: null })
+    assert.equal(stored.items.length, 1)
+    assert.deepEqual(stored.items[0].scope, { kind: 'session', id: rows[0].id })
+    assert.equal(stored.items[0].count, 2)
+    await ai.getByLabel('AI 助手停靠位置').selectOption('bottom')
+    await ai.getByRole('button', { name: '关闭 AI 助手', exact: true }).click()
+  })
+}
+async function verifyAiWorkspace(p) {
+  const { profiles } = await ipc(p, 'ai_profiles')
+  const found = profiles.find((profile) => profile.name === aiServiceName)
+  assert.ok(found)
+  const service = await ipc(p, 'ai_settings', { profileId: found.id })
+  assert.equal(service.hasKey, true)
+  assert.equal(service.settings.model, 'installer-model')
+  const history = await ipc(p, 'ai_history_list', { query: aiQuestion, scope: null })
+  assert.equal(history.items.length, 1)
+  assert.equal(history.items[0].count, 2)
+  const saved = await ipc(p, 'ai_history_get', { id: history.items[0].id })
+  assert.equal(saved.messages[0].content, aiQuestion)
+  assert.equal(saved.messages[1].content, aiReply)
+  assert.equal((await ipc(p, 'workspace_preferences')).assistant.side, 'bottom')
+  try {
+    await aiFixture(Number(new URL(service.settings.baseUrl).port), async () => {
+      await click(p, 'AI assistant')
+      const ai = p.locator('[data-docked-panel=assistant]')
+      await ai.getByText(aiReply, { exact: true }).waitFor()
+      await ai.locator('[data-ai-settings-toggle]').click()
+      await ai.getByRole('button', { name: 'Test connection', exact: true }).click()
+      await ai.getByRole('button', { name: 'Confirm send', exact: true }).click()
+      await ai.getByText(aiTestReply, { exact: true }).waitFor()
+      await ai.getByRole('button', { name: 'Close AI assistant', exact: true }).click()
+    })
+    assert.equal((await ipc(p, 'ai_history_list', { query: '', scope: null })).total, 1)
+  } finally {
+    // Delete only this test service's synthetic credential using the real
+    // application credential namespace; retain its non-secret config and chat.
+    await ipc(p, 'ai_save', {
+      profileId: service.id,
+      name: service.name,
+      settings: { ...service.settings, enabled: false },
+      revision: service.revision,
+      apiKey: null,
+      clearKey: true,
+    })
+    assert.equal((await ipc(p, 'ai_settings', { profileId: service.id })).hasKey, false)
+  }
+  console.log(
+    'T286 native installer AI model binding, real synthetic vault authentication, conversation and layout retained across rollback',
+  )
+}
 
 if (phase === 'first') assert.ok(!existsSync(database))
 
@@ -109,6 +226,20 @@ function validateStored() {
       } finally {
         logs.close()
       }
+    }
+    if (aiWorkspaceUpgrade && ['upgrade', 'rollback', 'reupgrade', 'uninstalled'].includes(phase)) {
+      const profile = db
+        .prepare('SELECT body FROM ai_service_profiles WHERE name=?')
+        .get(aiServiceName)
+      assert.ok(profile?.body && !profile.body.includes(aiFixtureKey))
+      assert.equal(JSON.parse(profile.body).settings.model, 'installer-model')
+      const conversation = db.prepare('SELECT summary,body FROM ai_conversations').all()
+      assert.equal(conversation.length, 1)
+      assert.ok(conversation[0].summary.length && conversation[0].body.length)
+      assert.ok(!Buffer.from(conversation[0].summary).includes(Buffer.from(aiQuestion)))
+      assert.ok(!Buffer.from(conversation[0].body).includes(Buffer.from(aiReply)))
+      if (['reupgrade', 'uninstalled'].includes(phase))
+        assert.equal(JSON.parse(profile.body).keyRef, '')
     }
     if (phase === 'uninstalled' && (monitorUpgrade || editorUpgrade)) {
       const raw = db.prepare('SELECT body FROM terminal_preferences WHERE id=1').get().body
@@ -189,6 +320,7 @@ if (phase === 'uninstalled') {
             clearKey: false,
           })
         }
+        if (aiWorkspaceUpgrade && supportsAiWorkspace) await addAiWorkspace(p)
         if (deploymentUpgrade && supportsDeployment) {
           const deployed = await ipc(p, 'deploy_template_save', {
             template: {
@@ -273,6 +405,8 @@ if (phase === 'uninstalled') {
             )
           }
         }
+        if (phase === 'reupgrade' && supportsAiWorkspace && aiWorkspaceUpgrade)
+          await verifyAiWorkspace(p)
         if (phase === 'reupgrade' && deploymentUpgrade && supportsDeployment) {
           const saved = await ipc(p, 'deploy_template_read', { id: deploymentId, rev: 1 })
           assert.equal(saved.name, 'Installer deployment fixture')

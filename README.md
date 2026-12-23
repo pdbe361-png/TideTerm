@@ -4,7 +4,7 @@ TideTerm 是面向 Windows 的桌面 SSH 客户端。它提供多会话终端、
 
 TideTerm is a desktop SSH client for Windows with multi-session terminals, command suggestions, file transfers, and operations tooling.
 
-当前源码版本为 **1.5.0**，提供实时日志中心、可配置 AI 辅助、跨设备加密配置及可选凭据迁移、多编码文本编辑与声明式插件。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
+当前源码版本为 **1.5.1**，提供常驻 AI 工作区、多服务与模型管理、加密对话历史、实时日志中心和跨设备配置及可选凭据迁移。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
 
 ## 功能
 
@@ -20,6 +20,14 @@ TideTerm is a desktop SSH client for Windows with multi-session terminals, comma
 - 主密码、Windows Hello 与离机锁定、生产命令确认、只读连接、脱敏操作审计、加密配置备份和自动快照。
 - 敏感终端内容遮罩、可选剪贴板过期清理、浅色/深色/系统主题、独立配置和便携数据目录。
 - GitHub 在线检查与下载、绑定版本的 Tauri 更新签名及历史回退、本地安装管理、Authenticode 发布文件验证和配置快照。
+
+## 1.5.1 AI 工作区与多模型对话
+
+- 点击终端顶部 AI 助手，或使用 Ctrl+Shift+I。支持常驻左右/底部停靠、浮动窗口、尺寸及位置记忆，终端右键选区可以直接带入上下文。
+- 在 AI 对话顶部切换服务及模型。在 AI 服务设置中新增、命名、编辑或移除 OpenAI 兼容服务，刷新可用模型或手动保存模型 ID。每个服务使用独立 Windows 凭据绑定，新旧模型的请求均须预览确认。
+- 对话历史默认在本机加密保存完成的问答，可按通用、SSH 会话及项目归属筛选和搜索，支持恢复、重命名及确认删除。切换外部服务时默认关闭携带历史，用户可选择启用。
+- Markdown 渲染、列表和表格、代码着色及复制。关联在线终端的单行命令可填入命令栏待核对。提供解释选区、排查错误、生成命令、总结日志及 Ctrl+Enter 预览快捷操作。
+- 使用 `./run.ps1 phase151-test` 运行实际桌面专项及兼容性回归。
 
 ## 1.5.0 日志、AI 和配置迁移
 

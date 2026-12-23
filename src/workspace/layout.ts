@@ -4,6 +4,7 @@ export const panelLabels: Record<PanelName, string> = {
   history: '命令历史',
   snippets: '快捷命令',
   files: '文件面板',
+  assistant: 'AI 助手',
 }
 export const clamp = (value: number, min: number, max: number) =>
   Math.min(Math.max(value, min), Math.max(min, max))

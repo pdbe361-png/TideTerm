@@ -66,6 +66,7 @@ import {
   Play,
   EyeOff,
   Eye,
+  Sparkles,
 } from 'lucide-vue-next'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -96,6 +97,7 @@ import { layouts } from './ops/layout'
 import { captureKey } from './ops/analysis'
 import { useOps } from './ops/store'
 import Center from './ops/Center.vue'
+import Assistant from './ops/Assistant.vue'
 import { useMonitor } from './monitor/store'
 import type { MonitorSettings } from './monitor/model'
 import type { ProfileBatchKind, ProfileBatchStart } from './ops/profileBatch'
@@ -282,6 +284,43 @@ const centerBatch = ref<ProfileBatchStart>()
 const centerReleaseVersion = ref<string>()
 const centerMonitorStart = ref(false)
 const centerAssistant = ref('')
+const workspaceAssistantDraft = ref('')
+const workspaceAssistantVersion = ref(0)
+const workspaceAssistantTarget = ref<Id>()
+const assistantOpen = computed(() => workspaceState.value.assistant.open && !isLocked.value)
+const assistantFloating = computed(
+  () => workspaceState.value.assistant.side === 'dialog' || !!sessions.active?.fileManager,
+)
+function openWorkspaceAssistant(text = '', target?: Id) {
+  if (isLocked.value) return
+  if (text.trim()) {
+    workspaceAssistantDraft.value = text.slice(-65536)
+    workspaceAssistantTarget.value = target
+    workspaceAssistantVersion.value++
+  }
+  if (!workspaceState.value.assistant.open)
+    workspace.change({ op: 'dock', panel: 'assistant', open: true })
+  focusDock('assistant')
+  void nextTick(() =>
+    document
+      .querySelector<HTMLElement>('[data-docked-panel="assistant"] [data-ai-question]')
+      ?.focus(),
+  )
+}
+function closeWorkspaceAssistant() {
+  workspaceAssistantDraft.value = ''
+  workspaceAssistantTarget.value = undefined
+  workspace.change({ op: 'dock', panel: 'assistant', open: false })
+}
+function toggleWorkspaceAssistant() {
+  if (assistantOpen.value && (assistantFloating.value || dockProperties('assistant').visible))
+    closeWorkspaceAssistant()
+  else openWorkspaceAssistant()
+}
+function dockAssistant(text: string) {
+  closeCenter()
+  openWorkspaceAssistant(text)
+}
 function openAssistant(text: string) {
   if (!text.trim() || isLocked.value) return
   centerBatch.value = undefined
@@ -312,6 +351,22 @@ function attachMultiplexer(connection: string, command: string) {
     return
   }
   closeCenter()
+  fillCommand(command)
+}
+function attachAssistant(connection: string, command: string) {
+  const tab = sessions.active
+  if (
+    !tab ||
+    tab.connectionId !== connection ||
+    tab.phase !== 'online' ||
+    tab.target.type !== 'ssh' ||
+    isReadOnly(tab.target) ||
+    tab.masked ||
+    isLocked.value
+  ) {
+    toast('连接已变化，请重新关联终端')
+    return
+  }
   fillCommand(command)
 }
 function openMonitoring() {
@@ -1150,7 +1205,7 @@ function queueFor(t: Tab) {
   return filesByConnection.get(t.connectionId)?.q
 }
 const filePanels = ref(new Set<string>())
-const dockPriority = ref<PanelName[]>(['history', 'snippets', 'files'])
+const dockPriority = ref<PanelName[]>(['assistant', 'history', 'snippets', 'files'])
 const draftSizes = ref<Partial<Record<'sidebar' | PanelName, { width?: number; height?: number }>>>(
   {},
 )
@@ -1215,6 +1270,7 @@ const activeDocks = computed<PanelName[]>(() => {
   if (historyDocked.value) names.push('history')
   if (snippetsDocked.value) names.push('snippets')
   if (activeFile.value && !sessions.active?.fileManager) names.push('files')
+  if (assistantOpen.value && !assistantFloating.value) names.push('assistant')
   return names
 })
 const displayLayout = computed(() => {
@@ -1224,6 +1280,7 @@ const displayLayout = computed(() => {
     history: { ...configured.history, ...draftSizes.value.history },
     snippets: { ...configured.snippets, ...draftSizes.value.snippets },
     files: { ...configured.files, ...draftSizes.value.files },
+    assistant: { ...configured.assistant, ...draftSizes.value.assistant },
   }
   return dockLayout(
     state,
@@ -1304,7 +1361,9 @@ function closeSnippets() {
   if (snippetsDocked.value) workspace.change({ op: 'dock', panel: 'snippets', open: false })
 }
 function changeDockSide(panel: PanelName, side: DockSide) {
-  if (panel === 'files') {
+  if (panel === 'assistant') {
+    workspace.change({ op: 'dock', panel, side })
+  } else if (panel === 'files') {
     if (side !== 'dialog') workspace.change({ op: 'dock', panel, side })
   } else {
     const modal = panel === 'history' ? historyOpen : snippetsDialog
@@ -2028,6 +2087,7 @@ function shortcut(e: KeyboardEvent) {
   if (action === 'picker') picking.value = true
   else if (action === 'settings' && ready.value && settingsReady.value) showPreferences.value = true
   else if (action === 'ops') center.value = true
+  else if (action === 'assistant') toggleWorkspaceAssistant()
   else if (!sessions.active || sessions.active.fileManager) return
   else if (action === 'history') openHistory()
   else if (action === 'compose') {
@@ -2094,6 +2154,8 @@ function refreshOnFocus() {
 window.addEventListener('focus', refreshOnFocus)
 watch(isLocked, (locked) => {
   if (locked) {
+    workspaceAssistantDraft.value = ''
+    workspaceAssistantTarget.value = undefined
     monitor.resetOnLock()
     paste.value = undefined
     draftPrompt.value = undefined
@@ -2636,6 +2698,16 @@ void Promise.all([
         </button>
         <button
           class="icon"
+          :class="{ on: assistantOpen }"
+          :aria-label="uiText('AI 助手')"
+          :aria-pressed="assistantOpen"
+          :title="uiText('AI 助手') + ' · ' + hint('assistant')"
+          @click="toggleWorkspaceAssistant"
+        >
+          <Sparkles />
+        </button>
+        <button
+          class="icon"
           :title="uiText('稳定性诊断')"
           :aria-label="uiText('稳定性诊断')"
           @click="healthOpen = true"
@@ -3110,6 +3182,9 @@ void Promise.all([
             @scroll-ratio="syncScroll"
             @matches="findStatus = $event"
             @fill="fillCommand"
+            @analyze="
+              openWorkspaceAssistant($event, { tabId: tab.tabId, connectionId: tab.connectionId })
+            "
             @locate="locateLink(tab, $event)"
           />
           <div
@@ -3292,6 +3367,27 @@ void Promise.all([
             @close="closeSnippets"
             @insert="fillCommand"
             @preview="previewSnippet"
+          />
+        </DockFrame>
+        <DockFrame
+          v-if="assistantOpen"
+          v-bind="dockProperties('assistant')"
+          :floating="assistantFloating"
+          :visible="assistantFloating || dockProperties('assistant').visible"
+          :members="assistantFloating ? ['assistant'] : dockProperties('assistant').members"
+          @select="focusDock"
+          @dock="changeDockSide"
+          @preview="previewSize"
+          @commit="commitSize"
+          @cancel="cancelSize"
+        >
+          <Assistant
+            docked
+            :draft="workspaceAssistantDraft"
+            :draft-version="workspaceAssistantVersion"
+            :draft-id="workspaceAssistantTarget"
+            @attach="attachAssistant"
+            @close="closeWorkspaceAssistant"
           />
         </DockFrame>
         <template v-for="t in sessions.tabs" :key="t.connectionId">
@@ -3645,6 +3741,7 @@ void Promise.all([
       @close="closeCenter"
       @maintenance="requestMaintenance"
       @attach="attachMultiplexer"
+      @dock-assistant="dockAssistant"
     />
     <RemoteEditor
       v-if="documentOpen"

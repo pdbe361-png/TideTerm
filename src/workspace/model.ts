@@ -1,7 +1,7 @@
 import { defaultFileView, readFileView, type FileColumnKey, type FileView } from '../files/listing'
 
 export type DockSide = 'dialog' | 'left' | 'right' | 'bottom'
-export type PanelName = 'history' | 'snippets' | 'files'
+export type PanelName = 'history' | 'snippets' | 'files' | 'assistant'
 export type QuickSection = 'pinned' | 'recent'
 export type DockState = { side: DockSide; width: number; height: number; open: boolean }
 export type WorkspaceState = {
@@ -11,6 +11,7 @@ export type WorkspaceState = {
   history: DockState
   snippets: DockState
   files: DockState
+  assistant: DockState
   filesDual: boolean
   filesExpanded: boolean
   filesLocalDirectory: string
@@ -39,6 +40,7 @@ export const defaultWorkspace = (): WorkspaceState => ({
   history: { side: 'dialog', width: 405, height: 280, open: false },
   snippets: { side: 'dialog', width: 350, height: 245, open: false },
   files: { side: 'right', width: 330, height: 270, open: false },
+  assistant: { side: 'right', width: 430, height: 360, open: false },
   filesDual: false,
   filesExpanded: false,
   filesLocalDirectory: '',
@@ -83,14 +85,15 @@ export function readWorkspace(raw: unknown): WorkspaceState {
       ...new Set(v.closedQuick.filter((s): s is QuickSection => s === 'pinned' || s === 'recent')),
     ]
   next.sidebarWidth = integer(v.sidebarWidth, 180, 480, next.sidebarWidth)
-  for (const panel of ['history', 'snippets', 'files'] as const) {
+  for (const panel of ['history', 'snippets', 'files', 'assistant'] as const) {
     const item = object(v[panel]),
       state = next[panel]
     if (sides.includes(item.side as DockSide) && !(panel === 'files' && item.side === 'dialog'))
       state.side = item.side as DockSide
     state.width = integer(item.width, 220, 960, state.width)
     state.height = integer(item.height, 110, 560, state.height)
-    state.open = panel !== 'files' && state.side !== 'dialog' && item.open === true
+    state.open =
+      panel !== 'files' && (panel === 'assistant' || state.side !== 'dialog') && item.open === true
   }
   return next
 }
@@ -132,6 +135,7 @@ export function changeWorkspace(current: WorkspaceState, change: WorkspaceChange
     next.history = defaults.history
     next.snippets = defaults.snippets
     next.files = defaults.files
+    next.assistant = defaults.assistant
     next.filesDual = defaults.filesDual
     next.filesExpanded = defaults.filesExpanded
     next.filesRemoteView = readFileView({

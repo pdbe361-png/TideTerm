@@ -12,6 +12,7 @@ const props = defineProps<{
   members: PanelName[]
   visible: boolean
   full?: boolean
+  floating?: boolean
   value: number
   limit: number
   zoom: number
@@ -29,7 +30,7 @@ const axis = () => (props.zone === 'bottom' ? 'height' : 'width')
   <aside
     v-show="visible"
     class="workspace-dock"
-    :class="{ 'full-file': full }"
+    :class="{ 'full-file': full, 'floating-dock': floating }"
     :data-docked-panel="panel"
     :data-dock-zone="zone"
     :style="{ gridArea: zone }"
@@ -48,7 +49,10 @@ const axis = () => (props.zone === 'bottom' ? 'height' : 'width')
           {{ uiMessage(panelLabels[member]) }}
         </button>
       </div>
-      <small v-if="side !== zone" :title="uiText('窄窗口临时停靠底部，窗口加宽后恢复')">
+      <small
+        v-if="!floating && side !== zone"
+        :title="uiText('窄窗口临时停靠底部，窗口加宽后恢复')"
+      >
         {{ uiText('窄窗') }}
       </small>
       <DockSelect :panel="panel" :side="side" @change="emit('dock', panel, $event)" />
@@ -126,5 +130,15 @@ const axis = () => (props.zone === 'bottom' ? 'height' : 'width')
   z-index: 7;
   display: flex;
   border: 0;
+}
+.workspace-dock.floating-dock {
+  position: absolute;
+  z-index: 8;
+  top: 8px;
+  right: 8px;
+  bottom: 8px;
+  width: min(530px, calc(100% - 16px));
+  border-radius: 10px;
+  box-shadow: 0 12px 40px #0005;
 }
 </style>

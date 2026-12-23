@@ -121,6 +121,7 @@ pub struct WorkspaceState {
     history: DockState,
     snippets: DockState,
     files: DockState,
+    assistant: DockState,
     files_dual: bool,
     files_expanded: bool,
     files_local_directory: String,
@@ -138,6 +139,7 @@ impl Default for WorkspaceState {
             history: DockState::new(DockSide::Dialog, 405, 280),
             snippets: DockState::new(DockSide::Dialog, 350, 245),
             files: DockState::new(DockSide::Right, 330, 270),
+            assistant: DockState::new(DockSide::Right, 430, 360),
             files_dual: false,
             files_expanded: false,
             files_local_directory: String::new(),
@@ -160,6 +162,7 @@ pub enum DockPanel {
     History,
     Snippets,
     Files,
+    Assistant,
 }
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
@@ -236,7 +239,7 @@ impl WorkspaceState {
                 .closed_quick
                 .iter()
                 .all(|p| matches!(p.as_str(), "pinned" | "recent"))
-            && [self.history, self.snippets, self.files]
+            && [self.history, self.snippets, self.files, self.assistant]
                 .iter()
                 .all(|p| (220..=960).contains(&p.width) && (110..=560).contains(&p.height))
             && self.files.side != DockSide::Dialog
@@ -286,6 +289,7 @@ impl WorkspaceState {
                 open,
             } => {
                 let files = matches!(panel, DockPanel::Files);
+                let assistant = matches!(panel, DockPanel::Assistant);
                 if width.is_some_and(|n| !(220..=960).contains(&n))
                     || height.is_some_and(|n| !(110..=560).contains(&n))
                     || (files && (side == Some(DockSide::Dialog) || open == Some(true)))
@@ -296,6 +300,7 @@ impl WorkspaceState {
                     DockPanel::History => &mut self.history,
                     DockPanel::Snippets => &mut self.snippets,
                     DockPanel::Files => &mut self.files,
+                    DockPanel::Assistant => &mut self.assistant,
                 };
                 if let Some(side) = side {
                     place.side = side;
@@ -309,7 +314,7 @@ impl WorkspaceState {
                 if let Some(open) = open {
                     place.open = open;
                 }
-                if files || place.side == DockSide::Dialog {
+                if files || !assistant && place.side == DockSide::Dialog {
                     place.open = false;
                 }
             }
@@ -383,6 +388,7 @@ impl WorkspaceState {
                 self.history = defaults.history;
                 self.snippets = defaults.snippets;
                 self.files = defaults.files;
+                self.assistant = defaults.assistant;
                 self.files_dual = defaults.files_dual;
                 self.files_expanded = defaults.files_expanded;
                 self.files_remote_view.widths.clear();
@@ -740,5 +746,33 @@ mod tests {
         assert_eq!(state.sidebar_width, 235);
         assert_eq!(state.closed_groups, vec!["云"]);
         assert!(!state.history.open && state.history.side == DockSide::Dialog);
+    }
+
+    #[tokio::test]
+    async fn t282_ai_dock_preferences_survive_reopen() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Storage::new(folder.path()).await.unwrap();
+        let legacy: WorkspaceState = serde_json::from_str("{}").unwrap();
+        assert!(!legacy.assistant.open && legacy.assistant.side == DockSide::Right);
+        let state = update(
+            &store.db,
+            WorkspaceChange::Dock {
+                panel: DockPanel::Assistant,
+                side: Some(DockSide::Dialog),
+                width: Some(510),
+                height: Some(350),
+                open: Some(true),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(state.assistant.open && state.valid_backup());
+        store.db.close().await;
+        let reopened = Storage::new(folder.path()).await.unwrap();
+        let state = read(&reopened.db).await.unwrap();
+        assert!(state.assistant.open && state.assistant.side == DockSide::Dialog);
+        assert_eq!(state.assistant.width, 510);
+        let reset = update(&reopened.db, WorkspaceChange::ResetLayout).await.unwrap();
+        assert!(!reset.assistant.open && reset.assistant.side == DockSide::Right);
     }
 }

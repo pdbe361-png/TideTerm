@@ -63,6 +63,12 @@ describe('terminal preferences', () => {
     expect(readKeys({ ...defaultsForKeys, copy: 'KeyP' })).toEqual(defaultsForKeys)
     expect(readKeys({ ...defaultsForKeys, ops: 'Tab' })).toEqual(defaultsForKeys)
   })
+
+  it('T282 preserves a legacy user shortcut if its binding is also the new AI default', () => {
+    const { assistant, ...legacy } = { ...defaultsForKeys, ops: 'KeyI' }
+    expect(readKeys(legacy)).toMatchObject({ ops: 'KeyI', assistant: '' })
+    expect(readKeys({ ...legacy, ops: 'KeyO' }).assistant).toBe(assistant)
+  })
   it('leaves shell characters, composition and AltGr alone', () => {
     const key = {
       code: 'KeyD',

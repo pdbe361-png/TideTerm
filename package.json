@@ -1,7 +1,7 @@
 {
   "name": "tideterm",
   "private": true,
-  "version": "1.5.0",
+  "version": "1.5.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -58,7 +58,8 @@
     "format": "prettier --write src tests/*.mjs tests/*.ts vite.config.ts",
     "desktop": "tauri dev",
     "package": "tauri build",
-    "test:phase150": "node tests/t276-live-logs.mjs && node tests/t277-ai-chat.mjs && node tests/t279-migration.mjs && node tests/t276-editor-versions.mjs && node tests/t278-extensions.mjs && node tests/t32.mjs && node tests/t33.mjs && node tests/t217-external-auto.mjs && node tests/t251-log-filters.mjs && node tests/t175-dpi-layout.mjs && node tests/t179-window-placement.mjs"
+    "test:phase150": "node tests/t276-live-logs.mjs && node tests/t277-ai-chat.mjs && node tests/t279-migration.mjs && node tests/t276-editor-versions.mjs && node tests/t278-extensions.mjs && node tests/t32.mjs && node tests/t33.mjs && node tests/t217-external-auto.mjs && node tests/t251-log-filters.mjs && node tests/t175-dpi-layout.mjs && node tests/t179-window-placement.mjs",
+    "test:phase151": "node tests/t282-ai-workspace.mjs && node tests/t283-ai-models.mjs && node tests/t284-ai-history.mjs && node tests/t285-ai-markdown.mjs && node tests/t277-ai-chat.mjs && node tests/t276-live-logs.mjs && node tests/t279-migration.mjs && node tests/t157.mjs && node tests/t175-dpi-layout.mjs && node tests/t178-language.mjs && node tests/t199-locked-close.mjs && node tests/upgrade.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.8.0",
@@ -66,7 +67,9 @@
     "@xterm/addon-search": "^0.16.0",
     "@xterm/addon-webgl": "^0.19.0",
     "@xterm/xterm": "^6.0.0",
+    "highlight.js": "11.13.0",
     "lucide-vue-next": "^0.544.0",
+    "markdown-it": "15.2.1",
     "naive-ui": "^2.42.0",
     "pinia": "^3.0.3",
     "vue": "^3.5.18"

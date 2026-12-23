@@ -1,9 +1,17 @@
 <script setup lang="ts">
 import { uiText } from '../i18n'
 import { onMounted, ref } from 'vue'
-import { Copy, ClipboardPaste, TextSelect, Eraser, Search } from 'lucide-vue-next'
+import { Copy, ClipboardPaste, TextSelect, Eraser, Search, Sparkles } from 'lucide-vue-next'
 const props = defineProps<{ x: number; y: number; selected: boolean; online: boolean }>()
-const emit = defineEmits<{ close: []; copy: []; paste: []; select: []; clear: []; search: [] }>()
+const emit = defineEmits<{
+  close: []
+  copy: []
+  paste: []
+  select: []
+  clear: []
+  search: []
+  analyze: []
+}>()
 const box = ref<HTMLDialogElement>()
 onMounted(() => {
   const d = box.value!
@@ -36,6 +44,10 @@ onMounted(() => {
       <Search />
       {{ uiText('查找内容') }}
     </button>
+    <button :disabled="!selected" @click="emit('analyze')">
+      <Sparkles />
+      {{ uiText('AI 分析选区') }}
+    </button>
     <hr />
     <button @click="emit('clear')">
       <Eraser />
@@ -48,7 +60,7 @@ dialog {
   position: fixed;
   margin: 0;
   padding: 5px;
-  width: 170px;
+  width: 185px;
   background: light-dark(#e9f0f6, #18212e);
   color: light-dark(#225b83, #dce6f5);
   border-radius: 10px;

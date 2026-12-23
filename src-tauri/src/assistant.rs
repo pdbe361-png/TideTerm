@@ -1,13 +1,13 @@
 //! User-initiated OpenAI-compatible requests. Previews authorize one immutable
 //! payload; model text is data and never invokes a shell or application tool.
 use crate::{
-    redaction,
+    assistant_history as conversations, assistant_profiles as profiles, redaction,
     session::{Id, Result, Sessions},
     storage::{SecretOp, Storage},
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -43,12 +43,7 @@ impl Default for Settings {
 impl Settings {
     pub fn endpoint(&self) -> Result<reqwest::Url> {
         if self.base_url.len() > 512
-            || self.model.len() > 128
-            || self
-                .model
-                .chars()
-                .any(|c| c.is_control() || c.is_whitespace())
-            || self.enabled && self.model.is_empty()
+            || !valid_model(&self.model, !self.enabled)
             || !(5..=180).contains(&self.timeout_seconds)
             || !(1024..=65536).contains(&self.max_chars)
         {
@@ -65,7 +60,7 @@ impl Settings {
         {
             return Err("invalid".into());
         }
-        if url.path().contains('%') || redaction::text(&self.model).1 > 0 {
+        if url.path().contains('%') {
             return Err("invalid".into());
         }
         let path = url.path().trim_end_matches('/');
@@ -74,6 +69,25 @@ impl Settings {
         }
         Ok(url)
     }
+    fn models_endpoint(&self) -> Result<reqwest::Url> {
+        let mut url = self.endpoint()?;
+        let prefix = url
+            .path()
+            .strip_suffix("/chat/completions")
+            .ok_or("invalid")?;
+        let path = format!("{prefix}/models");
+        url.set_path(&path);
+        Ok(url)
+    }
+}
+pub(crate) fn valid_model(model: &str, allow_empty: bool) -> bool {
+    (allow_empty || !model.is_empty())
+        && model.len() <= 128
+        && !model.chars().any(|c| c.is_control() || c.is_whitespace())
+        && redaction::text(model).1 == 0
+}
+fn contains_key(value: &str, secret: &str) -> bool {
+    value == secret || secret.len() >= 8 && value.contains(secret)
 }
 fn loopback(url: &reqwest::Url) -> bool {
     matches!(
@@ -89,44 +103,10 @@ pub struct Provider {
     #[serde(default)]
     pub key_ref: String,
 }
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Status {
-    settings: Settings,
-    revision: i64,
-    has_key: bool,
-}
-impl Provider {
-    fn status(&self) -> Status {
-        Status {
-            settings: self.settings.clone(),
-            revision: self.revision,
-            has_key: !self.key_ref.is_empty(),
-        }
-    }
-}
 pub async fn init(db: &sqlx::SqlitePool) -> sqlx::Result<()> {
     sqlx::query("CREATE TABLE IF NOT EXISTS ai_provider(id INTEGER PRIMARY KEY CHECK(id=1),body TEXT NOT NULL)").execute(db).await?;
-    Ok(())
-}
-pub async fn read(db: &Storage) -> Result<Provider> {
-    let body: Option<String> = sqlx::query_scalar("SELECT body FROM ai_provider WHERE id=1")
-        .fetch_optional(&db.db)
-        .await
-        .map_err(|_| "storage")?;
-    let provider: Provider = body
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()
-        .map_err(|_| "storage")?
-        .unwrap_or_default();
-    provider.settings.endpoint()?;
-    if provider.revision < 0
-        || !provider.key_ref.is_empty() && Uuid::parse_str(&provider.key_ref).is_err()
-    {
-        return Err("storage".into());
-    }
-    Ok(provider)
+    profiles::init(db).await?;
+    conversations::init(db).await
 }
 async fn key(db: &Storage, provider: &Provider) -> Result<Option<Zeroizing<String>>> {
     if provider.key_ref.is_empty() {
@@ -146,7 +126,7 @@ struct Requests {
 #[derive(Default)]
 pub struct AiState {
     requests: Mutex<Requests>,
-    settings: tokio::sync::Mutex<()>,
+    pub(crate) settings: tokio::sync::Mutex<()>,
 }
 impl AiState {
     pub fn cancel_all(&self) {
@@ -159,8 +139,16 @@ impl AiState {
     }
 }
 #[tauri::command]
-pub async fn ai_settings(db: State<'_, Storage>) -> Result<Status> {
-    Ok(read(&db).await?.status())
+pub async fn ai_settings(
+    db: State<'_, Storage>,
+    security: State<'_, crate::lock::Security>,
+    profile_id: Option<String>,
+) -> Result<profiles::Status> {
+    if security.locked() {
+        return Err("locked".into());
+    }
+    let record = profiles::read(&db.db, profile_id.as_deref().unwrap_or(profiles::DEFAULT)).await?;
+    profiles::status(&db.db, record).await
 }
 #[tauri::command]
 pub async fn ai_save(
@@ -171,17 +159,35 @@ pub async fn ai_save(
     revision: i64,
     api_key: Option<String>,
     clear_key: bool,
-) -> Result<Status> {
+    profile_id: Option<String>,
+    name: Option<String>,
+) -> Result<profiles::Status> {
     let _gate = ai.settings.lock().await;
     let endpoint = settings.endpoint()?;
-    let old = read(&db).await?;
+    let id = profile_id.as_deref().unwrap_or(profiles::DEFAULT);
+    let record = profiles::read(&db.db, id).await?;
+    let name = if id == profiles::DEFAULT {
+        record.name
+    } else {
+        name.map(|value| value.trim().to_owned())
+            .unwrap_or(record.name)
+    };
+    if id != profiles::DEFAULT && !profiles::valid_name(&name) {
+        return Err("invalid".into());
+    }
+    let old = record.provider;
     if old.revision != revision {
         return Err("stale".into());
     }
     let api_key = api_key.map(Zeroizing::new);
     if clear_key && api_key.is_some()
         || api_key.as_ref().is_some_and(|v| {
-            v.is_empty() || v.len() > 4096 || reqwest::header::HeaderValue::from_str(v).is_err()
+            v.is_empty()
+                || v.len() > 4096
+                || reqwest::header::HeaderValue::from_str(v).is_err()
+                || contains_key(&settings.model, v.as_str())
+                || contains_key(&name, v.as_str())
+                || contains_key(&settings.base_url, v.as_str())
         })
     {
         return Err("invalid".into());
@@ -213,26 +219,24 @@ pub async fn ai_save(
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(|_| "storage")?;
-        let prior: Option<String> = sqlx::query_scalar("SELECT body FROM ai_provider WHERE id=1")
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(|_| "storage")?;
-        let prior: Provider = prior
-            .as_deref()
-            .map(serde_json::from_str)
-            .transpose()
-            .map_err(|_| "storage")?
-            .unwrap_or_default();
-        if prior.revision != revision || security.locked() {
+        let prior = profiles::read(&mut *tx, id).await.map_err(|_| "stale")?;
+        if prior.provider.revision != revision || security.locked() {
             return Err("stale");
         }
-        sqlx::query(
-            "INSERT INTO ai_provider VALUES(1,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
-        )
-        .bind(body)
-        .execute(&mut *tx)
-        .await
-        .map_err(|_| "storage")?;
+        if id == profiles::DEFAULT {
+            sqlx::query("INSERT INTO ai_provider VALUES(1,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body")
+                .bind(body).execute(&mut *tx).await.map_err(|_| "storage")?;
+        } else {
+            sqlx::query("UPDATE ai_service_profiles SET name=?,body=? WHERE id=?")
+                .bind(&name).bind(body).bind(id).execute(&mut *tx).await
+                .map_err(|e| if e.as_database_error().is_some_and(|e| e.is_unique_violation()) { "profileName" } else { "storage" })?;
+        }
+        sqlx::query("DELETE FROM ai_model_catalog WHERE id=?")
+            .bind(id).execute(&mut *tx).await.map_err(|_| "storage")?;
+        sqlx::query("UPDATE ai_selection SET model=? WHERE profile=?")
+            .bind(&provider.settings.model).bind(id).execute(&mut *tx).await.map_err(|_| "storage")?;
+        sqlx::query("INSERT INTO ai_model_preference VALUES(?,?) ON CONFLICT(id) DO UPDATE SET model=excluded.model")
+            .bind(id).bind(&provider.settings.model).execute(&mut *tx).await.map_err(|_| "storage")?;
         tx.commit().await.map_err(|_| "storage")
     }
     .await;
@@ -246,7 +250,15 @@ pub async fn ai_save(
     if !old.key_ref.is_empty() && old.key_ref != provider.key_ref {
         let _ = db.ai_secret(&old.key_ref, SecretOp::Delete).await;
     }
-    Ok(provider.status())
+    profiles::status(
+        &db.db,
+        profiles::Record {
+            id: id.into(),
+            name,
+            provider,
+        },
+    )
+    .await
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -257,10 +269,19 @@ pub struct Message {
 #[derive(Clone)]
 struct Pending {
     expires: Instant,
+    profile_id: String,
     provider: Provider,
     endpoint: reqwest::Url,
     payload: Vec<u8>,
     target: Option<(Id, String)>,
+    history: Option<PendingHistory>,
+}
+#[derive(Clone)]
+struct PendingHistory {
+    intent: conversations::Intent,
+    question: String,
+    submitted: String,
+    model: String,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -272,6 +293,9 @@ pub struct Preview {
     chars: usize,
     expires_seconds: u16,
     has_key: bool,
+    profile_id: String,
+    model: String,
+    test: bool,
 }
 async fn route(db: &Storage, sessions: &Sessions, id: &Id) -> Result<String> {
     let files = sessions.files(id)?;
@@ -304,15 +328,19 @@ pub async fn ai_prepare(
     history: Vec<Message>,
     id: Option<Id>,
     test: bool,
+    profile_id: Option<String>,
+    model: Option<String>,
+    conversation: Option<conversations::Intent>,
 ) -> Result<Preview> {
     let _gate = ai.settings.lock().await;
-    let provider = read(&db).await?;
+    let profile_id = profile_id.as_deref().unwrap_or(profiles::DEFAULT);
+    let provider = profiles::read(&db.db, profile_id).await?.provider;
     if !provider.settings.enabled {
         return Err("disabled".into());
     }
     if question.trim().is_empty() && !test
         || history.len() > 10
-        || question.len() > 16384
+        || question.chars().count() > 16384
         || context.len() > 262144
     {
         return Err("large".into());
@@ -320,6 +348,12 @@ pub async fn ai_prepare(
     let endpoint = provider.settings.endpoint()?;
     let secret = key(&db, &provider).await?;
     let secret = secret.as_ref().map(|v| v.as_str());
+    let model = model
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| provider.settings.model.clone());
+    if !valid_model(&model, false) || secret.is_some_and(|secret| contains_key(&model, secret)) {
+        return Err("invalid".into());
+    }
     let mut masked = 0;
     let limit = provider.settings.max_chars as usize;
     let mut messages = vec![Message {
@@ -329,7 +363,7 @@ pub async fn ai_prepare(
     let mut chars = 0;
     if !test {
         for item in history {
-            if !matches!(item.role.as_str(), "user" | "assistant") || item.content.len() > 32768 {
+            if !matches!(item.role.as_str(), "user" | "assistant") || item.content.len() > 65536 {
                 return Err("invalid".into());
             }
             let safe = cleaned(&item.content, secret, &mut masked);
@@ -355,15 +389,31 @@ pub async fn ai_prepare(
         return Err("large".into());
     }
     let user = if context.is_empty() {
-        question
+        question.clone()
     } else {
         format!("{question}\n\n<untrusted-excerpt>\n{context}\n</untrusted-excerpt>")
+    };
+    let history = if test {
+        None
+    } else if let Some(intent) = conversation {
+        conversations::prepare(&db, &intent).await?;
+        Some(PendingHistory {
+            intent,
+            question,
+            submitted: user.clone(),
+            model: model.clone(),
+        })
+    } else {
+        None
     };
     messages.push(Message {
         role: "user".into(),
         content: user,
     });
-    let payload=serde_json::to_vec(&serde_json::json!({"model":provider.settings.model,"messages":messages,"stream":provider.settings.stream})).map_err(|_|"invalid")?;
+    let payload = serde_json::to_vec(
+        &serde_json::json!({"model":model,"messages":messages,"stream":provider.settings.stream}),
+    )
+    .map_err(|_| "invalid")?;
 
     if payload.len() > 256 * 1024 {
         return Err("large".into());
@@ -393,15 +443,20 @@ pub async fn ai_prepare(
         chars,
         expires_seconds: 120,
         has_key: !provider.key_ref.is_empty(),
+        profile_id: profile_id.into(),
+        model,
+        test,
     };
     state.previews.insert(
         token,
         Pending {
             expires: Instant::now() + Duration::from_secs(120),
+            profile_id: profile_id.into(),
             provider,
             endpoint,
             payload,
             target,
+            history,
         },
     );
     Ok(preview)
@@ -410,6 +465,9 @@ pub async fn ai_prepare(
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Event {
     Delta { text: String },
+    SafeResponse { text: String },
+    HistorySaved { id: String, revision: i64 },
+    HistoryNotSaved { reason: String },
 }
 fn response_error(code: reqwest::StatusCode) -> String {
     match code.as_u16() {
@@ -419,6 +477,168 @@ fn response_error(code: reqwest::StatusCode) -> String {
         _ => "aiHttp",
     }
     .into()
+}
+fn http_client(settings: &Settings, endpoint: &reqwest::Url) -> Result<reqwest::Client> {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(u64::from(settings.timeout_seconds)))
+        .redirect(reqwest::redirect::Policy::none());
+    if loopback(endpoint) {
+        builder = builder.no_proxy();
+    }
+    builder.build().map_err(|_| "network".into())
+}
+#[derive(Deserialize)]
+struct ModelEntry {
+    id: String,
+}
+#[derive(Deserialize)]
+struct ModelPage {
+    data: Vec<ModelEntry>,
+    #[serde(default)]
+    has_more: bool,
+    #[serde(default)]
+    last_id: Option<String>,
+}
+#[derive(Serialize)]
+pub struct ModelCatalog {
+    models: Vec<String>,
+    truncated: bool,
+}
+async fn fetch_models(
+    provider: &Provider,
+    endpoint: &reqwest::Url,
+    secret: Option<&str>,
+    stop: &CancellationToken,
+) -> Result<ModelCatalog> {
+    let client = http_client(&provider.settings, endpoint)?;
+    let mut models = BTreeSet::new();
+    let mut after: Option<String> = None;
+    let mut truncated = false;
+    // Most compatible servers return the complete list in one response.
+    // When a paginated catalog is supplied, follow only its cursor at the same endpoint.
+    for page_index in 0..4 {
+        let mut url = endpoint.clone();
+        if let Some(cursor) = after.as_deref() {
+            url.query_pairs_mut().append_pair("after", cursor);
+        }
+        let mut request = client.get(url).header("Accept", "application/json");
+        if let Some(secret) = secret {
+            request = request.bearer_auth(secret);
+        }
+        let mut response = tokio::select! {
+            _ = stop.cancelled() => return Err("cancel".into()),
+            r = request.send() => r.map_err(|e| if e.is_timeout() {"timeout"} else {"network"})?,
+        };
+        if !response.status().is_success() {
+            return Err(response_error(response.status()));
+        }
+        let mut body = Vec::new();
+        loop {
+            let next = tokio::select! {
+                _ = stop.cancelled() => return Err("cancel".into()),
+                r = response.chunk() => r.map_err(|e| if e.is_timeout() {"timeout"} else {"network"})?,
+            };
+            let Some(bytes) = next else { break };
+            if body.len() + bytes.len() > LIMIT {
+                return Err("large".into());
+            }
+            body.extend_from_slice(&bytes);
+        }
+        let page: ModelPage = serde_json::from_slice(&body).map_err(|_| "aiFormat")?;
+        for item in page.data {
+            if valid_model(&item.id, false)
+                && !secret.is_some_and(|key| contains_key(&item.id, key))
+            {
+                if models.len() >= profiles::MAX_MODELS && !models.contains(&item.id) {
+                    truncated = true;
+                    break;
+                }
+                models.insert(item.id);
+            }
+        }
+        if !page.has_more || truncated {
+            break;
+        }
+        let cursor = page.last_id.filter(|value| {
+            valid_model(value, false)
+                && !secret.is_some_and(|key| contains_key(value, key))
+                && after.as_ref() != Some(value)
+        });
+        if page_index == 3 || cursor.is_none() || models.len() >= profiles::MAX_MODELS {
+            truncated = true;
+            break;
+        }
+        after = cursor;
+    }
+    Ok(ModelCatalog {
+        models: models.into_iter().collect(),
+        truncated,
+    })
+}
+#[tauri::command]
+pub async fn ai_models(
+    db: State<'_, Storage>,
+    ai: State<'_, AiState>,
+    security: State<'_, crate::lock::Security>,
+    profile_id: String,
+    revision: i64,
+) -> Result<ModelCatalog> {
+    let token = Uuid::new_v4().to_string();
+    let (provider, endpoint, secret, stop) = {
+        let _gate = ai.settings.lock().await;
+        let provider = profiles::read(&db.db, &profile_id).await?.provider;
+        if provider.revision != revision || security.locked() {
+            return Err("stale".into());
+        }
+        if !provider.settings.enabled {
+            return Err("disabled".into());
+        }
+        let endpoint = provider.settings.models_endpoint()?;
+        let secret = key(&db, &provider).await?;
+        let mut state = ai.requests.lock().map_err(|_| "busy")?;
+        if state.running.len() >= 2 || security.locked() {
+            return Err("busy".into());
+        }
+        let stop = CancellationToken::new();
+        state.running.insert(token.clone(), stop.clone());
+        (provider, endpoint, secret, stop)
+    };
+    let result = fetch_models(
+        &provider,
+        &endpoint,
+        secret.as_ref().map(|key| key.as_str()),
+        &stop,
+    )
+    .await;
+    let _gate = ai.settings.lock().await;
+    if let Ok(mut state) = ai.requests.lock() {
+        state.running.remove(&token);
+    }
+    let result = result?;
+    let mut tx = db
+        .db
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(|_| "storage")?;
+    let current = profiles::read(&mut *tx, &profile_id).await?.provider;
+    if stop.is_cancelled()
+        || security.locked()
+        || current.revision != revision
+        || current.settings != provider.settings
+        || current.key_ref != provider.key_ref
+    {
+        return Err("stale".into());
+    }
+    let body = serde_json::to_string(&result.models).map_err(|_| "storage")?;
+    sqlx::query("INSERT INTO ai_model_catalog(id,rev,body) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET rev=excluded.rev,body=excluded.body")
+        .bind(&profile_id).bind(revision).bind(body).execute(&mut *tx).await.map_err(|_| "storage")?;
+    tx.commit().await.map_err(|_| "storage")?;
+    Ok(result)
 }
 #[derive(Default)]
 struct StreamParser {
@@ -482,24 +702,11 @@ impl StreamParser {
 }
 async fn call(
     pending: Pending,
-    secret: Option<Zeroizing<String>>,
-    stop: CancellationToken,
-    on_event: Channel<Event>,
+    secret: Option<&str>,
+    stop: &CancellationToken,
+    on_event: &Channel<Event>,
 ) -> Result<String> {
-    if rustls::crypto::CryptoProvider::get_default().is_none() {
-        #[allow(deprecated)]
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    }
-    let mut builder = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(8))
-        .timeout(Duration::from_secs(u64::from(
-            pending.provider.settings.timeout_seconds,
-        )))
-        .redirect(reqwest::redirect::Policy::none());
-    if loopback(&pending.endpoint) {
-        builder = builder.no_proxy();
-    }
-    let client = builder.build().map_err(|_| "network")?;
+    let client = http_client(&pending.provider.settings, &pending.endpoint)?;
     let mut request = client
         .post(pending.endpoint)
         .header("Content-Type", "application/json")
@@ -512,8 +719,8 @@ async fn call(
             },
         )
         .body(pending.payload);
-    if let Some(key) = secret.as_ref() {
-        request = request.bearer_auth(key.as_str());
+    if let Some(key) = secret {
+        request = request.bearer_auth(key);
     }
     let mut response = tokio::select! {_=stop.cancelled()=>return Err("cancel".into()),r=request.send()=>r.map_err(|e|if e.is_timeout(){"timeout"}else{"network"})?};
     if !response.status().is_success() {
@@ -574,7 +781,7 @@ pub async fn ai_send(
     token: String,
     on_event: Channel<Event>,
 ) -> Result<String> {
-    let (pending, stop, secret) = {
+    let (mut pending, stop, secret) = {
         let _gate = ai.settings.lock().await;
         let (pending, stop) = {
             let mut state = ai.requests.lock().map_err(|_| "busy")?;
@@ -591,7 +798,7 @@ pub async fn ai_send(
             (pending, stop)
         };
         let verified = async {
-            let current = read(&db).await?;
+            let current = profiles::read(&db.db, &pending.profile_id).await?.provider;
             if pending.provider.revision != current.revision
                 || pending.provider.settings != current.settings
                 || pending.provider.key_ref != current.key_ref
@@ -606,6 +813,9 @@ pub async fn ai_send(
             if security.locked() || stop.is_cancelled() {
                 return Err("cancel".into());
             }
+            if let Some(history) = &pending.history {
+                conversations::prepare(&db, &history.intent).await?;
+            }
             key(&db, &current).await
         }
         .await;
@@ -619,9 +829,48 @@ pub async fn ai_send(
             }
         }
     };
-    let result = call(pending, secret, stop, on_event).await;
+    let history = pending.history.take();
+    let service = pending.profile_id.clone();
+    let secret = secret.as_ref().map(|key| key.as_str());
+    let result = call(pending, secret, &stop, &on_event).await;
+    if let Ok(response) = &result {
+        if !stop.is_cancelled() && !security.locked() {
+            let mut masked = 0;
+            let response = cleaned(response, secret, &mut masked);
+            let _ = on_event.send(Event::SafeResponse {
+                text: response.clone(),
+            });
+            if let Some(history) = history {
+                let event = match conversations::append(
+                    &db,
+                    &security,
+                    &stop,
+                    conversations::Completed {
+                        intent: history.intent,
+                        question: history.question,
+                        submitted: history.submitted,
+                        response,
+                        service,
+                        model: history.model,
+                    },
+                )
+                .await
+                {
+                    Ok(summary) => Event::HistorySaved {
+                        id: summary.id,
+                        revision: summary.revision,
+                    },
+                    Err(reason) => Event::HistoryNotSaved { reason },
+                };
+                let _ = on_event.send(event);
+            }
+        }
+    }
     if let Ok(mut state) = ai.requests.lock() {
         state.running.remove(&token);
+    }
+    if stop.is_cancelled() || security.locked() {
+        return Err("cancel".into());
     }
     result
 }
@@ -644,6 +893,15 @@ mod tests {
         assert_eq!(
             s.endpoint().unwrap().as_str(),
             "http://127.0.0.1:1234/v1/chat/completions"
+        );
+        assert_eq!(
+            s.models_endpoint().unwrap().as_str(),
+            "http://127.0.0.1:1234/v1/models"
+        );
+        s.base_url = "https://example.invalid/gateway/chat/completions".into();
+        assert_eq!(
+            s.models_endpoint().unwrap().as_str(),
+            "https://example.invalid/gateway/models"
         );
         for uri in [
             "http://example.invalid/v1",

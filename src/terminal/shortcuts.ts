@@ -7,6 +7,7 @@ export const actions = {
   paste: '粘贴文本',
   settings: '终端设置',
   history: '命令历史管理',
+  assistant: 'AI 助手',
 }
 export type Action = keyof typeof actions
 export type KeyMap = Record<Action, string>
@@ -19,6 +20,7 @@ export const defaultsForKeys: KeyMap = {
   paste: 'KeyV',
   settings: 'KeyS',
   history: 'KeyH',
+  assistant: 'KeyI',
 }
 export const classicKeys: KeyMap = {
   ...defaultsForKeys,
@@ -43,6 +45,7 @@ export function readKeys(raw: unknown): KeyMap {
   if (!raw || typeof raw !== 'object') return normal
   const map = Object.fromEntries(names.map((n) => [n, (raw as KeyMap)[n]])) as KeyMap
   if (!('history' in raw)) map.history = Object.values(map).includes('KeyH') ? '' : 'KeyH'
+  if (!('assistant' in raw)) map.assistant = Object.values(map).includes('KeyI') ? '' : 'KeyI'
   const assigned = Object.values(map).filter(Boolean)
   if (Object.values(map).some((v) => !valid(v)) || new Set(assigned).size !== assigned.length)
     return normal

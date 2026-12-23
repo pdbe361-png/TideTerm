@@ -74,6 +74,7 @@ const emit = defineEmits<{
   search: []
   locate: [link: TargetLink]
   fill: [text: string]
+  analyze: [text: string]
   connectionState: [generation: string, phase: string, retry: boolean, reason: string]
   reconnect: []
   fallback: []
@@ -468,7 +469,15 @@ function closeMenu() {
   menu.value = undefined
   void nextTick(focus)
 }
-function menuAction(action: 'copy' | 'paste' | 'select' | 'clear' | 'search') {
+function menuAction(action: 'copy' | 'paste' | 'select' | 'clear' | 'search' | 'analyze') {
+  if (action === 'analyze') {
+    menu.value = undefined
+    if (props.active && !disposed && !hidden.value) {
+      const selected = term.getSelection().slice(-65536)
+      if (selected.trim()) emit('analyze', selected)
+    }
+    return
+  }
   if (action === 'search') {
     menu.value = undefined
     emit('search')
@@ -1218,6 +1227,7 @@ defineExpose({
       @select="menuAction('select')"
       @clear="menuAction('clear')"
       @search="menuAction('search')"
+      @analyze="menuAction('analyze')"
     />
     <div v-if="question && tab.target.type === 'ssh'" class="veil">
       <form

@@ -2,6 +2,8 @@
 
 mod actions;
 mod assistant;
+mod assistant_history;
+mod assistant_profiles;
 mod audit;
 mod backup;
 mod batch;
@@ -272,6 +274,18 @@ fn main() {
                 migration::migration_sync_read,
                 assistant::ai_settings,
                 assistant::ai_save,
+                assistant::ai_models,
+                assistant_profiles::ai_profiles,
+                assistant_profiles::ai_profile_create,
+                assistant_profiles::ai_profile_select,
+                assistant_profiles::ai_profile_delete,
+                assistant_history::ai_history_policy,
+                assistant_history::ai_history_recent,
+                assistant_history::ai_history_list,
+                assistant_history::ai_history_get,
+                assistant_history::ai_history_rename,
+                assistant_history::ai_history_delete,
+                assistant_history::ai_history_clear,
                 assistant::ai_prepare,
                 assistant::ai_send,
                 assistant::ai_cancel,

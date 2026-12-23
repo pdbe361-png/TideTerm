@@ -74,6 +74,7 @@ const emit = defineEmits<{
   close: []
   maintenance: [plan: MaintenanceRequest]
   attach: [connection: string, command: string]
+  dockAssistant: [text: string]
 }>()
 function attach(connection: string, command: string) {
   emit('attach', connection, command)
@@ -164,6 +165,7 @@ function choose(index: number) {
           @close="close"
           @lock="locked = $event"
           @attach="attach"
+          @dock="emit('dockAssistant', $event)"
           @analyze="analyze"
           v-on="view.component === Configuration ? { execute: requestMaintenance } : {}"
         />

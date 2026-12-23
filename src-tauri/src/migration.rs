@@ -20,6 +20,7 @@ use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
 const FORMAT: &str = "TideTerm/config-3";
+const AI_PROFILES_FORMAT: &str = "TideTerm/config-4";
 const MAX_PROFILES: usize = 10000;
 type Tx<'a> = Transaction<'a, Sqlite>;
 fn storage(_: sqlx::Error) -> String {
@@ -55,6 +56,8 @@ pub(crate) struct Extras {
     deploy: Vec<crate::deploy_catalog::Template>,
     monitor: Vec<crate::monitor_archive::Preset>,
     ai: Option<assistant::Settings>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    ai_profiles: Vec<crate::assistant_profiles::ExportedProfile>,
     presets: Vec<crate::library::Preset>,
     monitor_policy: Option<crate::monitor_archive::Policy>,
     transfer_policy: Option<crate::transfer_control::Preferences>,
@@ -313,6 +316,7 @@ async fn read_extras(tx: &mut Tx<'_>) -> Result<Extras> {
             e.ai = Some(provider.settings);
         }
     }
+    e.ai_profiles = crate::assistant_profiles::export(tx).await?;
     Ok(e)
 }
 fn tool_count(e: &Extras) -> usize {
@@ -321,6 +325,7 @@ fn tool_count(e: &Extras) -> usize {
         + e.deploy.len()
         + e.monitor.len()
         + usize::from(e.ai.is_some())
+        + e.ai_profiles.len()
         + e.presets.len()
         + usize::from(e.monitor_policy.is_some())
         + usize::from(e.transfer_policy.is_some())
@@ -390,7 +395,7 @@ async fn gather(store: &Storage, opts: &ExportOptions) -> Result<Package> {
     }
     tx.commit().await.map_err(storage)?;
     Ok(Package {
-        format: FORMAT.into(),
+        format: if extras.ai_profiles.is_empty() { FORMAT } else { AI_PROFILES_FORMAT }.into(),
         backup,
         extras,
         credentials,
@@ -399,7 +404,8 @@ async fn gather(store: &Storage, opts: &ExportOptions) -> Result<Package> {
     })
 }
 fn validate(package: &Package, encrypted: bool) -> Result {
-    if package.format != FORMAT
+    if !matches!(package.format.as_str(), FORMAT | AI_PROFILES_FORMAT)
+        || package.format == FORMAT && !package.extras.ai_profiles.is_empty()
         || !matches!(
             package.backup.format.as_str(),
             "TideTerm/config-1" | "TideTerm/config-2"
@@ -475,6 +481,18 @@ fn validate(package: &Package, encrypted: bool) -> Result {
     }
     if let Some(ai) = &package.extras.ai {
         ai.endpoint()?;
+    }
+    if package.extras.ai_profiles.len() > crate::assistant_profiles::MAX_PROFILES as usize
+        || package.extras.ai_profiles.iter().any(|profile| !profile.valid())
+    {
+        return Err("format".into());
+    }
+    let mut ai_ids = HashSet::new();
+    let mut ai_names = HashSet::new();
+    if package.extras.ai_profiles.iter().any(|profile|
+        !ai_ids.insert(&profile.id) || !ai_names.insert(profile.name.to_lowercase()))
+    {
+        return Err("format".into());
     }
     if package.extras.presets.len() > 1000
         || package.extras.presets.iter().any(|t| !t.valid())
@@ -869,6 +887,7 @@ async fn apply_extras(tx: &mut Tx<'_>, extras: Extras) -> Result<usize> {
             .map_err(storage)?
             .rows_affected() as usize;
     }
+    added += crate::assistant_profiles::import(tx, extras.ai_profiles).await?;
     Ok(added)
 }
 async fn fingerprint(tx: &mut Tx<'_>, file_hash: &str, options: &ImportOptions) -> Result<String> {
@@ -893,6 +912,7 @@ async fn fingerprint(tx: &mut Tx<'_>, file_hash: &str, options: &ImportOptions) 
         "monitor_presets",
         "tunnel_template",
         "ai_provider",
+        "ai_service_profiles",
         "session_template",
         "monitor_archive_policy",
         "transfer_preferences",
@@ -900,6 +920,7 @@ async fn fingerprint(tx: &mut Tx<'_>, file_hash: &str, options: &ImportOptions) 
         let query=match table{
             "profiles"|"organizer"|"batch_catalog"|"monitor_presets"|"tunnel_template"=>format!("SELECT quote(id)||':'||rev||':'||hex(body) FROM {table} ORDER BY id"),
             "session_template"=>"SELECT quote(id)||':'||hex(body) FROM session_template ORDER BY id".into(),
+            "ai_service_profiles" => "SELECT quote(id)||':'||quote(name)||':'||hex(body) FROM ai_service_profiles ORDER BY id".into(),
             "plugin_extensions"=>"SELECT quote(id)||':'||rev||':'||hex(body) FROM plugin_extensions ORDER BY id".into(),
             "deploy_templates"=>"SELECT quote(id)||':'||rev||':'||archived FROM deploy_templates ORDER BY id".into(),
 
