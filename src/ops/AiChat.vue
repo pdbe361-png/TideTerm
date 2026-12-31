@@ -27,7 +27,17 @@ import {
 } from './aiHistory'
 import { captureKey } from './analysis'
 import { copyText } from '../stability/clipboard'
-import { Sparkles, Square, Send, Clipboard, Settings2 } from 'lucide-vue-next'
+import {
+  Sparkles,
+  Square,
+  Send,
+  Clipboard,
+  Settings2,
+  ArrowLeft,
+  Plus,
+  History,
+  RefreshCw,
+} from 'lucide-vue-next'
 import { isLocked } from '../stability/security'
 type Settings = {
   enabled: boolean
@@ -105,6 +115,11 @@ const preview = ref<Preview>(),
   err = ref(''),
   notice = ref(''),
   configOpen = ref(false)
+const catalogDraft = ref<string[]>()
+const settingsScroll = ref<HTMLElement>()
+const settingsToggle = ref<HTMLButtonElement>()
+const confirmLeave = ref(false)
+const ready = computed(() => !!status.value?.settings.enabled && !!model.value)
 const questionBox = ref<HTMLTextAreaElement>()
 const conversationBox = ref<HTMLElement>()
 const following = ref(true)
@@ -260,7 +275,6 @@ async function load() {
     status.value = current
     model.value = result.selection.model || current.settings.model
     saved.value = settingsSignature()
-    configOpen.value = !current.settings.enabled
     key.value = ''
     clearKey.value = false
   } catch (e) {
@@ -284,7 +298,6 @@ async function selectService(profileId: string) {
     model.value = choice.model
     withHistory.value = false
     saved.value = settingsSignature()
-    configOpen.value = !current.settings.enabled
     removingService.value = addingService.value = false
   } catch (e) {
     explain(e)
@@ -366,13 +379,40 @@ async function discardSettings() {
     saved.value = settingsSignature()
     key.value = ''
     clearKey.value = false
+    catalogDraft.value = status.value.models
+    err.value = notice.value = ''
   } catch (e) {
     explain(e)
   }
 }
+// Discard the temporary catalog as soon as its address or credential changes.
+watch([() => status.value?.id, () => status.value?.settings.baseUrl, key, clearKey], () => {
+  catalogDraft.value = !dirty.value ? status.value?.models : undefined
+})
+async function toggleConfig() {
+  if (busy.value) return
+  if (configOpen.value && dirty.value) {
+    confirmLeave.value = !confirmLeave.value
+    return
+  }
+  if (preview.value) await cancel()
+  err.value = notice.value = ''
+  configOpen.value = !configOpen.value
+  await nextTick()
+  if (configOpen.value) settingsScroll.value?.focus()
+  else settingsToggle.value?.focus()
+}
+async function discardAndReturn() {
+  await discardSettings()
+  if (!dirty.value) configOpen.value = false
+}
 async function discoverModels() {
   const current = status.value
-  if (!current?.settings.enabled || dirty.value || busy.value) return
+  if (!current || busy.value || !current.settings.baseUrl.trim()) return
+  const draft =
+    dirty.value || !current.settings.enabled
+      ? { baseUrl: current.settings.baseUrl, apiKey: key.value || null, clearKey: clearKey.value }
+      : null
   await cancel()
   busy.value = true
   err.value = notice.value = ''
@@ -380,8 +420,13 @@ async function discoverModels() {
     const result = await invoke<{ models: string[]; truncated: boolean }>('ai_models', {
       profileId: current.id,
       revision: current.revision,
+      draft,
     })
-    if (disposed || status.value?.id !== current.id || isLocked.value) return
+    if (disposed || status.value?.id !== current.id || isLocked.value || !configOpen.value) return
+    notice.value = result.truncated ? '模型目录已达到显示上限' : '模型列表已刷新'
+    if (!result.models.length) notice.value = '服务未返回可选模型，请手动填写模型 ID'
+    catalogDraft.value = result.models
+    if (draft) return
     status.value.models = result.models
     if (model.value !== current.settings.model && !result.models.includes(model.value)) {
       const choice = await invoke<Selection>('ai_profile_select', {
@@ -390,7 +435,6 @@ async function discoverModels() {
       })
       model.value = choice.model
     }
-    notice.value = result.truncated ? '模型目录已达到显示上限' : '模型列表已刷新'
   } catch (e) {
     if (!disposed) explain(e)
   } finally {
@@ -483,14 +527,15 @@ async function save() {
     })
     saved.value = settingsSignature()
     model.value = status.value.settings.model
+    key.value = ''
+    clearKey.value = false
     await refreshServices()
-    notice.value = 'AI 服务设置已保存'
     configOpen.value = false
+    await nextTick()
+    notice.value = 'AI 服务设置已保存'
   } catch (e) {
     explain(e)
   } finally {
-    key.value = ''
-    clearKey.value = false
     busy.value = false
   }
 }
@@ -564,6 +609,7 @@ async function prepare(test = false) {
       if (result?.token) await invoke('ai_cancel', { token: result.token }).catch(() => {})
       return
     }
+    if (test) configOpen.value = false
     preview.value = result
     bound.value = target.value?.connectionId || ''
   } catch (e) {
@@ -690,6 +736,7 @@ function reset() {
 function applyDraft() {
   if (!props.draft?.trim() || isLocked.value) return
   if (requestBusy.value || preview.value) void cancel()
+  if (!dirty.value) configOpen.value = false
   context.value = props.draft.slice(0, status.value?.settings.maxChars ?? 16000)
   contextExpanded.value = true
   const active = s.active
@@ -704,15 +751,21 @@ function applyDraft() {
 }
 watch(() => [props.draft, props.draftVersion], applyDraft)
 watch(historyVisible, (visible) => {
-  if (visible && props.docked) configOpen.value = false
+  if (visible && !dirty.value) configOpen.value = false
 })
 watch(configOpen, (open) => {
-  if (open && props.docked) historyVisible.value = false
+  if (open) {
+    historyVisible.value = false
+    catalogDraft.value = status.value?.models
+  }
+  confirmLeave.value = addingService.value = removingService.value = false
+  if (!open) catalogDraft.value = undefined
 })
 watch(isLocked, (locked) => {
   if (locked) {
     reset()
     key.value = ''
+    configOpen.value = false
     historyVisible.value = false
   } else void loadHistoryPolicy()
 })
@@ -747,8 +800,18 @@ onBeforeUnmount(() => {
 })
 </script>
 <template>
-  <section class="ai-chat" :class="{ 'ai-docked': docked }">
-    <div v-if="status" class="ai-model-toolbar">
+  <section class="ai-chat" :class="{ 'ai-docked': docked, 'ai-configuring': configOpen }">
+    <div v-if="status" class="ai-model-toolbar" :class="{ configuring: configOpen }">
+      <button
+        v-if="configOpen"
+        type="button"
+        class="ghost ai-back"
+        :disabled="busy"
+        @click="toggleConfig"
+      >
+        <ArrowLeft :size="15" />
+        {{ uiText('返回对话') }}
+      </button>
       <label class="field">
         <span class="model-caption">{{ uiText('AI 服务配置') }}</span>
         <select
@@ -762,7 +825,7 @@ onBeforeUnmount(() => {
           </option>
         </select>
       </label>
-      <label class="field">
+      <label v-if="!configOpen" class="field">
         <span class="model-caption">{{ uiText('选择 AI 模型') }}</span>
         <select
           :value="model"
@@ -775,35 +838,30 @@ onBeforeUnmount(() => {
         </select>
       </label>
       <button
-        v-if="docked"
+        v-show="!configOpen"
+        ref="settingsToggle"
         type="button"
         class="ghost ai-settings-toggle"
+        :disabled="busy"
         data-ai-settings-toggle
-        :class="{ on: configOpen }"
         :aria-label="uiText('AI 服务设置')"
         :title="uiText('AI 服务设置')"
         :aria-expanded="configOpen"
-        @click="configOpen = !configOpen"
+        @click="toggleConfig"
       >
         <Settings2 :size="16" />
-        <span>{{ uiText('设置') }}</span>
       </button>
     </div>
-    <details
-      v-show="!docked || configOpen"
-      class="ai-card ai-settings"
-      :open="configOpen"
-      @toggle="configOpen = ($event.target as HTMLDetailsElement).open"
-    >
-      <summary>
-        {{ uiText('AI 服务设置') }}
-        <small v-if="status">
-          {{ status.settings.enabled ? uiText('已启用') : uiText('已停用') }} ·
-          {{ status.settings.model }}
-        </small>
-      </summary>
-      <template v-if="status">
-        <div class="op-row ai-wrap">
+    <section v-if="configOpen && status" class="ai-settings" :aria-label="uiText('AI 服务设置')">
+      <div class="op-row ai-config-heading">
+        <b class="grow">{{ uiText('AI 服务设置') }}</b>
+        <label class="check">
+          <input type="checkbox" v-model="status.settings.enabled" :disabled="busy" />
+          {{ uiText('启用 AI API') }}
+        </label>
+      </div>
+      <div ref="settingsScroll" class="ai-settings-scroll" tabindex="-1" @input="notice = ''">
+        <div class="op-row ai-wrap ai-service-actions">
           <button :disabled="busy || dirty" @click="toggleAddService">
             {{ uiText('新增 AI 服务') }}
           </button>
@@ -849,11 +907,7 @@ onBeforeUnmount(() => {
             :disabled="busy"
           />
         </label>
-        <label class="check">
-          <input type="checkbox" v-model="status.settings.enabled" :disabled="busy" />
-          {{ uiText('启用 AI API') }}
-        </label>
-        <div class="ai-grid">
+        <div class="ai-settings-fields">
           <label class="field">
             {{ uiText('API 基础地址') }}
             <input
@@ -862,15 +916,6 @@ onBeforeUnmount(() => {
               :aria-label="uiText('API 基础地址')"
               placeholder="https://api.openai.com/v1"
               :disabled="busy"
-            />
-          </label>
-          <label class="field">
-            {{ uiText('模型名称') }}
-            <input
-              v-model="status.settings.model"
-              :aria-label="uiText('模型名称')"
-              :disabled="busy"
-              placeholder="model-id"
             />
           </label>
           <label class="field">
@@ -884,287 +929,346 @@ onBeforeUnmount(() => {
               :disabled="busy || clearKey"
             />
           </label>
-          <label class="check">
-            <input type="checkbox" v-model="clearKey" :disabled="busy" />
+          <label v-if="status.hasKey" class="check">
+            <input type="checkbox" v-model="clearKey" :disabled="busy || !!key" />
             {{ uiText('清除已保存密钥') }}
           </label>
-          <label class="field">
-            {{ uiText('请求超时（秒）') }}
-            <input
-              type="number"
-              min="5"
-              max="180"
-              v-model.number="status.settings.timeoutSeconds"
+          <div class="ai-model-discovery">
+            <button
+              :disabled="busy || !status.settings.baseUrl.trim()"
+              @click="discoverModels"
+              :title="uiText('向当前地址查询模型列表，仅发送鉴权信息')"
+            >
+              <RefreshCw :size="13" />
+              {{ uiText(dirty || !status.settings.enabled ? '获取模型' : '刷新模型列表') }}
+            </button>
+            <select
+              v-if="catalogDraft?.length"
+              :aria-label="uiText('可用模型列表')"
               :disabled="busy"
+              :value="catalogDraft.includes(status.settings.model) ? status.settings.model : ''"
+              @change="status.settings.model = ($event.target as HTMLSelectElement).value"
+            >
+              <option value="" disabled>{{ uiText('选择 AI 模型') }}</option>
+              <option v-for="id in catalogDraft" :key="id" :value="id">
+                {{ id }}
+              </option>
+            </select>
+          </div>
+          <label class="field">
+            {{ uiText('模型名称') }}
+            <input
+              v-model="status.settings.model"
+              :aria-label="uiText('模型名称')"
+              :disabled="busy"
+              :placeholder="
+                status.settings.baseUrl.trim() === 'https://api.openai.com/v1'
+                  ? 'gpt-5.4-mini'
+                  : 'model-id'
+              "
             />
           </label>
-          <label class="field">
-            {{ uiText('上下文字符上限') }}
-            <input
-              type="number"
-              min="1024"
-              max="65536"
-              v-model.number="status.settings.maxChars"
-              :disabled="busy"
-            />
-          </label>
-        </div>
-        <div class="op-row">
+          <small class="ai-model-hint">
+            {{ uiText('支持手动填写模型 ID。更换接口地址后请重新填写密钥。') }}
+          </small>
+          <div class="ai-limit-fields">
+            <label class="field">
+              {{ uiText('请求超时（秒）') }}
+              <input
+                type="number"
+                min="5"
+                max="180"
+                v-model.number="status.settings.timeoutSeconds"
+                :disabled="busy"
+              />
+            </label>
+            <label class="field">
+              {{ uiText('上下文字符上限') }}
+              <input
+                type="number"
+                min="1024"
+                max="65536"
+                v-model.number="status.settings.maxChars"
+                :disabled="busy"
+              />
+            </label>
+          </div>
           <label class="check">
             <input type="checkbox" v-model="status.settings.stream" :disabled="busy" />
             {{ uiText('流式输出') }}
           </label>
-          <span class="grow"></span>
-          <button :disabled="busy" @click="save">{{ uiText('保存 AI 设置') }}</button>
-          <button v-if="dirty" :disabled="busy" @click="discardSettings">
-            {{ uiText('放弃修改') }}
-          </button>
-          <button :disabled="busy || dirty || !status.settings.enabled" @click="prepare(true)">
-            {{ uiText('测试连接') }}
-          </button>
-          <button :disabled="busy || dirty || !status.settings.enabled" @click="discoverModels">
-            {{ uiText('刷新模型列表') }}
-          </button>
         </div>
-        <small>
+        <small class="ai-config-note">
           {{ uiText('兼容 Chat Completions API，也支持本机回环地址。密钥保存在 Windows 凭据库。') }}
         </small>
-        <small>
-          {{ uiText('模型目录不可用时可以手动填写模型 ID。更换接口地址后请重新填写密钥。') }}
-        </small>
-      </template>
-    </details>
-    <div class="op-row">
-      <b v-if="!docked" class="grow ai-chat-heading">
-        <Sparkles :size="17" />
-        {{ uiText('AI 运维对话') }}
-      </b>
-      <small
-        v-else-if="conversationTitle"
-        class="grow conversation-title"
-        :title="conversationTitle"
-      >
-        {{ conversationTitle }}
-      </small>
-      <span v-else class="grow"></span>
-      <button :class="{ on: historyVisible }" @click="historyVisible = !historyVisible">
-        {{ uiText('对话历史') }}
-      </button>
-      <button :disabled="busy" @click="startNew">{{ uiText('新对话') }}</button>
-    </div>
-    <div class="op-row ai-wrap ai-scope-row">
-      <label class="check">
-        <input
-          type="checkbox"
-          :aria-label="uiText('保存 AI 对话历史')"
-          :checked="recordHistory"
-          :disabled="busy || !historyReady"
-          @change="changeHistoryPolicy"
-        />
-        {{ uiText(docked ? '保存历史' : '保存 AI 对话历史') }}
-      </label>
-      <select
-        :value="scopeKey(scope)"
-        :aria-label="uiText('对话归属')"
-        :disabled="busy || !!conversationId"
-        @change="selectScope(($event.target as HTMLSelectElement).value)"
-      >
-        <option v-for="option in scopes" :key="option.key" :value="option.key">
-          {{ option.label }}
-        </option>
-      </select>
-      <small
-        v-if="!docked && conversationTitle"
-        class="conversation-title"
-        :title="conversationTitle"
-      >
-        {{ conversationTitle }}
-      </small>
-    </div>
-    <AiHistoryPanel
-      v-if="historyVisible"
-      :scopes="scopes"
-      :current="conversationId"
-      :refresh="historyRefresh"
-      :busy="busy"
-      @select="restoreConversation"
-      @renamed="renamedConversation"
-      @deleted="deletedConversation"
-      @cleared="reset"
-      @close="historyVisible = false"
-    />
-    <div v-show="!docked || !preview" class="ai-transcript">
-      <div ref="conversationBox" class="ai-conversation" @scroll.passive="chatScrolled">
-        <p v-if="!history.length && !answer" class="hint">
-          {{ uiText('可以询问报错原因、日志含义或命令用法。发送前会显示完整脱敏请求。') }}
-        </p>
-        <div v-for="(msg, i) in history" :key="i" class="ai-message" :data-role="msg.role">
-          <strong>{{ msg.role === 'user' ? uiText('你') : uiText('AI 助手') }}</strong>
-          <small v-if="msg.model" class="ai-message-model">· {{ msg.model }}</small>
-          <AiMarkdown
-            v-if="msg.role === 'assistant'"
-            :text="msg.content"
-            :allow-fill="!!msg.connection && s.active?.connectionId === msg.connection && canFill"
-            @copy="copyReply"
-            @fill="fill(msg.connection, $event)"
-            @ready="chatBottom()"
-          />
-          <pre v-else>{{ msg.content }}</pre>
-          <div v-if="msg.role === 'assistant'" class="op-row ai-wrap">
-            <button @click="copyReply(msg.content)">
-              <Clipboard :size="13" />
-              {{ uiText('复制回复') }}
-            </button>
-          </div>
-        </div>
-        <div v-if="answer" class="ai-message" data-role="assistant">
-          <strong>
-            {{ uiText('AI 助手') }}
-            <small v-if="streaming">· {{ uiText('正在生成') }}</small>
-          </strong>
-          <pre>{{ answer }}</pre>
-        </div>
       </div>
-      <button
-        v-if="!following && (!docked || !preview)"
-        class="ghost ai-bottom"
-        @click="chatBottom(true)"
-      >
-        {{ uiText('回到底部') }}
-      </button>
-    </div>
-    <div v-if="testResponse" class="ai-sub-card">
-      <b>{{ uiText('AI 连接测试回复') }}</b>
-      <pre>{{ testResponse }}</pre>
-    </div>
-    <section class="ai-compose-area">
-      <div class="op-row ai-wrap ai-context-tools">
-        <button
-          :disabled="busy"
-          :aria-label="uiText('读取终端选区')"
-          :title="uiText('读取终端选区')"
-          @click="capture(true)"
-        >
-          {{ uiText(docked ? '选区' : '读取终端选区') }}
-        </button>
-        <button
-          :disabled="busy"
-          :aria-label="uiText('读取最近终端输出')"
-          :title="uiText('读取最近终端输出')"
-          @click="capture(false)"
-        >
-          {{ uiText(docked ? '最近输出' : '读取最近终端输出') }}
-        </button>
-        <button
-          :disabled="busy || !context"
-          :aria-label="uiText('移除上下文')"
-          :title="uiText('移除上下文')"
-          @click="removeContext"
-        >
-          {{ uiText(docked ? '移除' : '移除上下文') }}
-        </button>
-
-        <select
-          v-if="canBind"
-          :aria-label="uiText('关联终端')"
-          :value="target?.connectionId || ''"
-          @change="changeTarget"
-        >
-          <option value="">{{ uiText('通用问题') }}</option>
-          <option :value="s.active?.connectionId">{{ s.active?.name }}</option>
-        </select>
-        <label class="check">
-          <input
-            type="checkbox"
-            v-model="withHistory"
-            :aria-label="uiText('携带对话历史')"
-            :disabled="busy"
-          />
-          {{ uiText(docked ? '携带历史' : '携带对话历史') }}
-        </label>
+      <div v-if="confirmLeave && dirty" class="op-row ai-leave" role="alert">
+        <span>{{ uiText('设置尚未保存') }}</span>
+        <button @click="confirmLeave = false">{{ uiText('继续编辑') }}</button>
+        <button class="danger" @click="discardAndReturn">{{ uiText('放弃并返回') }}</button>
       </div>
-      <div class="ai-quick-questions" :aria-label="uiText('AI 快捷提问')">
-        <button
-          v-for="item in quickQuestions"
-          :key="item.label"
-          :disabled="busy"
-          @click="quickQuestion(item)"
-        >
-          {{ uiText(item.label) }}
+      <div v-else class="op-row ai-settings-actions">
+        <button :disabled="busy || dirty || !status.settings.enabled" @click="prepare(true)">
+          {{ uiText('测试连接') }}
         </button>
-        <button
-          v-if="docked && context"
-          :aria-label="uiText(contextExpanded ? '收起上下文' : '展开上下文')"
-          :aria-expanded="contextExpanded"
-          @click="contextExpanded = !contextExpanded"
-        >
-          {{ uiText('上下文') }} {{ context.length }}
-        </button>
-      </div>
-      <textarea
-        v-if="context && (!docked || contextExpanded)"
-        class="ai-context"
-        :rows="docked ? 2 : 4"
-        v-model="context"
-        :aria-label="uiText('AI 上下文')"
-        :disabled="busy"
-        spellcheck="false"
-      />
-      <textarea
-        ref="questionBox"
-        data-ai-question
-        v-model="question"
-        :rows="docked ? 2 : 3"
-        :aria-label="uiText('向 AI 提问')"
-        :placeholder="uiText('向 AI 提问')"
-        :disabled="busy"
-        maxlength="16384"
-        @keydown="questionKey"
-      />
-      <div class="op-row">
-        <small v-if="!docked" class="grow">{{ context.length }} {{ uiText('上下文字符') }}</small>
-        <small v-else-if="notice" class="grow" role="status">{{ uiText(notice) }}</small>
-        <span v-else class="grow"></span>
-        <button v-if="requestBusy" @click="cancel">
-          <Square :size="14" />
-          {{ uiText('取消请求') }}
+        <button v-if="dirty" :disabled="busy" @click="discardSettings">
+          {{ uiText('放弃修改') }}
         </button>
         <button
           class="primary"
-          :disabled="
-            busy || dirty || !historyReady || !question.trim() || !status?.settings.enabled
-          "
-          @click="prepare()"
-          :title="uiText('预览发送内容') + ' · Ctrl+Enter'"
+          :disabled="busy || (status.settings.enabled && !status.settings.model.trim())"
+          @click="save"
         >
-          <Send :size="14" />
-          {{ uiText('预览发送内容') }}
+          {{ uiText('保存 AI 设置') }}
         </button>
       </div>
     </section>
-    <div
-      v-if="preview"
-      class="ai-card ai-preview-card"
-      role="region"
-      :aria-label="uiText('AI 请求预览')"
-    >
-      <b>{{ uiText('AI 请求预览') }}</b>
-      <p>
-        {{ preview.endpoint }} · {{ preview.model }} · {{ preview.chars }} {{ uiText('字符') }} ·
-        {{ preview.masked }}
-        {{ uiText('处脱敏') }}
-      </p>
-      <small>{{ uiText('请检查以下将发送给所选服务的完整请求。预览有效期 120 秒。') }}</small>
-      <pre class="ai-preview">{{ JSON.stringify(JSON.parse(preview.payload), null, 2) }}</pre>
-      <div class="op-row">
-        <button @click="cancel">{{ uiText('取消') }}</button>
-        <button class="primary" @click="send" :disabled="busy">{{ uiText('确认发送') }}</button>
+    <div v-show="!configOpen" class="ai-dialogue">
+      <div class="op-row ai-session-actions">
+        <b v-if="!docked" class="grow ai-chat-heading">
+          <Sparkles :size="17" />
+          {{ uiText('AI 运维对话') }}
+        </b>
+        <small
+          v-else-if="conversationTitle"
+          class="grow conversation-title"
+          :title="conversationTitle"
+        >
+          {{ conversationTitle }}
+        </small>
+        <span v-else class="grow"></span>
+        <button :class="{ on: historyVisible }" @click="historyVisible = !historyVisible">
+          <History :size="14" />
+          {{ uiText('对话历史') }}
+        </button>
+        <button :disabled="busy" @click="startNew">
+          <Plus :size="14" />
+          {{ uiText('新对话') }}
+        </button>
+      </div>
+      <div class="op-row ai-wrap ai-scope-row">
+        <label class="check">
+          <input
+            type="checkbox"
+            :aria-label="uiText('保存 AI 对话历史')"
+            :checked="recordHistory"
+            :disabled="busy || !historyReady"
+            @change="changeHistoryPolicy"
+          />
+          {{ uiText(docked ? '保存历史' : '保存 AI 对话历史') }}
+        </label>
+        <select
+          :value="scopeKey(scope)"
+          :aria-label="uiText('对话归属')"
+          :disabled="busy || !!conversationId"
+          @change="selectScope(($event.target as HTMLSelectElement).value)"
+        >
+          <option v-for="option in scopes" :key="option.key" :value="option.key">
+            {{ option.label }}
+          </option>
+        </select>
+        <small
+          v-if="!docked && conversationTitle"
+          class="conversation-title"
+          :title="conversationTitle"
+        >
+          {{ conversationTitle }}
+        </small>
+      </div>
+      <AiHistoryPanel
+        v-if="historyVisible"
+        :scopes="scopes"
+        :current="conversationId"
+        :refresh="historyRefresh"
+        :busy="busy"
+        @select="restoreConversation"
+        @renamed="renamedConversation"
+        @deleted="deletedConversation"
+        @cleared="reset"
+        @close="historyVisible = false"
+      />
+      <div v-show="!docked || !preview" class="ai-transcript">
+        <div ref="conversationBox" class="ai-conversation" @scroll.passive="chatScrolled">
+          <div v-if="!history.length && !answer" class="ai-welcome">
+            <Sparkles :size="23" />
+            <b>{{ uiText('AI 运维对话') }}</b>
+            <p class="hint">
+              {{ uiText('可以询问报错原因、日志含义或命令用法。发送前会显示完整脱敏请求。') }}
+            </p>
+            <button v-if="status && !ready" class="primary" :disabled="busy" @click="toggleConfig">
+              {{ uiText('配置 AI 服务') }}
+            </button>
+          </div>
+          <div v-for="(msg, i) in history" :key="i" class="ai-message" :data-role="msg.role">
+            <strong>{{ msg.role === 'user' ? uiText('你') : uiText('AI 助手') }}</strong>
+            <small v-if="msg.model" class="ai-message-model">· {{ msg.model }}</small>
+            <AiMarkdown
+              v-if="msg.role === 'assistant'"
+              :text="msg.content"
+              :allow-fill="!!msg.connection && s.active?.connectionId === msg.connection && canFill"
+              @copy="copyReply"
+              @fill="fill(msg.connection, $event)"
+              @ready="chatBottom()"
+            />
+            <pre v-else>{{ msg.content }}</pre>
+            <div v-if="msg.role === 'assistant'" class="op-row ai-wrap">
+              <button @click="copyReply(msg.content)">
+                <Clipboard :size="13" />
+                {{ uiText('复制回复') }}
+              </button>
+            </div>
+          </div>
+          <div v-if="answer" class="ai-message" data-role="assistant">
+            <strong>
+              {{ uiText('AI 助手') }}
+              <small v-if="streaming">· {{ uiText('正在生成') }}</small>
+            </strong>
+            <pre>{{ answer }}</pre>
+          </div>
+        </div>
+        <button
+          v-if="!following && (!docked || !preview)"
+          class="ghost ai-bottom"
+          @click="chatBottom(true)"
+        >
+          {{ uiText('回到底部') }}
+        </button>
+      </div>
+      <div v-if="testResponse && !preview" class="ai-sub-card">
+        <b>{{ uiText('AI 连接测试回复') }}</b>
+        <pre>{{ testResponse }}</pre>
+      </div>
+      <section v-show="!docked || !preview" class="ai-compose-area">
+        <div class="op-row ai-wrap ai-context-tools">
+          <button
+            :disabled="busy"
+            :aria-label="uiText('读取终端选区')"
+            :title="uiText('读取终端选区')"
+            @click="capture(true)"
+          >
+            {{ uiText(docked ? '选区' : '读取终端选区') }}
+          </button>
+          <button
+            :disabled="busy"
+            :aria-label="uiText('读取最近终端输出')"
+            :title="uiText('读取最近终端输出')"
+            @click="capture(false)"
+          >
+            {{ uiText(docked ? '最近输出' : '读取最近终端输出') }}
+          </button>
+          <button
+            :disabled="busy || !context"
+            :aria-label="uiText('移除上下文')"
+            :title="uiText('移除上下文')"
+            @click="removeContext"
+          >
+            {{ uiText(docked ? '移除' : '移除上下文') }}
+          </button>
+
+          <select
+            v-if="canBind"
+            :aria-label="uiText('关联终端')"
+            :value="target?.connectionId || ''"
+            @change="changeTarget"
+          >
+            <option value="">{{ uiText('通用问题') }}</option>
+            <option :value="s.active?.connectionId">{{ s.active?.name }}</option>
+          </select>
+          <label class="check">
+            <input
+              type="checkbox"
+              v-model="withHistory"
+              :aria-label="uiText('携带对话历史')"
+              :disabled="busy"
+            />
+            {{ uiText(docked ? '携带历史' : '携带对话历史') }}
+          </label>
+        </div>
+        <div class="ai-quick-questions" :aria-label="uiText('AI 快捷提问')">
+          <button
+            v-for="item in quickQuestions"
+            :key="item.label"
+            :disabled="busy"
+            @click="quickQuestion(item)"
+          >
+            {{ uiText(item.label) }}
+          </button>
+          <button
+            v-if="docked && context"
+            :aria-label="uiText(contextExpanded ? '收起上下文' : '展开上下文')"
+            :aria-expanded="contextExpanded"
+            @click="contextExpanded = !contextExpanded"
+          >
+            {{ uiText('上下文') }} {{ context.length }}
+          </button>
+        </div>
+        <textarea
+          v-if="context && (!docked || contextExpanded)"
+          class="ai-context"
+          :rows="docked ? 2 : 4"
+          v-model="context"
+          :aria-label="uiText('AI 上下文')"
+          :disabled="busy"
+          spellcheck="false"
+        />
+        <textarea
+          ref="questionBox"
+          data-ai-question
+          v-model="question"
+          :rows="docked ? 2 : 3"
+          :aria-label="uiText('向 AI 提问')"
+          :placeholder="uiText('向 AI 提问')"
+          :disabled="busy"
+          maxlength="16384"
+          @keydown="questionKey"
+        />
+        <div class="op-row">
+          <small v-if="!docked" class="grow">{{ context.length }} {{ uiText('上下文字符') }}</small>
+          <small v-else-if="notice && !configOpen" class="grow" role="status">
+            {{ uiText(notice) }}
+          </small>
+          <span v-else class="grow"></span>
+          <button v-if="requestBusy" @click="cancel">
+            <Square :size="14" />
+            {{ uiText('取消请求') }}
+          </button>
+          <button
+            class="primary"
+            :disabled="
+              busy || dirty || !historyReady || !question.trim() || !status?.settings.enabled
+            "
+            @click="prepare()"
+            :title="uiText('预览发送内容') + ' · Ctrl+Enter'"
+          >
+            <Send :size="14" />
+            {{ uiText('预览发送内容') }}
+          </button>
+        </div>
+      </section>
+      <div
+        v-if="preview"
+        class="ai-card ai-preview-card"
+        role="region"
+        :aria-label="uiText('AI 请求预览')"
+      >
+        <b>{{ uiText('AI 请求预览') }}</b>
+        <p>
+          {{ preview.endpoint }} · {{ preview.model }} · {{ preview.chars }} {{ uiText('字符') }} ·
+          {{ preview.masked }}
+          {{ uiText('处脱敏') }}
+        </p>
+        <small>{{ uiText('请检查以下将发送给所选服务的完整请求。预览有效期 120 秒。') }}</small>
+        <pre class="ai-preview">{{ JSON.stringify(JSON.parse(preview.payload), null, 2) }}</pre>
+        <div class="op-row">
+          <button @click="cancel">{{ uiText('取消') }}</button>
+          <button class="primary" @click="send" :disabled="busy">{{ uiText('确认发送') }}</button>
+        </div>
       </div>
     </div>
-    <div v-if="err || historyWarning || (!docked && notice)" class="ai-feedback">
+    <div v-if="err || historyWarning || ((!docked || configOpen) && notice)" class="ai-feedback">
       <p v-if="err" role="alert">{{ uiText(err) }}</p>
       <p v-if="historyWarning" role="alert">{{ uiText(historyWarning) }}</p>
-      <p v-if="notice && !docked" role="status">{{ uiText(notice) }}</p>
+      <p v-if="notice && (!docked || configOpen)" role="status">{{ uiText(notice) }}</p>
     </div>
   </section>
 </template>
@@ -1198,7 +1302,7 @@ onBeforeUnmount(() => {
 }
 .ai-model-toolbar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
   gap: 8px;
   align-items: end;
 }
@@ -1232,8 +1336,8 @@ onBeforeUnmount(() => {
 }
 .ai-docked {
   flex: 1 1 0;
-  gap: 5px;
-  overflow: hidden;
+  gap: 6px;
+  overflow: auto;
 }
 .ai-docked .model-caption {
   display: none;
@@ -1242,14 +1346,86 @@ onBeforeUnmount(() => {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) auto;
   gap: 5px;
 }
-.ai-settings-toggle {
-  justify-content: center;
-  white-space: nowrap;
+.ai-model-toolbar.configuring {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
 }
-@container (max-width: 340px) {
-  .ai-settings-toggle span {
-    display: none;
-  }
+.ai-model-toolbar .field {
+  min-width: 0;
+}
+.ai-settings-toggle {
+  width: 31px;
+  height: 31px;
+  align-self: end;
+  color: var(--soft);
+  border-radius: 6px;
+}
+.ai-settings-toggle:hover,
+.ai-back {
+  color: var(--mint);
+}
+.ai-dialogue {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  min-width: 0;
+  min-height: 0;
+}
+.ai-docked .ai-dialogue {
+  flex: 1 1 auto;
+}
+.ai-docked .ai-dialogue > .op-row {
+  flex: none;
+}
+.ai-docked .ai-session-actions {
+  justify-content: flex-end;
+}
+.ai-session-actions button {
+  color: var(--soft);
+}
+.ai-session-actions button:hover,
+.ai-session-actions button.on {
+  color: var(--mint);
+}
+.ai-welcome {
+  margin: auto;
+  max-width: 340px;
+  padding: 14px 6px;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 9px;
+  text-align: center;
+}
+.ai-welcome svg {
+  color: var(--mint);
+}
+.ai-welcome p {
+  color: var(--soft);
+  font-size: 12px;
+  line-height: 1.7;
+  margin: 0;
+}
+.ai-dialogue .ai-conversation:has(.ai-welcome) {
+  display: flex;
+  flex-direction: column;
+}
+.ai-docked .ai-compose-area {
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.ai-docked .ai-compose-area textarea:focus {
+  outline: 1px solid var(--mint);
+  outline-offset: -1px;
+}
+.ai-chat .check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  accent-color: var(--mint);
+}
+.ai-chat .check input {
+  flex: none;
 }
 .ai-docked .ai-model-toolbar select,
 .ai-docked .ai-scope-row select,
@@ -1288,7 +1464,7 @@ onBeforeUnmount(() => {
 }
 .ai-docked .ai-transcript {
   flex: 1 1 0;
-  min-height: 65px;
+  min-height: 90px;
 }
 .ai-docked .ai-transcript .ai-bottom {
   position: absolute;
@@ -1336,20 +1512,145 @@ onBeforeUnmount(() => {
 .ai-docked .ai-model-toolbar {
   flex: none;
 }
-.ai-docked > .op-row {
-  flex: none;
+.ai-settings {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  gap: 0;
+  container-type: inline-size;
+  overflow-wrap: anywhere;
 }
 .ai-docked .ai-settings {
-  flex: none;
-  max-height: min(210px, 31%);
-  overflow: auto;
-  padding: 6px 8px;
+  flex: 1 1 0;
 }
-.ai-docked .ai-settings > summary {
-  position: sticky;
-  top: 0;
-  background: var(--panel);
-  z-index: 1;
+.ai-settings-scroll {
+  min-width: 0;
+  min-height: 0;
+  padding: 10px 9px 14px 3px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  outline: none;
+  scrollbar-gutter: stable;
+}
+.ai-settings-scroll > * {
+  flex: none;
+}
+.ai-docked .ai-settings-scroll {
+  flex: 1 1 0;
+}
+.ai-chat .ai-config-heading {
+  justify-content: space-between;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.ai-config-heading b {
+  font-size: 14px;
+}
+.ai-chat .ai-config-heading .check {
+  color: var(--mint);
+  font-size: 12px;
+}
+.ai-settings-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.ai-settings .field {
+  color: var(--soft);
+  font-size: 12px;
+}
+.ai-settings .field input {
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 6px 9px;
+  color: light-dark(#233448, #d7dfeb);
+}
+.ai-settings .check {
+  min-width: 0;
+}
+.ai-settings small {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--soft);
+}
+.ai-settings .ai-model-hint {
+  margin-top: -6px;
+}
+.ai-model-discovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ai-model-discovery select {
+  flex: 1 1 104px;
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  padding: 5px 7px;
+}
+.ai-limit-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr));
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.ai-chat .ai-settings-actions,
+.ai-chat .ai-leave {
+  border-top: 1px solid var(--line);
+  padding: 9px 0 1px;
+  justify-content: flex-end;
+  flex: none;
+  gap: 6px;
+}
+.ai-chat .ai-settings-actions > :first-child {
+  margin-right: auto;
+}
+.ai-chat .ai-settings button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.ai-docked .ai-settings .ai-sub-card {
+  margin: 0;
+  max-height: none;
+  overflow: visible;
+}
+.ai-docked {
+  overflow-wrap: anywhere;
+}
+.ai-docked .ai-dialogue > .op-row {
+  min-width: 0;
+}
+@container (max-width: 310px) {
+  .ai-docked .ai-model-toolbar:not(.configuring) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .ai-docked .ai-model-toolbar:not(.configuring) .field:first-child {
+    grid-column: 1 / -1;
+  }
+  .ai-docked .ai-settings-actions > button {
+    flex: 1 0 auto;
+  }
+  .ai-docked .ai-context-tools select {
+    max-width: 100%;
+    flex: 1 1 90px;
+  }
+}
+@container (max-height: 310px) {
+  .ai-docked .ai-settings {
+    flex: none;
+  }
+  .ai-docked .ai-settings-scroll {
+    flex: none;
+    overflow: visible;
+  }
 }
 .ai-docked :deep(.ai-history-card) {
   flex: none;
@@ -1360,10 +1661,6 @@ onBeforeUnmount(() => {
   max-height: 105px;
   overflow: auto;
   margin: 0;
-}
-.ai-docked .ai-settings .ai-sub-card {
-  max-height: none;
-  overflow: visible;
 }
 .ai-docked .ai-preview-card {
   order: 10;
@@ -1398,9 +1695,6 @@ onBeforeUnmount(() => {
   .ai-docked .ai-transcript {
     flex: 0 0 155px;
   }
-  .ai-docked .ai-settings {
-    max-height: none;
-  }
   .ai-docked :deep(.ai-history-card) {
     max-height: 230px;
   }
@@ -1416,14 +1710,6 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   padding: 12px;
   display: block;
-}
-.ai-card summary {
-  cursor: pointer;
-  font-weight: 600;
-}
-.ai-card summary small {
-  margin-left: 8px;
-  font-weight: 400;
 }
 .ai-card .check,
 .ai-card .op-row {

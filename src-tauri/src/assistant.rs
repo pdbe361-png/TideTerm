@@ -580,6 +580,14 @@ async fn fetch_models(
         truncated,
     })
 }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelDraft {
+    base_url: String,
+    api_key: Option<String>,
+    clear_key: bool,
+}
+
 #[tauri::command]
 pub async fn ai_models(
     db: State<'_, Storage>,
@@ -587,7 +595,9 @@ pub async fn ai_models(
     security: State<'_, crate::lock::Security>,
     profile_id: String,
     revision: i64,
+    draft: Option<ModelDraft>,
 ) -> Result<ModelCatalog> {
+    let preview_only = draft.is_some();
     let token = Uuid::new_v4().to_string();
     let (provider, endpoint, secret, stop) = {
         let _gate = ai.settings.lock().await;
@@ -595,11 +605,43 @@ pub async fn ai_models(
         if provider.revision != revision || security.locked() {
             return Err("stale".into());
         }
-        if !provider.settings.enabled {
-            return Err("disabled".into());
-        }
-        let endpoint = provider.settings.models_endpoint()?;
-        let secret = key(&db, &provider).await?;
+        let (endpoint, secret) = if let Some(draft) = draft {
+            // An explicit catalog lookup may precede saving the first model.
+            // A stored credential belongs only to its original endpoint.
+            let settings = Settings {
+                base_url: draft.base_url,
+                ..Settings::default()
+            };
+            let endpoint = settings.models_endpoint()?;
+            let supplied = draft.api_key.map(Zeroizing::new);
+            if supplied.as_ref().is_some_and(|v| {
+                draft.clear_key
+                    || v.is_empty()
+                    || v.len() > 4096
+                    || reqwest::header::HeaderValue::from_str(v).is_err()
+                    || contains_key(&settings.base_url, v.as_str())
+            }) {
+                return Err("invalid".into());
+            }
+            let secret = if supplied.is_some()
+                || draft.clear_key
+                || !provider.settings.enabled
+                || settings.endpoint()? != provider.settings.endpoint()?
+            {
+                supplied
+            } else {
+                key(&db, &provider).await?
+            };
+            (endpoint, secret)
+        } else {
+            if !provider.settings.enabled {
+                return Err("disabled".into());
+            }
+            (
+                provider.settings.models_endpoint()?,
+                key(&db, &provider).await?,
+            )
+        };
         let mut state = ai.requests.lock().map_err(|_| "busy")?;
         if state.running.len() >= 2 || security.locked() {
             return Err("busy".into());
@@ -633,6 +675,9 @@ pub async fn ai_models(
         || current.key_ref != provider.key_ref
     {
         return Err("stale".into());
+    }
+    if preview_only {
+        return Ok(result);
     }
     let body = serde_json::to_string(&result.models).map_err(|_| "storage")?;
     sqlx::query("INSERT INTO ai_model_catalog(id,rev,body) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET rev=excluded.rev,body=excluded.body")

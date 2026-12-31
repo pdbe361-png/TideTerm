@@ -4,7 +4,7 @@ TideTerm 是面向 Windows 的桌面 SSH 客户端。它提供多会话终端、
 
 TideTerm is a desktop SSH client for Windows with multi-session terminals, command suggestions, file transfers, and operations tooling.
 
-当前源码版本为 **1.5.1**，提供常驻 AI 工作区、多服务与模型管理、加密对话历史、实时日志中心和跨设备配置及可选凭据迁移。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
+当前源码版本为 **1.5.2**，提供常驻 AI 工作区、多服务与模型管理、加密对话历史、实时日志中心和跨设备配置及可选凭据迁移。[下载 Windows 安装包及便携 ZIP](https://github.com/pdbe361-png/TideTerm/releases)。
 
 ## 功能
 
@@ -20,6 +20,12 @@ TideTerm is a desktop SSH client for Windows with multi-session terminals, comma
 - 主密码、Windows Hello 与离机锁定、生产命令确认、只读连接、脱敏操作审计、加密配置备份和自动快照。
 - 敏感终端内容遮罩、可选剪贴板过期清理、浅色/深色/系统主题、独立配置和便携数据目录。
 - GitHub 在线检查与下载、绑定版本的 Tauri 更新签名及历史回退、本地安装管理、Authenticode 发布文件验证和配置快照。
+
+## 1.5.2 AI 侧栏与首次配置
+
+- 打开「AI 助手」默认显示对话。已配置的服务和模型可在顶部快速切换。点击模型右侧的设置图标打开独立配置页，滚动时标题及底部操作区与输入框分开显示，保存后返回对话并保留提问草稿。
+- 首次点击「配置 AI 服务」，勾选「启用 AI API」。确认服务地址并填写密钥后，点击「获取模型」，选择服务返回的模型或手动输入模型 ID，点击「保存 AI 设置」。
+- 获取模型只查询当前服务的模型目录。查询后更换地址或密钥会清除临时列表。更换地址后请在新地址重新填写密钥。
 
 ## 1.5.1 AI 工作区与多模型对话
 

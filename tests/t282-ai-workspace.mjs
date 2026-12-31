@@ -30,6 +30,109 @@ try {
         await click(p, 'AI 助手')
         await dock(p).waitFor()
         assert.equal(await dock(p).getAttribute('data-dock-zone'), 'right')
+        const panel = dock(p)
+        const openSettings = panel.locator('[data-ai-settings-toggle]')
+        const back = panel.getByRole('button', { name: '返回对话', exact: true })
+        const ask = panel.getByLabel('向 AI 提问')
+        const draft = 'fixture unsent question'
+        await ask.fill(draft)
+        assert.equal(await panel.locator('.ai-settings').count(), 0)
+        assert.equal(await openSettings.getAttribute('aria-expanded'), 'false')
+        await panel.screenshot({ path: 'test-results/ai-chat-first.png' })
+        await openSettings.click()
+        await back.waitFor()
+        await panel.screenshot({ path: 'test-results/ai-settings-first.png' })
+        assert.equal(await ask.isVisible(), false)
+        await panel.getByLabel('模型名称').fill('draft-model')
+        await back.click()
+        await panel.getByRole('button', { name: '放弃并返回' }).click()
+        await ask.waitFor()
+        assert.equal(await ask.inputValue(), draft)
+        assert.equal(await panel.locator('.ai-settings').count(), 0)
+        await openSettings.click()
+        assert.equal(await panel.getByLabel('模型名称').inputValue(), '')
+        const inspectLayout = async (tag) => {
+          const result = await panel.locator('.ai-chat').evaluate((chat) => {
+            const scroll = chat.querySelector('.ai-settings-scroll')
+            const save = chat.querySelector('.ai-settings-actions .primary')
+            const bounds = chat.getBoundingClientRect()
+            const visible = (el) => {
+              const r = el.getBoundingClientRect()
+              const x = r.left + r.width / 2
+              const y = r.top + r.height / 2
+              return (
+                r.left >= bounds.left - 1 &&
+                r.right <= bounds.right + 1 &&
+                r.top >= bounds.top - 1 &&
+                r.bottom <= bounds.bottom + 1 &&
+                el.contains(document.elementFromPoint(x, y))
+              )
+            }
+            const sizes = [
+              chat,
+              scroll,
+              chat.querySelector('.ai-settings'),
+              chat.querySelector('.ai-model-toolbar'),
+            ].map((el) => [el.className, el.clientWidth, el.scrollWidth])
+            const before = save.getBoundingClientRect().y
+            scroll.scrollTop = scroll.scrollHeight / 3
+            const fields = [...scroll.querySelectorAll('input:not([type=checkbox])')]
+            const onScreen = fields.filter((el) => {
+              const r = el.getBoundingClientRect()
+              const s = scroll.getBoundingClientRect()
+              return r.top >= s.top && r.bottom <= s.bottom
+            })
+            return {
+              sizes,
+              heading: visible(chat.querySelector('.ai-config-heading b')),
+              footer: visible(save) && Math.abs(save.getBoundingClientRect().y - before) < 1,
+              fields: onScreen.length > 0 && onScreen.every(visible),
+              back: visible(chat.querySelector('.ai-back')),
+            }
+          })
+          assert.ok(
+            result.sizes.every(([, client, scroll]) => scroll <= client + 1),
+            JSON.stringify(result),
+          )
+          assert.ok(
+            result.heading && result.footer && result.fields && result.back,
+            JSON.stringify(result),
+          )
+          await panel.screenshot({ path: 'test-results/ai-settings-' + tag + '.png' })
+        }
+        await inspectLayout('default')
+        const resize = panel.getByRole('separator')
+        await resize.press('Home')
+        await p.waitForTimeout(200)
+        await inspectLayout('narrow')
+        await resize.press('End')
+        await p.waitForTimeout(200)
+        await inspectLayout('wide')
+        // The shortest bottom dock scrolls as a whole when the footer cannot fit.
+        const position = panel.getByLabel('AI 助手停靠位置')
+        await position.selectOption('bottom')
+        await eventually(
+          async () => (await resize.getAttribute('aria-orientation')) === 'horizontal',
+          'bottom dock',
+        )
+        await resize.press('Home')
+        await p.waitForTimeout(200)
+        const save = panel.getByRole('button', { name: '保存 AI 设置', exact: true })
+        await save.scrollIntoViewIfNeeded()
+        await save.click({ trial: true })
+        await back.click({ trial: true })
+        await resize.press('End')
+        await p.waitForTimeout(200)
+        await inspectLayout('bottom')
+        await position.selectOption('right')
+        await eventually(
+          async () => (await resize.getAttribute('aria-orientation')) === 'vertical',
+          'right dock',
+        )
+        await resize.press('Home')
+        for (let i = 0; i < 13; i++) await resize.press('ArrowLeft')
+        await p.waitForTimeout(200)
+        assert.equal(requests, 0)
         await dock(p).getByLabel('启用 AI API').check()
         await dock(p)
           .getByLabel('API 基础地址')
@@ -37,6 +140,9 @@ try {
         await dock(p).getByLabel('模型名称').fill('workspace-fixture')
         await dock(p).getByRole('button', { name: '保存 AI 设置', exact: true }).click()
         await dock(p).getByText('AI 服务设置已保存', { exact: true }).waitFor()
+        assert.equal(await ask.inputValue(), draft)
+        assert.equal(await panel.locator('.ai-settings').count(), 0)
+        await panel.screenshot({ path: 'test-results/ai-chat-default.png' })
         await dock(p).getByLabel('向 AI 提问').fill('isolated streaming example')
         await dock(p).getByRole('button', { name: '预览发送内容', exact: true }).click()
         assert.equal(requests, 0)

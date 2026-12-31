@@ -81,8 +81,7 @@ try {
       const serviceSelect = panel.getByLabel('AI 服务配置')
       const modelSelect = panel.getByLabel('选择 AI 模型')
       async function configure(url, model, key) {
-        await settings.waitFor()
-        if ((await settings.getAttribute('aria-expanded')) !== 'true') await settings.click()
+        if (!(await panel.locator('.ai-settings').isVisible())) await settings.click()
         await panel.getByLabel('启用 AI API').check()
         await panel.getByLabel('API 基础地址').fill(url)
         await panel.getByLabel('模型名称').fill(model)
@@ -102,11 +101,44 @@ try {
         await panel.getByText('AI 响应完成', { exact: true }).waitFor()
         assert.equal(requests.at(-1).body.model, expected)
       }
-      await configure(a.url, 'alpha-1', keyA)
+      // An explicit GET can populate a new provider before its first save.
+      assert.equal(await settings.getAttribute('aria-expanded'), 'false')
+      await settings.click()
+      await panel.getByLabel('API 基础地址').fill(a.url)
+      await panel.getByLabel('API 密钥').fill(keyA)
+      assert.equal(requests.length, 0)
+      await panel.getByRole('button', { name: '获取模型', exact: true }).click()
+      const catalog = panel.getByLabel('可用模型列表')
+      await catalog.waitFor()
+      assert.deepEqual(await catalog.locator('option:not([disabled])').allTextContents(), [
+        'alpha-1',
+        'alpha-2',
+        'alpha-3',
+      ])
+      assert.equal((await ipc(p, 'ai_settings')).hasKey, false)
+      assert.deepEqual((await ipc(p, 'ai_settings')).models, [])
+      assert.equal(requests.length, 2)
+      assert.ok(
+        requests.every(
+          (r) => r.method === 'GET' && !r.body && r.authorization === 'Bearer ' + keyA,
+        ),
+      )
+      requests.length = 0
+      await panel.getByLabel('API 密钥').fill('temporary-fixture')
+      await catalog.waitFor({ state: 'detached' })
+      await panel.getByLabel('API 密钥').fill(keyA)
+      await panel.getByRole('button', { name: '获取模型', exact: true }).click()
+      await catalog.selectOption('alpha-1')
+      assert.equal(await panel.getByLabel('模型名称').inputValue(), 'alpha-1')
+      requests.length = 0
+      await panel.getByLabel('启用 AI API').check()
+      await panel.getByRole('button', { name: '保存 AI 设置', exact: true }).click()
+      await panel.getByText('AI 服务设置已保存', { exact: true }).waitFor()
       assert.equal((await ipc(p, 'ai_settings')).hasKey, true)
       await settings.click()
       await panel.getByRole('button', { name: '刷新模型列表', exact: true }).click()
       await panel.getByText('模型列表已刷新', { exact: true }).waitFor()
+      await panel.getByRole('button', { name: '返回对话' }).click()
       assert.deepEqual(await modelSelect.locator('option').allTextContents(), [
         'alpha-1',
         'alpha-2',
@@ -120,6 +152,20 @@ try {
         ],
       )
       assert.ok(requests.every((r) => r.authorization === 'Bearer ' + keyA && !r.body))
+      await settings.click()
+      await panel.getByLabel('API 基础地址').fill(b.url)
+      await panel.getByRole('button', { name: '获取模型', exact: true }).click()
+      await panel.getByRole('alert').waitFor()
+      assert.equal(requests.at(-1).name, 'bravo')
+      assert.equal(
+        requests.at(-1).authorization,
+        undefined,
+        'no retained key sent to changed address',
+      )
+      assert.equal((await ipc(p, 'ai_settings')).settings.baseUrl, a.url)
+      await panel.getByRole('button', { name: '放弃修改', exact: true }).click()
+      await panel.getByRole('button', { name: '返回对话' }).click()
+      requests.pop()
       await modelSelect.selectOption('alpha-3')
       await eventually(
         async () => (await ipc(p, 'ai_profiles')).selection.model === 'alpha-3',
@@ -133,6 +179,7 @@ try {
       assert.equal(requests.length, 2)
       await ask('alpha question', 'alpha-2')
       assert.equal(requests.at(-1).authorization, 'Bearer ' + keyA)
+      await settings.click()
       await panel.getByRole('button', { name: '新增 AI 服务', exact: true }).click()
       await panel.getByLabel('新服务名称').fill('Bravo service')
       await panel.getByRole('button', { name: '确认新增服务', exact: true }).click()
@@ -150,6 +197,7 @@ try {
         aBefore,
         'redirect not followed',
       )
+      await panel.getByRole('button', { name: '返回对话' }).click()
       assert.equal(await panel.getByLabel('携带对话历史').isChecked(), false)
       await ask('bravo manual', 'bravo-manual')
       assert.equal(requests.at(-1).name, 'bravo')

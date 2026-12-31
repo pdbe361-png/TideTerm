@@ -59,6 +59,7 @@ try {
         await login(p, env, 'password', true, false, true, 'Markdown AI fixture')
         await click(p, 'AI 助手')
         const ai = p.locator('[data-docked-panel=assistant]')
+        await ai.locator('[data-ai-settings-toggle]').click()
         await ai.getByLabel('启用 AI API').check()
         await ai
           .getByLabel('API 基础地址')

@@ -66,6 +66,7 @@ try {
         await login(p, env, 'password', true, false, true, 'AI fixture')
         await center(p, 'AI 辅助')
         await click(p, 'AI 对话')
+        await p.locator('[data-ai-settings-toggle]').click()
         await p.getByLabel('启用 AI API').check()
         await p.getByLabel('API 基础地址').fill('http://127.0.0.1:' + server.address().port + '/v1')
         await p.getByLabel('模型名称').fill('fixture-model')
@@ -121,7 +122,7 @@ try {
         await click(p, '确认发送')
         await p.getByRole('alert').filter({ hasText: '鉴权失败' }).waitFor()
         fail = false
-        const settingsPanel = p.locator('.ai-card summary')
+        const settingsPanel = p.locator('[data-ai-settings-toggle]')
         await settingsPanel.click()
         await p.getByLabel('流式输出').uncheck()
         await click(p, '保存 AI 设置')

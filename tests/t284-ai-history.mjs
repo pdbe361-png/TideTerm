@@ -62,6 +62,7 @@ try {
       await output(p, '中文回显')
       await click(p, 'AI 助手')
       const ai = panel(p)
+      await ai.locator('[data-ai-settings-toggle]').click()
       await ai.getByLabel('启用 AI API').check()
       await ai.getByLabel('API 基础地址').fill('http://127.0.0.1:' + server.address().port + '/v1')
       await ai.getByLabel('模型名称').fill('history-fixture')
