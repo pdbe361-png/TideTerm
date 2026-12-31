@@ -144,10 +144,22 @@ try {
         assert.equal(await panel.locator('.ai-settings').count(), 0)
         await panel.screenshot({ path: 'test-results/ai-chat-default.png' })
         await dock(p).getByLabel('向 AI 提问').fill('isolated streaming example')
-        await dock(p).getByRole('button', { name: '预览发送内容', exact: true }).click()
         assert.equal(requests, 0)
-        await dock(p).getByRole('button', { name: '确认发送', exact: true }).click()
+        // A second keypress in the very same task must not prepare another request.
+        await panel.getByRole('button', { name: '发送', exact: true }).evaluate((button) => {
+          button.click()
+          button
+            .closest('.ai-chat')
+            .querySelector('[data-ai-question]')
+            .dispatchEvent(
+              new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+            )
+        })
+        assert.equal(await panel.locator('.ai-preview-card').count(), 0)
         await dock(p).getByText('streaming fixture', { exact: true }).waitFor()
+        assert.equal(await panel.locator('[data-role=user]').count(), 1)
+        assert.equal(await ask.inputValue(), '', 'the submitted draft is now in the transcript')
+        await panel.screenshot({ path: 'test-results/chat-direct-stream.png' })
         const old = (await env.cmd('stats')).typed
         await p.locator('.terminal-host:visible').click()
         await p.keyboard.type('pwd')
@@ -160,6 +172,12 @@ try {
         assert.equal(requests, 1)
         await dock(p).getByRole('button', { name: '取消请求', exact: true }).click()
         await eventually(() => closed === 1, 'cancelled AI request')
+        assert.equal(
+          await ask.inputValue(),
+          'isolated streaming example',
+          'cancel restores the draft',
+        )
+        assert.equal(await panel.locator('.ai-message').count(), 0)
         const selector = dock(p).getByLabel('AI 助手停靠位置')
         for (const side of ['left', 'bottom', 'right']) {
           await selector.selectOption(side)

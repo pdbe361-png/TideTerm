@@ -38,9 +38,8 @@ const list = (p, query = '', scope = null) => ipc(p, 'ai_history_list', { query,
 async function ask(p, question) {
   const ai = panel(p)
   await ai.getByLabel('向 AI 提问').fill(question)
-  await ai.getByRole('button', { name: '预览发送内容', exact: true }).click()
-  await ai.getByRole('region', { name: 'AI 请求预览' }).waitFor()
-  await ai.getByRole('button', { name: '确认发送', exact: true }).click()
+  await ai.getByRole('button', { name: '发送', exact: true }).click()
+  assert.equal(await ai.locator('.ai-preview-card').count(), 0)
   await ai.getByText('AI 响应完成', { exact: true }).waitFor()
 }
 try {
@@ -72,6 +71,9 @@ try {
       assert.equal(await ai.getByLabel('保存 AI 对话历史').isChecked(), true)
       await ai.getByLabel('对话归属').selectOption('session:' + sessionId)
       await ask(p, 'session diagnostic heading\npassword=question-secret')
+      const sent = await ai.locator('.ai-message[data-role=user]').innerText()
+      assert.ok(sent.includes('redacted') && !sent.includes('question-secret'))
+      assert.equal(queries.length, 1, 'ordinary send issued one request')
       const saved = await eventually(async () => (await list(p)).items[0], 'first encrypted chat')
       firstId = saved.id
       assert.deepEqual(saved.scope, { kind: 'session', id: sessionId })

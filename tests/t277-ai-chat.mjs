@@ -118,9 +118,11 @@ try {
         slow = false
         fail = true
         await p.getByLabel('向 AI 提问').fill('auth fixture')
-        await click(p, '预览发送内容')
-        await click(p, '确认发送')
+        const retry = p.getByLabel('向 AI 提问')
+        await retry.press('Enter')
         await p.getByRole('alert').filter({ hasText: '鉴权失败' }).waitFor()
+        assert.equal(await retry.inputValue(), 'auth fixture')
+        assert.equal(await p.locator('.ai-preview-card').count(), 0)
         fail = false
         const settingsPanel = p.locator('[data-ai-settings-toggle]')
         await settingsPanel.click()

@@ -71,11 +71,35 @@ try {
         assert.match(await ai.getByLabel('向 AI 提问').inputValue(), /排查建议/)
         assert.match(await ai.getByLabel('AI 上下文').inputValue(), /TEST password READY/)
         assert.equal(requests.length, 0)
-        await ai.getByLabel('向 AI 提问').press('Control+Enter')
-        await ai.getByRole('region', { name: 'AI 请求预览' }).waitFor()
+        const input = ai.getByLabel('向 AI 提问')
+        const initial = await input.inputValue()
+        await input.press('Shift+Enter')
+        assert.equal(await input.inputValue(), initial + '\n')
+        await input.evaluate((el) => {
+          for (const init of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }]) {
+            el.dispatchEvent(
+              new KeyboardEvent('keydown', {
+                key: 'Enter',
+                bubbles: true,
+                cancelable: true,
+                ...init,
+              }),
+            )
+          }
+        })
         assert.equal(requests.length, 0)
-        await ai.getByRole('button', { name: '确认发送', exact: true }).click()
+        await input.fill('   ')
+        await input.press('Enter')
+        assert.equal(requests.length, 0)
+        await input.fill(initial + '\n')
+        await input.press('Control+Enter')
+        assert.equal(await ai.locator('.ai-preview-card').count(), 0)
         await ai.getByText('AI 响应完成', { exact: true }).waitFor()
+        assert.match(JSON.parse(requests[0].data).messages.at(-1).content, /TEST password READY/)
+        assert.equal(await ai.locator('.ai-context').count(), 0)
+        assert.equal(await ai.locator('.ai-excerpt').count(), 1)
+        assert.equal(await ai.locator('.ai-excerpt').evaluate((el) => el.open), false)
+        await ai.screenshot({ path: 'test-results/chat-terminal-reply.png' })
         const markdown = ai.locator('.ai-markdown')
         await markdown.getByRole('heading', { name: 'Diagnostic report' }).waitFor()
         assert.equal(await markdown.locator('table').count(), 1)
@@ -130,7 +154,7 @@ try {
     )
   })
   console.log(
-    'T285 Markdown headings, lists, tables, highlighted code, inert HTML/URLs, quick prompts, Ctrl+Enter preview, copy and bound command fill passed',
+    'T285 Markdown headings, lists, tables, highlighted code, inert HTML/URLs, quick prompts, Ctrl+Enter send, Shift+Enter newline, IME, copy and bound command fill passed',
   )
 } finally {
   server.closeAllConnections()

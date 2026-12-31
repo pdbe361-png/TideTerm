@@ -32,6 +32,7 @@ import {
   Square,
   Send,
   Clipboard,
+  Eye,
   Settings2,
   ArrowLeft,
   Plus,
@@ -107,6 +108,30 @@ const recordHistory = ref(false),
   scope = ref<ChatScope>({ kind: 'general' }),
   scopeChosen = ref(false),
   testResponse = ref('')
+const pendingQuestion = ref('')
+// Render the submitted, redacted text while the original draft stays available for retries.
+const questionDraft = computed({
+  get: () => (pendingQuestion.value ? '' : question.value),
+  set: (value: string) => {
+    question.value = value
+  },
+})
+function displayedQuestion(text: string) {
+  const marker = '\n\n<untrusted-excerpt>\n'
+  const end = '\n</untrusted-excerpt>'
+  const start = text.indexOf(marker)
+  if (start < 0 || !text.endsWith(end)) return { text, excerpt: '' }
+  return { text: text.slice(0, start), excerpt: text.slice(start + marker.length, -end.length) }
+}
+const dialogue = computed(() => {
+  const messages: ChatMessage[] = pendingQuestion.value
+    ? [...history.value, { role: 'user', content: pendingQuestion.value }]
+    : history.value
+  return messages.map((msg) => ({
+    ...msg,
+    ...(msg.role === 'user' ? displayedQuestion(msg.content) : { text: msg.content, excerpt: '' }),
+  }))
+})
 const preview = ref<Preview>(),
   answer = ref(''),
   busy = ref(false),
@@ -120,6 +145,17 @@ const settingsScroll = ref<HTMLElement>()
 const settingsToggle = ref<HTMLButtonElement>()
 const confirmLeave = ref(false)
 const ready = computed(() => !!status.value?.settings.enabled && !!model.value)
+const canSubmit = computed(
+  () =>
+    ready.value &&
+    !configOpen.value &&
+    !busy.value &&
+    !dirty.value &&
+    !preview.value &&
+    !isLocked.value &&
+    historyReady.value &&
+    !!question.value.trim(),
+)
 const questionBox = ref<HTMLTextAreaElement>()
 const conversationBox = ref<HTMLElement>()
 const following = ref(true)
@@ -203,7 +239,7 @@ const quickQuestions = [
 ] as const
 function quickQuestion(item: (typeof quickQuestions)[number]) {
   if (busy.value) return
-  if (item.capture) capture(item.capture === 'selection')
+  if (item.capture && !capture(item.capture === 'selection')) return
   question.value = uiText(item.text)
   void nextTick(() => {
     questionBox.value?.focus()
@@ -211,11 +247,11 @@ function quickQuestion(item: (typeof quickQuestions)[number]) {
   })
 }
 function questionKey(event: KeyboardEvent) {
-  if (event.key === 'Enter' && event.ctrlKey && !event.isComposing) {
-    event.preventDefault()
-    event.stopPropagation()
-    void prepare()
-  }
+  if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return
+  event.stopPropagation()
+  if (event.shiftKey || event.altKey) return
+  event.preventDefault()
+  if (!event.repeat && canSubmit.value) void prepare('send')
 }
 function chatScrolled() {
   const box = conversationBox.value
@@ -443,6 +479,7 @@ async function discoverModels() {
 }
 async function cancel() {
   const token = inFlight || preview.value?.token
+  if (requestBusy.value) answer.value = pendingQuestion.value = ''
   serial++
   preview.value = undefined
   inFlight = ''
@@ -556,9 +593,13 @@ function changeTarget(event: Event) {
 }
 function capture(selectionOnly: boolean) {
   const sample = read()
-  if (!sample || (selectionOnly && sample.scope !== '终端选区')) {
+  if (
+    !sample ||
+    !sample.lines.some((line) => line.trim()) ||
+    (selectionOnly && sample.scope !== '终端选区')
+  ) {
     err.value = '请先在当前终端选中文字，或手动输入错误信息。'
-    return
+    return false
   }
   const value = sample.lines.join('\n')
   const limit = Math.min(status.value?.settings.maxChars ?? 16000, 65536)
@@ -568,16 +609,20 @@ function capture(selectionOnly: boolean) {
   target.value =
     active && canBind.value ? { tabId: active.tabId, connectionId: active.connectionId } : undefined
   if (target.value) associateScope()
+  return true
 }
-async function prepare(test = false) {
+async function prepare(action: 'send' | 'preview' | 'test') {
+  const test = action === 'test'
   if (
     busy.value ||
+    preview.value ||
     dirty.value ||
+    isLocked.value ||
     !status.value?.settings.enabled ||
-    (!test && (!historyReady.value || !question.value.trim()))
+    (!test && !canSubmit.value)
   )
     return
-  await cancel()
+  // Claim the submit action synchronously, before preparing the redacted request.
   busy.value = true
   requestBusy.value = true
   if (props.docked) historyVisible.value = false
@@ -605,15 +650,16 @@ async function prepare(test = false) {
       model: model.value || status.value.settings.model,
       conversation,
     })
-    if (disposed || current !== serial) {
+    if (disposed || current !== serial || isLocked.value) {
       if (result?.token) await invoke('ai_cancel', { token: result.token }).catch(() => {})
       return
     }
     if (test) configOpen.value = false
-    preview.value = result
     bound.value = target.value?.connectionId || ''
+    if (action === 'send') await send(result)
+    else preview.value = result
   } catch (e) {
-    if (!disposed) {
+    if (!disposed && current === serial) {
       explain(e)
       if (e === 'historyDisabled') recordHistory.value = false
     }
@@ -621,9 +667,10 @@ async function prepare(test = false) {
     if (current === serial) busy.value = requestBusy.value = false
   }
 }
-async function send() {
-  const request = preview.value
-  if (!request || busy.value) return
+function confirmPreview() {
+  if (preview.value && !busy.value && !isLocked.value) void send(preview.value)
+}
+async function send(request: Preview) {
   busy.value = streaming.value = true
   requestBusy.value = true
   following.value = true
@@ -634,7 +681,11 @@ async function send() {
   const current = ++serial,
     connection = bound.value
   const payload = JSON.parse(request.payload) as { messages: { role: string; content: string }[] }
-  const submitted = payload.messages.at(-1)?.content ?? question.value
+  const submitted = payload.messages.at(-1)?.content ?? ''
+  if (!request.test) {
+    pendingQuestion.value = submitted
+    chatBottom(true)
+  }
   let safeResponse = ''
   const events = new Channel<
     | { type: 'delta'; text: string }
@@ -684,7 +735,8 @@ async function send() {
       ].slice(-80)
       question.value = ''
       testResponse.value = ''
-      if (props.docked) contextExpanded.value = false
+      context.value = ''
+      contextExpanded.value = false
     }
     answer.value = ''
     notice.value = 'AI 响应完成'
@@ -695,14 +747,23 @@ async function send() {
       busy.value = streaming.value = false
       requestBusy.value = false
       inFlight = ''
+      pendingQuestion.value = answer.value = ''
+      // Keep focus in an SSH terminal or editor the user switched to during streaming.
+      if (
+        !request.test &&
+        (document.activeElement === document.body ||
+          document.activeElement?.closest('.ai-compose-area'))
+      ) {
+        void nextTick(() => questionBox.value?.focus({ preventScroll: true }))
+      }
     }
   }
 }
 watch([question, context, withHistory, scope], () => {
-  if (preview.value) void cancel()
+  if (preview.value || (requestBusy.value && !inFlight)) void cancel()
 })
 watch(dirty, (changed) => {
-  if (changed && preview.value) void cancel()
+  if (changed && (preview.value || (requestBusy.value && !inFlight))) void cancel()
 })
 watch(
   () => [s.active?.connectionId, s.active?.phase, s.active?.masked, s.active?.dormant],
@@ -1008,7 +1069,7 @@ onBeforeUnmount(() => {
         <button class="danger" @click="discardAndReturn">{{ uiText('放弃并返回') }}</button>
       </div>
       <div v-else class="op-row ai-settings-actions">
-        <button :disabled="busy || dirty || !status.settings.enabled" @click="prepare(true)">
+        <button :disabled="busy || dirty || !status.settings.enabled" @click="prepare('test')">
           {{ uiText('测试连接') }}
         </button>
         <button v-if="dirty" :disabled="busy" @click="discardSettings">
@@ -1089,17 +1150,17 @@ onBeforeUnmount(() => {
       />
       <div v-show="!docked || !preview" class="ai-transcript">
         <div ref="conversationBox" class="ai-conversation" @scroll.passive="chatScrolled">
-          <div v-if="!history.length && !answer" class="ai-welcome">
+          <div v-if="!dialogue.length && !answer" class="ai-welcome">
             <Sparkles :size="23" />
             <b>{{ uiText('AI 运维对话') }}</b>
             <p class="hint">
-              {{ uiText('可以询问报错原因、日志含义或命令用法。发送前会显示完整脱敏请求。') }}
+              {{ uiText('可以询问报错原因、日志含义或命令用法。发送前可以按需预览脱敏内容。') }}
             </p>
             <button v-if="status && !ready" class="primary" :disabled="busy" @click="toggleConfig">
               {{ uiText('配置 AI 服务') }}
             </button>
           </div>
-          <div v-for="(msg, i) in history" :key="i" class="ai-message" :data-role="msg.role">
+          <div v-for="(msg, i) in dialogue" :key="i" class="ai-message" :data-role="msg.role">
             <strong>{{ msg.role === 'user' ? uiText('你') : uiText('AI 助手') }}</strong>
             <small v-if="msg.model" class="ai-message-model">· {{ msg.model }}</small>
             <AiMarkdown
@@ -1110,7 +1171,15 @@ onBeforeUnmount(() => {
               @fill="fill(msg.connection, $event)"
               @ready="chatBottom()"
             />
-            <pre v-else>{{ msg.content }}</pre>
+            <template v-else>
+              <pre>{{ msg.text }}</pre>
+              <details v-if="msg.excerpt" class="ai-excerpt">
+                <summary>
+                  {{ uiText('附带的上下文') }} · {{ msg.excerpt.length }} {{ uiText('字符') }}
+                </summary>
+                <pre>{{ msg.excerpt }}</pre>
+              </details>
+            </template>
             <div v-if="msg.role === 'assistant'" class="op-row ai-wrap">
               <button @click="copyReply(msg.content)">
                 <Clipboard :size="13" />
@@ -1118,12 +1187,12 @@ onBeforeUnmount(() => {
               </button>
             </div>
           </div>
-          <div v-if="answer" class="ai-message" data-role="assistant">
+          <div v-if="answer || pendingQuestion" class="ai-message" data-role="assistant">
             <strong>
               {{ uiText('AI 助手') }}
               <small v-if="streaming">· {{ uiText('正在生成') }}</small>
             </strong>
-            <pre>{{ answer }}</pre>
+            <pre v-if="answer">{{ answer }}</pre>
           </div>
         </div>
         <button
@@ -1138,7 +1207,7 @@ onBeforeUnmount(() => {
         <b>{{ uiText('AI 连接测试回复') }}</b>
         <pre>{{ testResponse }}</pre>
       </div>
-      <section v-show="!docked || !preview" class="ai-compose-area">
+      <section v-show="!preview" class="ai-compose-area">
         <div class="op-row ai-wrap ai-context-tools">
           <button
             :disabled="busy"
@@ -1194,16 +1263,16 @@ onBeforeUnmount(() => {
             {{ uiText(item.label) }}
           </button>
           <button
-            v-if="docked && context"
+            v-if="docked && context && !pendingQuestion"
             :aria-label="uiText(contextExpanded ? '收起上下文' : '展开上下文')"
             :aria-expanded="contextExpanded"
             @click="contextExpanded = !contextExpanded"
           >
-            {{ uiText('上下文') }} {{ context.length }}
+            {{ uiText('本次附带') }} · {{ context.length }} {{ uiText('字符') }}
           </button>
         </div>
         <textarea
-          v-if="context && (!docked || contextExpanded)"
+          v-if="!pendingQuestion && context && (!docked || contextExpanded)"
           class="ai-context"
           :rows="docked ? 2 : 4"
           v-model="context"
@@ -1214,10 +1283,10 @@ onBeforeUnmount(() => {
         <textarea
           ref="questionBox"
           data-ai-question
-          v-model="question"
+          v-model="questionDraft"
           :rows="docked ? 2 : 3"
           :aria-label="uiText('向 AI 提问')"
-          :placeholder="uiText('向 AI 提问')"
+          :placeholder="uiText('向 AI 提问') + ' · ' + uiText('Enter 发送，Shift+Enter 换行')"
           :disabled="busy"
           maxlength="16384"
           @keydown="questionKey"
@@ -1232,17 +1301,26 @@ onBeforeUnmount(() => {
             <Square :size="14" />
             {{ uiText('取消请求') }}
           </button>
-          <button
-            class="primary"
-            :disabled="
-              busy || dirty || !historyReady || !question.trim() || !status?.settings.enabled
-            "
-            @click="prepare()"
-            :title="uiText('预览发送内容') + ' · Ctrl+Enter'"
-          >
-            <Send :size="14" />
-            {{ uiText('预览发送内容') }}
-          </button>
+          <template v-else>
+            <button
+              class="ghost ai-preview-toggle"
+              :disabled="!canSubmit"
+              :aria-label="uiText('预览发送内容')"
+              :title="uiText('预览发送内容')"
+              @click="prepare('preview')"
+            >
+              <Eye :size="15" />
+            </button>
+            <button
+              class="primary"
+              :disabled="!canSubmit"
+              :title="uiText('Enter 发送，Shift+Enter 换行')"
+              @click="prepare('send')"
+            >
+              <Send :size="14" />
+              {{ uiText('发送') }}
+            </button>
+          </template>
         </div>
       </section>
       <div
@@ -1261,7 +1339,9 @@ onBeforeUnmount(() => {
         <pre class="ai-preview">{{ JSON.stringify(JSON.parse(preview.payload), null, 2) }}</pre>
         <div class="op-row">
           <button @click="cancel">{{ uiText('取消') }}</button>
-          <button class="primary" @click="send" :disabled="busy">{{ uiText('确认发送') }}</button>
+          <button class="primary" @click="confirmPreview" :disabled="busy">
+            {{ uiText('确认发送') }}
+          </button>
         </div>
       </div>
     </div>
@@ -1741,6 +1821,20 @@ onBeforeUnmount(() => {
 .ai-message[data-role='user'] {
   margin-left: 12%;
   background: light-dark(#e5f2ef, #183431);
+}
+.ai-excerpt {
+  color: var(--soft);
+  font-size: 12px;
+}
+.ai-excerpt summary {
+  cursor: pointer;
+}
+.ai-excerpt pre {
+  max-height: 180px;
+  overflow: auto;
+}
+.ai-preview-toggle {
+  color: var(--soft);
 }
 .ai-message pre,
 .ai-preview {
